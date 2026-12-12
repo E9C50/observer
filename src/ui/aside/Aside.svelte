@@ -1,7 +1,6 @@
 <script lang="ts">
   import { ui } from '../../lib/state/ui.svelte';
   import RoomBlock from './RoomBlock.svelte';
-  import LiveRoomsBlock from './LiveRoomsBlock.svelte';
   import CursorBlock from './CursorBlock.svelte';
   import ObjectView from './ObjectView.svelte';
   import ConstructBlock from './ConstructBlock.svelte';
@@ -9,20 +8,7 @@
 </script>
 
 <div class="aside-shell" class:closed={!ui.asideOpen}>
-  <!-- Official .right-top-controls (left: -50px, top: 0): gear button opens Display options dialog -->
-  <div class="right-top-controls">
-    <button
-      type="button"
-      class="aside-icon-btn"
-      title="Display options"
-      aria-label="Display options"
-      onclick={() => (ui.displayOptionsOpen = true)}
-    >
-      <img src="/icons/cog.svg" alt="Display options" />
-    </button>
-  </div>
-
-  <!-- Official .right-bottom-controls (left: -34px, bottom: 10px): collapse/expand side panel -->
+  <!-- Official .right-bottom-controls (floats on map bottom-right corner in all dock modes) -->
   <div class="right-bottom-controls">
     <button
       type="button"
@@ -40,7 +26,6 @@
   <div class="aside-clip">
     <aside aria-label="Room panel">
       <RoomBlock />
-      <LiveRoomsBlock />
       <CursorBlock />
       <ObjectView />
       {#if ui.mode === 'construct'}
@@ -82,41 +67,6 @@
     background: #2d2d2d;
     color: #888;
     padding: 1px;
-  }
-
-  /* Official .right-top-controls */
-  .right-top-controls {
-    position: absolute;
-    left: -50px;
-    top: 0;
-    z-index: 21;
-  }
-  .aside-icon-btn {
-    margin-top: 10px;
-    width: 40px;
-    height: 40px;
-    padding: 10px;
-    border: none;
-    border-radius: 2px;
-    background: transparent;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: background 0.15s;
-  }
-  .aside-icon-btn img {
-    width: 20px;
-    height: 20px;
-    opacity: 0.5;
-    display: block;
-    transition: opacity 0.15s;
-  }
-  .aside-icon-btn:hover {
-    background: rgba(255, 255, 255, 0.08);
-  }
-  .aside-icon-btn:hover img {
-    opacity: 0.95;
   }
 
   /* Official .right-bottom-controls */

@@ -24,6 +24,11 @@
         icon: 'M12 2a10 10 0 100 20 10 10 0 000-20zm-1 17.9A8 8 0 014.1 13H7v1a2 2 0 002 2v3.9zm6.9-2.5A2 2 0 0016 16h-1v-3a1 1 0 00-1-1H8v-2h2a1 1 0 001-1V7h2a2 2 0 002-2v-.4a8 8 0 012.9 12.8z',
       },
       {
+        id: 'power',
+        label: 'Power Creeps',
+        icon: 'M11 21h-1l1-7H7.5c-.88 0-.33-.75-.31-.78C8.48 10.94 10.42 7.54 13.01 3h1l-1 7h3.51c.4 0 .62.19.4.66C12.97 17.55 11 21 11 21z',
+      },
+      {
         id: 'market',
         label: 'Market',
         icon: 'M7 18a2 2 0 100 4 2 2 0 000-4zM1 2v2h2l3.6 7.6-1.4 2.4A2 2 0 007 17h12v-2H7.4l1.1-2h7.5a2 2 0 001.7-1l3.6-6.5A1 1 0 0020.4 4H5.2l-.9-2H1zm16 16a2 2 0 100 4 2 2 0 000-4z',
@@ -40,6 +45,11 @@
         label: 'Documentation',
         icon: 'M18 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM6 4h5v8l-2.5-1.5L6 12V4z',
         href: 'https://docs.screeps.com/',
+      },
+      {
+        id: 'profile',
+        label: 'Profile',
+        icon: 'M12 12c2.7 0 5-2.3 5-5s-2.3-5-5-5-5 2.3-5 5 2.3 5 5 5zm0 2c-3.3 0-10 1.7-10 5v3h20v-3c0-3.3-6.7-5-10-5z',
       },
       {
         id: 'messages',
@@ -87,6 +97,10 @@
     }
     if (item.id === 'change-server') {
       session.disconnect();
+      return;
+    }
+    if (item.id === 'profile') {
+      ui.openProfile();
       return;
     }
     ui.page = item.id as Page;

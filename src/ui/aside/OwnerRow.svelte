@@ -1,5 +1,6 @@
 <script lang="ts">
   import { badgeUrl } from './helpers';
+  import { ui } from '../../lib/state/ui.svelte';
 
   interface Props {
     label?: string;
@@ -34,12 +35,17 @@
   {#if isNpc}
     <span class="owner-npc">{username}</span>
   {:else}
-    <span class="owner-link" title={username}>
+    <button
+      type="button"
+      class="owner-link"
+      title="View {username} profile"
+      onclick={() => ui.openProfile(username)}
+    >
       {#if url && !imgFailed}
         <img class="badge" src={url} alt="" onerror={() => (imgFailed = true)} />
       {/if}
       <span class="name">{username}</span>
-    </span>
+    </button>
   {/if}
   {#if suffix}
     <span class="suffix">{suffix}</span>
@@ -52,11 +58,19 @@
     word-break: break-word;
   }
   .owner-link {
+    background: none;
+    border: none;
+    padding: 0;
+    font: inherit;
     color: #428bca;
     display: inline-flex;
     align-items: center;
     gap: 3px;
     vertical-align: baseline;
+    cursor: pointer;
+  }
+  .owner-link:hover .name {
+    text-decoration: underline;
   }
   .owner-npc {
     color: #aaa;

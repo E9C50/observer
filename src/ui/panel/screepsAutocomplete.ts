@@ -284,6 +284,226 @@ export function screepsCompletionSource(context: CompletionContext): CompletionR
   };
 }
 
+export interface ConsoleSuggestion {
+  label: string;
+  insertText: string;
+  kind: 'history' | 'method' | 'property' | 'variable' | 'class' | 'constant' | 'function' | 'live';
+  detail?: string;
+}
+
+export interface ConsoleCompletionContext {
+  history: string[];
+  rooms: string[];
+  creeps: string[];
+  flags: string[];
+  powerCreeps: string[];
+}
+
+export interface ConsoleCompletionResult {
+  from: number;
+  to: number;
+  items: ConsoleSuggestion[];
+}
+
+const CONSOLE_SNIPPETS: ConsoleSuggestion[] = [
+  { label: 'JSON.stringify(', insertText: 'JSON.stringify(', kind: 'function', detail: 'Format object as JSON' },
+  { label: 'Object.keys(', insertText: 'Object.keys(', kind: 'function', detail: 'List object keys' },
+  { label: 'Object.values(', insertText: 'Object.values(', kind: 'function', detail: 'List object values' },
+  { label: 'Game.cpu.getUsed()', insertText: 'Game.cpu.getUsed()', kind: 'method', detail: 'CPU used this tick' },
+  { label: 'Game.cpu.bucket', insertText: 'Game.cpu.bucket', kind: 'property', detail: 'Current CPU bucket' },
+  { label: 'Game.time', insertText: 'Game.time', kind: 'property', detail: 'Current game tick' },
+  { label: 'Game.getObjectById(', insertText: "Game.getObjectById('", kind: 'method', detail: 'Lookup live object by ID' },
+];
+
+function scoreMatch(candidate: string, query: string): number {
+  if (!query) return 10;
+  const lc = candidate.toLowerCase();
+  const lq = query.toLowerCase();
+  if (lc === lq) return 100;
+  if (lc.startsWith(lq)) return 80 - Math.min(20, (candidate.length - query.length) * 0.25);
+  const idx = lc.indexOf(lq);
+  if (idx !== -1) return 45 - Math.min(20, idx * 0.5);
+  return 0;
+}
+
+/**
+ * Lightweight Screeps console autocomplete engine for the interactive Console textarea.
+ * Combines Screeps API globals/members/constants, live room/creep/flag/PC names, and deduplicated history.
+ */
+export function getConsoleCompletions(
+  text: string,
+  cursor: number,
+  ctx: ConsoleCompletionContext,
+  explicit = false,
+): ConsoleCompletionResult | null {
+  const before = text.slice(0, cursor);
+  const after = text.slice(cursor);
+
+  // 1. Bracket access: Game.rooms['W..., Game.creeps["..., Game.flags['..., Game.powerCreeps['..., Memory.rooms['...
+  const bracketMatch = before.match(
+    /\b(?:Game|Memory)\.(rooms|creeps|flags|powerCreeps)\s*\[\s*(['"])([^'"]*)$/,
+  );
+  if (bracketMatch) {
+    const [, prop, quote, partial] = bracketMatch;
+    const pool =
+      prop === 'rooms'
+        ? ctx.rooms
+        : prop === 'creeps'
+          ? ctx.creeps
+          : prop === 'flags'
+            ? ctx.flags
+            : ctx.powerCreeps;
+    const from = cursor - partial.length;
+    const alreadyClosed = after.startsWith(`${quote}]`) || after.startsWith(quote);
+    const items = pool
+      .map((name) => ({ name, score: scoreMatch(name, partial) }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+      .slice(0, 14)
+      .map(
+        ({ name }): ConsoleSuggestion => ({
+          label: name,
+          insertText: alreadyClosed ? name : `${name}${quote}]`,
+          kind: 'live',
+          detail: prop.slice(0, -1),
+        }),
+      );
+    return items.length ? { from, to: cursor, items } : null;
+  }
+
+  // 2. Dotted member access: Game., Game.cpu., Game.rooms., creep.move...
+  const memberMatch = before.match(/\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\.(\w*)$/);
+  if (memberMatch) {
+    const [, prefix, partial] = memberMatch;
+    const from = cursor - partial.length;
+    const raw: ConsoleSuggestion[] = [];
+
+    const exact = MEMBER_COMPLETIONS[prefix];
+    if (exact) {
+      for (const c of exact) {
+        raw.push({
+          label: c.label,
+          insertText: c.type === 'method' ? `${c.label}(` : c.label,
+          kind: (c.type as ConsoleSuggestion['kind']) || 'property',
+          detail: c.detail,
+        });
+      }
+    } else if (prefix === 'Game.rooms' || prefix === 'Memory.rooms') {
+      for (const r of ctx.rooms) raw.push({ label: r, insertText: r, kind: 'live', detail: 'live room' });
+    } else if (prefix === 'Game.creeps' || prefix === 'Memory.creeps') {
+      for (const c of ctx.creeps) raw.push({ label: c, insertText: c, kind: 'live', detail: 'creep' });
+    } else if (prefix === 'Game.flags' || prefix === 'Memory.flags') {
+      for (const f of ctx.flags) raw.push({ label: f, insertText: f, kind: 'live', detail: 'flag' });
+    } else if (prefix === 'Game.powerCreeps') {
+      for (const p of ctx.powerCreeps) raw.push({ label: p, insertText: p, kind: 'live', detail: 'powerCreep' });
+    } else {
+      for (const c of INSTANCE_METHODS) {
+        raw.push({
+          label: c.label,
+          insertText: c.type === 'method' ? `${c.label}(` : c.label,
+          kind: (c.type as ConsoleSuggestion['kind']) || 'method',
+          detail: c.detail,
+        });
+      }
+    }
+
+    const items = raw
+      .map((item) => ({ item, score: scoreMatch(item.label, partial) }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score || a.item.label.localeCompare(b.item.label))
+      .slice(0, 14)
+      .map((x) => x.item);
+    return items.length ? { from, to: cursor, items } : null;
+  }
+
+  // 3. Top-level word or full-line history completion
+  const trimmedBefore = before.trimStart();
+  const wordMatch = before.match(/[A-Za-z_$][\w$]*$/);
+  const partial = wordMatch ? wordMatch[0] : '';
+
+  if (!explicit && !partial && !trimmedBefore) return null;
+
+  const scored: { item: ConsoleSuggestion; score: number }[] = [];
+  const seen = new Set<string>();
+
+  // Matching deduplicated history commands (newest first)
+  if (trimmedBefore.length > 0 || explicit) {
+    const query = trimmedBefore;
+    for (let i = ctx.history.length - 1; i >= 0; i--) {
+      const cmd = ctx.history[i];
+      if (!cmd || cmd === text.trim()) continue;
+      const sc = query ? scoreMatch(cmd, query) : 30;
+      if (sc > 0 && !seen.has(`h:${cmd}`)) {
+        seen.add(`h:${cmd}`);
+        scored.push({
+          item: {
+            label: cmd,
+            insertText: cmd,
+            kind: 'history',
+            detail: 'history',
+          },
+          // Full-line history replaces from line start
+          score: sc + 18,
+        });
+      }
+    }
+  }
+
+  // API globals, snippets, and constants when typing an identifier (or explicit Ctrl+Space)
+  if (partial.length > 0 || explicit) {
+    for (const sn of CONSOLE_SNIPPETS) {
+      const sc = scoreMatch(sn.label, partial);
+      if (sc > 0 && !seen.has(sn.label)) {
+        seen.add(sn.label);
+        scored.push({ item: sn, score: sc + 6 });
+      }
+    }
+    for (const g of GLOBAL_COMPLETIONS) {
+      const sc = scoreMatch(g.label, partial);
+      if (sc > 0 && !seen.has(g.label)) {
+        seen.add(g.label);
+        scored.push({
+          item: {
+            label: g.label,
+            insertText: typeof g.apply === 'string' ? g.apply : g.label,
+            kind: (g.type as ConsoleSuggestion['kind']) || 'variable',
+            detail: g.detail,
+          },
+          score: sc + 4,
+        });
+      }
+    }
+    if (partial.length >= 2 || explicit) {
+      for (const c of CONSTANT_COMPLETIONS) {
+        const sc = scoreMatch(c.label, partial);
+        if (sc > 0 && !seen.has(c.label)) {
+          seen.add(c.label);
+          scored.push({
+            item: {
+              label: c.label,
+              insertText: c.label,
+              kind: 'constant',
+              detail: c.detail,
+            },
+            score: sc,
+          });
+        }
+      }
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score || a.item.label.localeCompare(b.item.label));
+  const items = scored.slice(0, 14).map((x) => x.item);
+  if (!items.length) return null;
+
+  // Note: history items replace the whole line; token items replace [cursor - partial.length, cursor]
+  return {
+    from: cursor - partial.length,
+    to: cursor,
+    items,
+  };
+}
+
 /**
  * Official Screeps tomorrow_night editor theme for CodeMirror 6.
  */

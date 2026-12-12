@@ -1,12 +1,28 @@
 <script lang="ts">
+  import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { session } from '../../lib/state/session.svelte';
   import { ui } from '../../lib/state/ui.svelte';
-  import { DEFAULT_SETTINGS, normalizeServerUrl, type ServerConfig } from '../../lib/state/config';
+  import {
+    DEFAULT_CONSOLE_BUTTONS,
+    DEFAULT_SETTINGS,
+    normalizeServerUrl,
+    type ConsoleButtonConfig,
+    type ServerConfig,
+  } from '../../lib/state/config';
   import { isTauri } from '../../lib/api/http';
   import { idbClear } from '../../lib/game/idb';
   import PageBar from './PageBar.svelte';
-  import { badgeUrl } from './helpers';
+  import { badgeUrl, fmtCredits } from './helpers';
+
+  const BTN_COLORS = [
+    { value: '', label: 'Default' },
+    { value: '#3f51b5', label: 'Indigo' },
+    { value: '#4db6ac', label: 'Teal' },
+    { value: '#d98a2b', label: 'Amber' },
+    { value: '#c54444', label: 'Crimson' },
+    { value: '#4c9a57', label: 'Green' },
+  ];
 
   // Server manager state
   let addingServer = $state(false);
@@ -21,16 +37,80 @@
   let cacheStatus = $state('');
   let badgeFailed = $state(false);
 
-  let myBadge = $derived(session.user?.badge ? badgeUrl(session.user?.username) : '');
+  let myBadge = $derived(session.user?.username ? badgeUrl(session.user.username) : '');
 
   function save() {
     session.saveSettings();
   }
 
   function resetDefaults() {
-    Object.assign(session.settings, DEFAULT_SETTINGS);
+    Object.assign(session.settings, {
+      ...DEFAULT_SETTINGS,
+      consoleButtons: DEFAULT_CONSOLE_BUTTONS.map((b) => ({ ...b })),
+    });
     session.saveSettings();
     ui.showToast('Settings reset to defaults');
+  }
+
+  function makeButton(index: number): ConsoleButtonConfig {
+    return {
+      id: 'btn-' + Math.random().toString(36).slice(2, 9),
+      label: `Cmd ${index + 1}`,
+      command: '',
+      color: '',
+    };
+  }
+
+  function setButtonCount(raw: number) {
+    const target = Math.max(0, Math.min(20, Math.floor(Number(raw) || 0)));
+    const cur = session.settings.consoleButtons;
+    if (target > cur.length) {
+      const next = [...cur];
+      while (next.length < target) next.push(makeButton(next.length));
+      session.settings.consoleButtons = next;
+    } else if (target < cur.length) {
+      session.settings.consoleButtons = cur.slice(0, target);
+    }
+    save();
+  }
+
+  function addConsoleButton() {
+    if (session.settings.consoleButtons.length >= 20) return;
+    session.settings.consoleButtons = [
+      ...session.settings.consoleButtons,
+      makeButton(session.settings.consoleButtons.length),
+    ];
+    save();
+  }
+
+  function removeConsoleButton(id: string) {
+    session.settings.consoleButtons = session.settings.consoleButtons.filter((b) => b.id !== id);
+    save();
+  }
+
+  function moveConsoleButton(index: number, delta: -1 | 1) {
+    const nextIdx = index + delta;
+    const list = session.settings.consoleButtons;
+    if (nextIdx < 0 || nextIdx >= list.length) return;
+    const copy = [...list];
+    const [item] = copy.splice(index, 1);
+    copy.splice(nextIdx, 0, item);
+    session.settings.consoleButtons = copy;
+    save();
+  }
+
+  onMount(async () => {
+    const sec = ui.settingsFocusSection;
+    if (sec) {
+      ui.settingsFocusSection = null;
+      await tick();
+      document.getElementById(`settings-${sec}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  });
+
+  function setDetailRooms(n: number) {
+    session.settings.maxDetailRooms = n;
+    save();
   }
 
   function addCustomServer(e: Event) {
@@ -101,744 +181,838 @@
   }
 </script>
 
-<div class="page">
-  <PageBar title="Settings" subtitle="Preferences are saved automatically">
-    {#snippet actions()}
-      <button class="ui-ghost-btn" onclick={resetDefaults}>Reset defaults</button>
-    {/snippet}
-  </PageBar>
+<div class="page-scroll">
+  <section class="account">
+    <PageBar
+      title="Account & Settings"
+      subtitle="Official account management and client display preferences"
+      maxWidth="760px"
+    >
+      {#snippet actions()}
+        <button type="button" class="md-btn" onclick={resetDefaults}>Reset defaults</button>
+      {/snippet}
+    </PageBar>
 
-  <div class="scroll">
-    <div class="grid">
-      <!-- Unified World View -->
-      <section class="card">
-        <div class="card-header">
-          <h2>Unified World View</h2>
-          <span class="hint-tag">LOD & Camera</span>
+    <div class="account-body">
+      <!-- Official Account block -->
+      <div class="account-block">
+        <h2>Account</h2>
+
+        <div class="account-option">
+          <div class="opt-label">Username</div>
+          <div class="opt-val">
+            <span class="val-strong">{session.user?.username ?? '—'}</span>
+            <button type="button" class="link-btn" onclick={() => ui.openProfile()}>View profile</button>
+          </div>
         </div>
 
-        <div class="row col">
-          <div class="row-top">
-            <label for="max-detail">Max detailed rooms</label>
-            <span class="val-pill">{session.settings.maxDetailRooms}</span>
+        <div class="account-option">
+          <div class="opt-label">Badge</div>
+          <div class="opt-val">
+            {#if myBadge && !badgeFailed}
+              <img class="val-badge" src={myBadge} alt="" onerror={() => (badgeFailed = true)} />
+            {:else}
+              <span class="val-muted">None</span>
+            {/if}
+          </div>
+        </div>
+
+        {#if session.user?.email}
+          <div class="account-option">
+            <div class="opt-label">Email</div>
+            <div class="opt-val"><span class="val-muted">{session.user.email}</span></div>
+          </div>
+        {/if}
+
+        <div class="account-option">
+          <div class="opt-label">CPU Limit</div>
+          <div class="opt-val"><span class="val-accent">{session.user?.cpu ?? 0}</span></div>
+        </div>
+
+        <div class="account-option">
+          <div class="opt-label">Credits</div>
+          <div class="opt-val"><span class="val-amber">{fmtCredits(session.user?.money ?? 0)}</span></div>
+        </div>
+
+        <div class="account-option">
+          <div class="opt-label">Power Creeps</div>
+          <div class="opt-val">
+            <button type="button" class="md-btn primary small" onclick={() => (ui.page = 'power')}>
+              Manage Power Creeps
+            </button>
+          </div>
+        </div>
+
+        <div class="account-option">
+          <div class="opt-label">Current Server</div>
+          <div class="opt-val">
+            <span class="val-muted">{session.server?.name ?? '—'}{session.shard ? ` (${session.shard})` : ''}</span>
+            <div class="inline-btns">
+              <button type="button" class="md-btn small" onclick={() => session.disconnect()}>Change server</button>
+              <button type="button" class="md-btn danger small" onclick={() => session.logout()}>Sign out</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Unified World View -->
+      <div class="account-block">
+        <h2>Unified World View</h2>
+
+        <div class="account-option col">
+          <div class="opt-top">
+            <label class="opt-label" for="max-detail">Max detailed rooms</label>
+            <div class="preset-row">
+              {#each [1, 4, 9, 16, 25] as n}
+                <button
+                  type="button"
+                  class="preset-btn"
+                  class:active={session.settings.maxDetailRooms === n}
+                  onclick={() => setDetailRooms(n)}
+                >
+                  {n === 4 ? '2×2' : n === 9 ? '3×3' : n === 16 ? '4×4' : n === 25 ? '5×5' : '1'}
+                </button>
+              {/each}
+              <span class="val-pill">{session.settings.maxDetailRooms}</span>
+            </div>
           </div>
           <input
             id="max-detail"
             type="range"
             min="1"
-            max="9"
+            max="25"
             step="1"
             bind:value={session.settings.maxDetailRooms}
             onchange={save}
             oninput={save}
           />
-          <p class="help">
-            Maximum number of nearby rooms rendered in full live detail at once. Private servers (default limit: 2) and
-            official servers may throttle concurrent room subscriptions.
+          <p class="opt-help">
+            Simultaneous live detailed rooms (supports up to 4×4 = 16 or 5×5 = 25 on private servers with lifted
+            subscription limits; throttled rooms automatically fall back to simplified map view).
           </p>
         </div>
 
-        <div class="row col">
-          <div class="row-top">
-            <label for="detail-px">Detail zoom threshold</label>
+        <div class="account-option col">
+          <div class="opt-top">
+            <label class="opt-label" for="detail-px">Detail zoom threshold</label>
             <span class="val-pill">{session.settings.detailMinRoomPx} px</span>
           </div>
           <input
             id="detail-px"
             type="range"
-            min="120"
-            max="600"
+            min="100"
+            max="500"
             step="10"
             bind:value={session.settings.detailMinRoomPx}
             onchange={save}
             oninput={save}
           />
-          <p class="help">Minimum on-screen room size before switching from map overview to full live rendering.</p>
+          <p class="opt-help">Minimum on-screen room size before activating full detail rendering.</p>
         </div>
 
-        <div class="row">
-          <div>
-            <div class="lbl">Show room names</div>
-            <div class="sub">Display room coordinate labels over map tiles</div>
-          </div>
-          <label class="switch">
-            <input type="checkbox" bind:checked={session.settings.showRoomNames} onchange={save} />
-            <span class="slider"></span>
-          </label>
-        </div>
-
-        <div class="row">
-          <div>
-            <div class="lbl">Map overlay</div>
-            <div class="sub">Information layer shown on zoomed-out map rooms</div>
-          </div>
-          <select class="ui-select" bind:value={session.settings.mapOverlay} onchange={save}>
-            <option value="owner">Owner control level</option>
-            <option value="minerals">Minerals</option>
-            <option value="none">None</option>
-          </select>
-        </div>
-      </section>
-
-      <!-- Graphics & Shaders -->
-      <section class="card">
-        <div class="card-header">
-          <h2>Graphics & Shaders</h2>
-          <span class="hint-tag">PixiJS / WebGL</span>
-        </div>
-
-        <div class="row">
-          <div>
-            <div class="lbl">Lighting</div>
-            <div class="sub">Shader lighting quality on room structures</div>
-          </div>
-          <select class="ui-select" bind:value={session.settings.lighting} onchange={save}>
-            <option value="normal">Normal</option>
-            <option value="low">Low</option>
-            <option value="disabled">Disabled</option>
-          </select>
-        </div>
-
-        <div class="row">
-          <div>
-            <div class="lbl">Swamp texture</div>
-            <div class="sub">Animated shader ripples on swamp terrain</div>
-          </div>
-          <select class="ui-select" bind:value={session.settings.swampTexture} onchange={save}>
-            <option value="animated">Animated</option>
-            <option value="static">Static</option>
-            <option value="disabled">Disabled</option>
-          </select>
-        </div>
-
-        <div class="row">
-          <div>
-            <div class="lbl">Terrain texture resolution</div>
-            <div class="sub">Baked terrain texture size per detailed room</div>
-          </div>
-          <select class="ui-select" bind:value={session.settings.terrainResolution} onchange={save}>
-            <option value={768}>768 × 768</option>
-            <option value={1024}>1024 × 1024</option>
-            <option value={1536}>1536 × 1536</option>
-            <option value={2048}>2048 × 2048</option>
-          </select>
-        </div>
-
-        <div class="row">
-          <div>
-            <div class="lbl">Max FPS</div>
-            <div class="sub">Frame rate cap to save CPU/GPU</div>
-          </div>
-          <select class="ui-select" bind:value={session.settings.maxFPS} onchange={save}>
-            <option value={0}>VSync (Auto)</option>
-            <option value={30}>30 FPS</option>
-            <option value={60}>60 FPS</option>
-            <option value={120}>120 FPS</option>
-          </select>
-        </div>
-
-        <div class="row">
-          <div>
-            <div class="lbl">Resolution scale</div>
-            <div class="sub">Canvas render scale multiplier (DPR × scale)</div>
-          </div>
-          <select class="ui-select" bind:value={session.settings.resolutionScale} onchange={save}>
-            <option value={0.5}>0.5×</option>
-            <option value={0.75}>0.75×</option>
-            <option value={1}>1.0× (Native)</option>
-            <option value={1.25}>1.25×</option>
-            <option value={1.5}>1.5×</option>
-          </select>
-        </div>
-      </section>
-
-      <!-- Room Display -->
-      <section class="card">
-        <div class="card-header">
-          <h2>Room Display</h2>
-          <span class="hint-tag">Overlays & Labels</span>
-        </div>
-
-        <div class="row">
-          <div>
-            <div class="lbl">Show my creep names</div>
-            <div class="sub">Render name labels above your own creeps</div>
-          </div>
-          <label class="switch">
-            <input type="checkbox" bind:checked={session.settings.showMyNames} onchange={save} />
-            <span class="slider"></span>
-          </label>
-        </div>
-
-        <div class="row">
-          <div>
-            <div class="lbl">Show enemy names</div>
-            <div class="sub">Render name labels above hostile creeps</div>
-          </div>
-          <label class="switch">
-            <input type="checkbox" bind:checked={session.settings.showEnemyNames} onchange={save} />
-            <span class="slider"></span>
-          </label>
-        </div>
-
-        <div class="row">
-          <div>
-            <div class="lbl">Show flag names</div>
-            <div class="sub">Display flag name captions inside rooms</div>
-          </div>
-          <label class="switch">
-            <input type="checkbox" bind:checked={session.settings.showFlagsNames} onchange={save} />
-            <span class="slider"></span>
-          </label>
-        </div>
-
-        <div class="row">
-          <div>
-            <div class="lbl">Show creep speech</div>
-            <div class="sub">Display creep.say() speech bubbles</div>
-          </div>
-          <label class="switch">
-            <input type="checkbox" bind:checked={session.settings.showCreepSpeech} onchange={save} />
-            <span class="slider"></span>
-          </label>
-        </div>
-
-        <div class="row">
-          <div>
-            <div class="lbl">Show RoomVisuals</div>
-            <div class="sub">Draw custom RoomVisual overlays from scripts</div>
-          </div>
-          <label class="switch">
-            <input type="checkbox" bind:checked={session.settings.showRoomVisuals} onchange={save} />
-            <span class="slider"></span>
-          </label>
-        </div>
-
-        <div class="row">
-          <div>
-            <div class="lbl">Show MapVisuals</div>
-            <div class="sub">Draw Game.map.visual overlays on the world map</div>
-          </div>
-          <label class="switch">
-            <input type="checkbox" bind:checked={session.settings.showMapVisuals} onchange={save} />
-            <span class="slider"></span>
-          </label>
-        </div>
-      </section>
-
-      <!-- Console & Account/Cache -->
-      <div class="col-stack">
-        <section class="card">
-          <div class="card-header">
-            <h2>Console</h2>
-            <span class="hint-tag">Buffer</span>
-          </div>
-
-          <div class="row">
-            <div>
-              <div class="lbl">Max lines</div>
-              <div class="sub">Number of console output lines retained in memory</div>
-            </div>
-            <select class="ui-select" bind:value={session.settings.consoleMaxLines} onchange={save}>
-              <option value={200}>200 lines</option>
-              <option value={500}>500 lines</option>
-              <option value={1000}>1,000 lines</option>
-              <option value={2000}>2,000 lines</option>
+        <div class="account-option">
+          <div class="opt-label">Map overlay</div>
+          <div class="opt-val">
+            <select class="off-select" bind:value={session.settings.mapOverlay} onchange={save}>
+              <option value="owner">Owner control level</option>
+              <option value="minerals">Minerals</option>
+              <option value="none">None</option>
             </select>
           </div>
-        </section>
+        </div>
 
-        <section class="card">
-          <div class="card-header">
-            <h2>Account & Cache</h2>
-            <span class="hint-tag">{isTauri ? 'Desktop App' : 'Browser Mode'}</span>
+        <div class="account-option">
+          <div class="opt-label">Show room names</div>
+          <div class="opt-val">
+            <input type="checkbox" class="off-check" bind:checked={session.settings.showRoomNames} onchange={save} />
           </div>
-
-          <div class="acct-box">
-            <div class="acct-avatar">
-              {#if myBadge && !badgeFailed}
-                <img src={myBadge} alt={session.user?.username ?? ''} onerror={() => (badgeFailed = true)} />
-              {:else}
-                <span>{(session.user?.username || '?').slice(0, 2).toUpperCase()}</span>
-              {/if}
-            </div>
-            <div class="acct-info">
-              <div class="acct-user">{session.user?.username ?? 'Not signed in'}</div>
-              <div class="acct-srv">{session.server?.name ?? '—'}</div>
-              <div class="acct-url mono">{session.server?.url ?? ''}</div>
-            </div>
-          </div>
-
-          <div class="btn-row">
-            <button class="ui-ghost-btn" onclick={clearAllCaches} disabled={clearingCache}>
-              {clearingCache ? 'Clearing…' : 'Clear terrain & HTTP cache'}
-            </button>
-            <button class="ui-danger-btn" onclick={() => session.logout()}>Sign out</button>
-          </div>
-          {#if cacheStatus}
-            <div class="cache-msg">{cacheStatus}</div>
-          {/if}
-        </section>
+        </div>
       </div>
 
-      <!-- Servers management (full width) -->
-      <section class="card span-all">
-        <div class="card-header">
-          <div class="head-left">
-            <h2>Servers</h2>
-            <span class="hint-tag">{session.servers.length} configured</span>
+      <!-- Display & Graphics -->
+      <div class="account-block">
+        <h2>Display &amp; Graphics</h2>
+
+        <div class="account-option">
+          <div class="opt-label">Lighting</div>
+          <div class="opt-val">
+            <select class="off-select" bind:value={session.settings.lighting} onchange={save}>
+              <option value="normal">Normal</option>
+              <option value="low">Low</option>
+              <option value="disabled">Disabled</option>
+            </select>
           </div>
-          <div class="head-actions">
-            <button class="ui-ghost-btn" onclick={() => (addingServer = !addingServer)}>
-              {addingServer ? 'Cancel' : '+ Add custom server'}
+        </div>
+
+        <div class="account-option">
+          <div class="opt-label">Swamp texture</div>
+          <div class="opt-val">
+            <select class="off-select" bind:value={session.settings.swampTexture} onchange={save}>
+              <option value="animated">Animated</option>
+              <option value="static">Static</option>
+              <option value="disabled">Disabled</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="account-option">
+          <div class="opt-label">Frame rate limit</div>
+          <div class="opt-val">
+            <select class="off-select" bind:value={session.settings.maxFPS} onchange={save}>
+              <option value={0}>Native VSync (recommended)</option>
+              <option value={60}>60 FPS</option>
+              <option value={30}>30 FPS (power saving)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="account-option">
+          <div class="opt-label">Show my creep names</div>
+          <div class="opt-val">
+            <input type="checkbox" class="off-check" bind:checked={session.settings.showMyNames} onchange={save} />
+          </div>
+        </div>
+
+        <div class="account-option">
+          <div class="opt-label">Show hostile creep names</div>
+          <div class="opt-val">
+            <input type="checkbox" class="off-check" bind:checked={session.settings.showEnemyNames} onchange={save} />
+          </div>
+        </div>
+
+        <div class="account-option">
+          <div class="opt-label">Show flag names</div>
+          <div class="opt-val">
+            <input type="checkbox" class="off-check" bind:checked={session.settings.showFlagsNames} onchange={save} />
+          </div>
+        </div>
+
+        <div class="account-option">
+          <div class="opt-label">Show creep speech</div>
+          <div class="opt-val">
+            <input type="checkbox" class="off-check" bind:checked={session.settings.showCreepSpeech} onchange={save} />
+          </div>
+        </div>
+
+        <div class="account-option">
+          <div class="opt-label">Show RoomVisual overlays</div>
+          <div class="opt-val">
+            <input type="checkbox" class="off-check" bind:checked={session.settings.showRoomVisuals} onchange={save} />
+          </div>
+        </div>
+
+        <div class="account-option">
+          <div class="opt-label">Show MapVisual overlays</div>
+          <div class="opt-val">
+            <input type="checkbox" class="off-check" bind:checked={session.settings.showMapVisuals} onchange={save} />
+          </div>
+        </div>
+      </div>
+
+      <!-- Console & Custom Buttons -->
+      <div class="account-block" id="settings-consoleButtons">
+        <div class="block-head">
+          <h2>Console &amp; Custom Buttons</h2>
+          <button
+            type="button"
+            class="md-btn primary small"
+            disabled={session.settings.consoleButtons.length >= 20}
+            onclick={addConsoleButton}
+          >
+            + Add button
+          </button>
+        </div>
+
+        <div class="account-option">
+          <div class="opt-label">Console panel dock</div>
+          <div class="opt-val">
+            <div class="preset-row">
+              {#each [
+                { id: 'left', label: 'Left Split' },
+                { id: 'bottom', label: 'Bottom' },
+                { id: 'right', label: 'Right Split' },
+              ] as opt (opt.id)}
+                <button
+                  type="button"
+                  class="preset-btn"
+                  class:active={session.settings.panelDock === opt.id}
+                  onclick={() => {
+                    session.settings.panelDock = opt.id as any;
+                    save();
+                  }}
+                >
+                  {opt.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+        </div>
+
+        <div class="account-option col">
+          <div class="opt-top">
+            <label class="opt-label" for="console-lines">Console max lines</label>
+            <span class="val-pill">{session.settings.consoleMaxLines}</span>
+          </div>
+          <input
+            id="console-lines"
+            type="range"
+            min="100"
+            max="2000"
+            step="100"
+            bind:value={session.settings.consoleMaxLines}
+            onchange={save}
+            oninput={save}
+          />
+        </div>
+
+        <div class="account-option">
+          <div class="opt-label">Custom button count (0–20)</div>
+          <div class="opt-val count-ctrl">
+            <button
+              type="button"
+              class="cnt-btn"
+              disabled={session.settings.consoleButtons.length <= 0}
+              onclick={() => setButtonCount(session.settings.consoleButtons.length - 1)}
+            >
+              −
             </button>
-            <button class="ui-accent-btn" onclick={() => session.disconnect()}>Switch server</button>
+            <input
+              type="number"
+              class="cnt-input"
+              min="0"
+              max="20"
+              value={session.settings.consoleButtons.length}
+              onchange={(e) => setButtonCount(Number((e.currentTarget as HTMLInputElement).value))}
+            />
+            <button
+              type="button"
+              class="cnt-btn"
+              disabled={session.settings.consoleButtons.length >= 20}
+              onclick={() => setButtonCount(session.settings.consoleButtons.length + 1)}
+            >
+              +
+            </button>
           </div>
+        </div>
+
+        {#if session.settings.consoleButtons.length === 0}
+          <p class="opt-help" style="padding: 12px 0">
+            No custom console buttons configured. Click "+ Add button" or raise the count above to add one-click command buttons to the left of Console.
+          </p>
+        {:else}
+          <div class="cbtn-list">
+            {#each session.settings.consoleButtons as btn, idx (btn.id)}
+              <div class="cbtn-row">
+                <span class="cbtn-idx">{idx + 1}</span>
+                <input
+                  type="text"
+                  class="cbtn-label"
+                  maxlength="18"
+                  placeholder="Label"
+                  bind:value={btn.label}
+                  oninput={save}
+                />
+                <input
+                  type="text"
+                  class="cbtn-cmd"
+                  placeholder="JavaScript command (e.g. Game.cpu.bucket)"
+                  bind:value={btn.command}
+                  oninput={save}
+                />
+                <select class="off-select cbtn-color" bind:value={btn.color} onchange={save} title="Button color">
+                  {#each BTN_COLORS as c}
+                    <option value={c.value}>{c.label}</option>
+                  {/each}
+                </select>
+                <div class="cbtn-ops">
+                  <button
+                    type="button"
+                    class="mini-op"
+                    title="Move up"
+                    disabled={idx === 0}
+                    onclick={() => moveConsoleButton(idx, -1)}
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    class="mini-op"
+                    title="Move down"
+                    disabled={idx === session.settings.consoleButtons.length - 1}
+                    onclick={() => moveConsoleButton(idx, 1)}
+                  >
+                    ↓
+                  </button>
+                  <button
+                    type="button"
+                    class="mini-op del"
+                    title="Remove button"
+                    onclick={() => removeConsoleButton(btn.id)}
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+            {/each}
+          </div>
+        {/if}
+      </div>
+
+      <!-- Servers -->
+      <div class="account-block">
+        <div class="block-head">
+          <h2>Servers</h2>
+          <button type="button" class="md-btn primary small" onclick={() => (addingServer = !addingServer)}>
+            {addingServer ? 'Cancel' : '+ Add server'}
+          </button>
         </div>
 
         {#if addingServer}
-          <form class="add-form" onsubmit={addCustomServer}>
-            <input class="ui-input" placeholder="Server name (optional)" bind:value={newName} />
-            <input
-              class="ui-input grow"
-              placeholder="Server URL, e.g. http://localhost:21025 or https://my-screeps.example.com"
-              bind:value={newUrl}
-              required
-            />
-            <button class="ui-accent-btn" type="submit">Add Server</button>
+          <form class="srv-form" onsubmit={addCustomServer}>
+            <input type="text" placeholder="Server name" bind:value={newName} />
+            <input type="text" placeholder="http://host:21025/" bind:value={newUrl} required />
+            <button type="submit" class="md-btn primary small">Save</button>
           </form>
         {/if}
 
-        <div class="server-list">
-          {#each session.servers as srv (srv.id)}
-            {@const isCurrent = session.server?.id === srv.id}
-            <div class="srv-row" class:current={isCurrent}>
-              {#if editingId === srv.id}
-                <form class="edit-form" onsubmit={(e) => commitEdit(e, srv)}>
-                  <input class="ui-input" placeholder="Name" bind:value={editName} />
-                  <input class="ui-input grow" placeholder="URL" bind:value={editUrl} required />
-                  <button class="ui-accent-btn small" type="submit">Save</button>
-                  <button class="ui-ghost-btn small" type="button" onclick={() => (editingId = null)}>Cancel</button>
-                </form>
-              {:else}
-                <div class="srv-main">
-                  <div class="srv-title">
-                    <span class="srv-name">{srv.name}</span>
-                    {#if isCurrent}
-                      <span class="tag active">Connected</span>
-                    {/if}
-                    {#if srv.builtin}
-                      <span class="tag builtin">Built-in</span>
-                    {:else}
-                      <span class="tag custom">Custom</span>
-                    {/if}
-                  </div>
-                  <div class="srv-meta">
-                    <span class="mono">{srv.url}</span>
-                    {#if srv.username}
-                      <span>· saved user: <b class="amber">{srv.username}</b></span>
-                    {/if}
-                  </div>
-                </div>
-                <div class="srv-actions">
-                  {#if !srv.builtin}
-                    <button class="ui-ghost-btn small" onclick={() => startEdit(srv)}>Edit</button>
-                    <button
-                      class="ui-danger-btn small"
-                      disabled={isCurrent}
-                      title={isCurrent ? 'Disconnect before deleting the active server' : 'Delete server'}
-                      onclick={() => deleteServer(srv)}
-                    >
-                      Delete
-                    </button>
+        {#each session.servers as s (s.id)}
+          <div class="account-option">
+            {#if editingId === s.id}
+              <form class="srv-form inline" onsubmit={(e) => commitEdit(e, s)}>
+                <input type="text" bind:value={editName} placeholder="Name" />
+                <input type="text" bind:value={editUrl} placeholder="URL" required />
+                <button type="submit" class="md-btn primary small">Save</button>
+                <button type="button" class="md-btn small" onclick={() => (editingId = null)}>Cancel</button>
+              </form>
+            {:else}
+              <div class="srv-info">
+                <div class="srv-name">
+                  {s.name}
+                  {#if session.server?.id === s.id}
+                    <span class="active-tag">ACTIVE</span>
                   {/if}
                 </div>
-              {/if}
-            </div>
-          {/each}
+                <div class="srv-url">{s.url}</div>
+              </div>
+              <div class="inline-btns">
+                {#if !s.builtin}
+                  <button type="button" class="md-btn small" onclick={() => startEdit(s)}>Edit</button>
+                  <button type="button" class="md-btn danger small" onclick={() => deleteServer(s)}>Delete</button>
+                {:else}
+                  <span class="val-muted">Built-in</span>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        {/each}
+      </div>
+
+      <!-- Cache & Storage -->
+      <div class="account-block">
+        <h2>Cache &amp; Storage</h2>
+        <div class="account-option">
+          <div class="opt-label">Local terrain &amp; proxy cache</div>
+          <div class="opt-val">
+            <button type="button" class="md-btn small" disabled={clearingCache} onclick={clearAllCaches}>
+              {clearingCache ? 'Clearing…' : 'Clear cache'}
+            </button>
+          </div>
         </div>
-      </section>
+        {#if cacheStatus}
+          <p class="cache-note">{cacheStatus}</p>
+        {/if}
+      </div>
     </div>
-  </div>
+  </section>
 </div>
 
 <style>
-  .page {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    min-height: 0;
-  }
-  .scroll {
+  .page-scroll {
     flex: 1;
+    min-height: 0;
     overflow-y: auto;
-    padding: 24px;
+    padding-bottom: 44px;
   }
-  .grid {
-    max-width: 1120px;
-    margin: 0 auto;
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
-    gap: 16px;
-    align-items: start;
+  .account {
+    width: 100%;
+    color: #ccc;
+    font-family: Roboto, sans-serif;
   }
-  @media (max-width: 540px) {
-    .grid {
-      grid-template-columns: 1fr;
-    }
-  }
-  .col-stack {
+  .account-body {
+    max-width: 760px;
+    margin: 20px auto 0 auto;
+    padding: 0 24px;
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 20px;
   }
-  .span-all {
-    grid-column: 1 / -1;
+  /* Official section.account .account-block */
+  .account-block {
+    background: #222;
+    box-shadow: 0 2px 2px rgba(0, 0, 0, 0.25);
+    padding: 18px 22px 6px 22px;
+    text-align: left;
   }
-
-  .card {
-    background: var(--ui-card);
-    border: 1px solid rgba(236, 239, 255, 0.06);
-    border-radius: 4px;
-    padding: 18px 20px;
+  .account-block h2 {
+    margin: 0 0 8px 0;
+    color: #ffd180;
+    font-size: 18px;
+    font-weight: 400;
+  }
+  .block-head {
     display: flex;
-    flex-direction: column;
-    gap: 14px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 6px;
   }
-  .card-header {
+  .block-head h2 {
+    margin: 0;
+  }
+  /* Official .account-option rows */
+  .account-option {
+    border-bottom: 1px solid #353535;
+    padding: 13px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    font-size: 13px;
+  }
+  .account-option:last-child {
+    border-bottom: 0;
+  }
+  .account-option.col {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .opt-top {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding-bottom: 10px;
-    border-bottom: 1px solid rgba(236, 239, 255, 0.07);
     flex-wrap: wrap;
   }
-  .head-left,
-  .head-actions {
+  .opt-label {
+    color: #ccc;
+    font-weight: 400;
+  }
+  .opt-val {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
-  h2 {
+  .opt-help {
     margin: 0;
-    font-size: 15px;
-    font-weight: 500;
-    color: var(--ui-text);
-  }
-  .hint-tag {
     font-size: 11px;
-    color: var(--ui-text-40);
-    background: rgba(236, 239, 255, 0.05);
-    padding: 2px 8px;
-    border-radius: 10px;
-  }
-
-  .row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-  }
-  .row.col {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 6px;
-  }
-  .row-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
-  .row-top label,
-  .lbl {
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--ui-text-80);
-  }
-  .sub,
-  .help {
-    font-size: 11px;
-    color: var(--ui-text-40);
-    margin: 2px 0 0;
+    color: #777;
     line-height: 1.45;
   }
-  .val-pill {
-    font-size: 12px;
-    font-family: var(--font-mono);
+  .val-strong {
+    color: #fff;
+    font-weight: 500;
+  }
+  .val-muted {
+    color: #888;
+  }
+  .val-accent {
+    color: #4db6ac;
     font-weight: 600;
-    color: var(--amber);
-    background: rgba(255, 209, 128, 0.12);
-    padding: 2px 8px;
-    border-radius: 3px;
+  }
+  .val-amber {
+    color: #ffd180;
+    font-variant-numeric: tabular-nums;
+  }
+  .val-badge {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.35);
+    display: block;
+  }
+  .val-pill {
+    min-width: 34px;
+    text-align: center;
+    padding: 2px 7px;
+    border-radius: 2px;
+    background: #2f2f2f;
+    color: #a7ffeb;
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .preset-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .preset-btn {
+    padding: 3px 8px;
+    border: 1px solid #444;
+    border-radius: 2px;
+    background: #2b2b2b;
+    color: #aaa;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .preset-btn:hover {
+    background: #383838;
+    color: #fff;
+  }
+  .preset-btn.active {
+    background: #3f51b5;
+    border-color: #3f51b5;
+    color: #fff;
   }
   input[type='range'] {
     width: 100%;
-    accent-color: var(--ui-accent);
+    accent-color: #3f51b5;
     cursor: pointer;
-    margin: 2px 0;
   }
-
-  .ui-select {
-    min-width: 160px;
-    height: 32px;
-    background: #17191f;
-    border: 1px solid rgba(236, 239, 255, 0.14);
-    border-radius: 3px;
-    color: var(--ui-text-80);
-    padding: 0 10px;
+  .off-select {
+    background: #2b2b2b;
+    color: #ddd;
+    border: 1px solid #444;
+    border-radius: 2px;
+    padding: 5px 10px;
     font-size: 12px;
     cursor: pointer;
   }
-  .ui-select:focus {
-    border-color: var(--ui-accent);
-    box-shadow: none;
+  .off-check {
+    width: 16px;
+    height: 16px;
+    accent-color: #3f51b5;
+    cursor: pointer;
   }
-  .ui-input {
-    height: 34px;
-    background: #17191f;
-    border: 1px solid rgba(236, 239, 255, 0.14);
-    border-radius: 3px;
-    color: var(--ui-text);
-    padding: 0 10px;
+  .link-btn {
+    background: none;
+    border: none;
+    padding: 0;
+    color: #428bca;
     font-size: 12px;
+    cursor: pointer;
   }
-  .ui-input:focus {
-    border-color: var(--ui-accent);
-    box-shadow: none;
+  .link-btn:hover {
+    text-decoration: underline;
   }
-  .ui-input.grow {
+  .inline-btns {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .srv-form {
+    display: flex;
+    gap: 8px;
+    padding: 10px 0;
+    border-bottom: 1px solid #353535;
+    flex-wrap: wrap;
+  }
+  .srv-form.inline {
+    width: 100%;
+    padding: 0;
+    border-bottom: none;
+  }
+  .srv-form input {
     flex: 1;
-    min-width: 200px;
-  }
-
-  /* Toggle switch */
-  .switch {
-    position: relative;
-    display: inline-block;
-    width: 38px;
-    height: 20px;
-    flex-shrink: 0;
-    cursor: pointer;
-  }
-  .switch input {
-    opacity: 0;
-    width: 0;
-    height: 0;
-  }
-  .slider {
-    position: absolute;
-    inset: 0;
-    background: rgba(236, 239, 255, 0.15);
-    border-radius: 20px;
-    transition: background 0.2s;
-  }
-  .slider::before {
-    content: '';
-    position: absolute;
-    width: 14px;
-    height: 14px;
-    left: 3px;
-    top: 3px;
-    background: #ecefff;
-    border-radius: 50%;
-    transition: transform 0.2s;
-  }
-  .switch input:checked + .slider {
-    background: var(--ui-accent);
-  }
-  .switch input:checked + .slider::before {
-    transform: translateX(18px);
-  }
-
-  /* Account box */
-  .acct-box {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 10px 12px;
-    background: rgba(15, 16, 18, 0.4);
-    border-radius: 4px;
-  }
-  .acct-avatar {
-    width: 42px;
-    height: 42px;
-    border-radius: 50%;
-    overflow: hidden;
-    background: #131416;
-    border: 1px solid rgba(89, 115, 255, 0.35);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--ui-accent);
-    font-weight: 600;
-    flex-shrink: 0;
-  }
-  .acct-avatar img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-  .acct-info {
-    min-width: 0;
-  }
-  .acct-user {
-    font-size: 14px;
-    font-weight: 500;
-    color: var(--ui-text);
-  }
-  .acct-srv {
+    min-width: 140px;
+    background: #1b1b1b;
+    border: 1px solid #444;
+    border-radius: 2px;
+    color: #ddd;
+    padding: 5px 8px;
     font-size: 12px;
-    color: var(--ui-text-60);
   }
-  .acct-url {
-    font-size: 11px;
-    color: var(--ui-text-40);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .btn-row {
-    display: flex;
-    gap: 10px;
-    flex-wrap: wrap;
-  }
-  .cache-msg {
-    font-size: 12px;
-    color: var(--ui-success);
-  }
-
-  /* Servers */
-  .add-form,
-  .edit-form {
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
-    align-items: center;
-    width: 100%;
-  }
-  .add-form {
-    padding: 12px;
-    background: rgba(15, 16, 18, 0.45);
-    border-radius: 4px;
-  }
-  .server-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .srv-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 10px 14px;
-    background: rgba(15, 16, 18, 0.35);
-    border: 1px solid rgba(236, 239, 255, 0.06);
-    border-radius: 4px;
-  }
-  .srv-row.current {
-    border-color: rgba(89, 115, 255, 0.45);
-    background: rgba(63, 68, 202, 0.12);
-  }
-  .srv-main {
+  .srv-info {
     min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-  }
-  .srv-title {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
   }
   .srv-name {
-    font-size: 13px;
+    color: #ddd;
     font-weight: 500;
-    color: var(--ui-text);
-  }
-  .srv-meta {
-    font-size: 11px;
-    color: var(--ui-text-40);
     display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
   }
-  .tag {
-    font-size: 10px;
+  .srv-url {
+    font-size: 11px;
+    color: #777;
+    font-family: var(--font-mono);
+    margin-top: 2px;
+  }
+  .active-tag {
+    font-size: 9px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 2px;
+    background: #2e5f44;
+    color: #a7ffeb;
+  }
+  .cache-note {
+    margin: 0 0 12px 0;
+    font-size: 12px;
+    color: #4db6ac;
+  }
+  .md-btn {
+    padding: 7px 14px;
+    border: none;
+    border-radius: 2px;
+    background: #3a3a3a;
+    color: #ddd;
+    font-size: 12px;
     font-weight: 500;
     text-transform: uppercase;
     letter-spacing: 0.4px;
-    padding: 1px 6px;
-    border-radius: 3px;
-  }
-  .tag.active {
-    background: rgba(128, 212, 123, 0.18);
-    color: var(--ui-success);
-  }
-  .tag.builtin {
-    background: rgba(89, 115, 255, 0.16);
-    color: var(--ui-accent);
-  }
-  .tag.custom {
-    background: rgba(236, 239, 255, 0.1);
-    color: var(--ui-text-60);
-  }
-  .srv-actions {
-    display: flex;
-    gap: 6px;
-    flex-shrink: 0;
-  }
-
-  /* Buttons */
-  .ui-ghost-btn,
-  .ui-accent-btn,
-  .ui-danger-btn {
-    height: 34px;
-    padding: 0 14px;
-    border-radius: 3px;
-    font-size: 12px;
-    font-weight: 500;
     cursor: pointer;
-    transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
-    white-space: nowrap;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
   }
-  .ui-ghost-btn.small,
-  .ui-accent-btn.small,
-  .ui-danger-btn.small {
-    height: 28px;
-    padding: 0 10px;
+  .md-btn.small {
+    padding: 5px 10px;
     font-size: 11px;
   }
-  .ui-ghost-btn {
-    border: 1px solid rgba(236, 239, 255, 0.14);
-    background: rgba(236, 239, 255, 0.04);
-    color: var(--ui-text-80);
+  .md-btn:hover:not(:disabled) {
+    background: #484848;
   }
-  .ui-ghost-btn:hover:not(:disabled) {
-    background: rgba(236, 239, 255, 0.1);
-  }
-  .ui-accent-btn {
-    border: 1px solid var(--ui-accent);
-    background: var(--ui-primary);
+  .md-btn.primary {
+    background: #3f51b5;
     color: #fff;
   }
-  .ui-accent-btn:hover:not(:disabled) {
-    background: #4a50db;
-    box-shadow: 0 0 18px rgba(89, 115, 255, 0.35);
+  .md-btn.primary:hover:not(:disabled) {
+    background: #4d5ec1;
   }
-  .ui-danger-btn {
-    border: 1px solid rgba(255, 115, 120, 0.4);
-    background: rgba(255, 115, 120, 0.12);
-    color: var(--ui-warning);
+  .md-btn.danger {
+    background: #8c2d2d;
+    color: #ffdede;
   }
-  .ui-danger-btn:hover:not(:disabled) {
-    background: rgba(236, 58, 60, 0.28);
-    color: #fff;
+  .md-btn.danger:hover:not(:disabled) {
+    background: #b03a3a;
   }
-  button:disabled {
+  .md-btn:disabled {
     opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  /* Custom Console Buttons editor */
+  .count-ctrl {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .cnt-btn {
+    width: 26px;
+    height: 26px;
+    border: 1px solid #444;
+    border-radius: 2px;
+    background: #2b2b2b;
+    color: #ddd;
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .cnt-btn:hover:not(:disabled) {
+    background: #3b3b3b;
+  }
+  .cnt-btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+  .cnt-input {
+    width: 48px;
+    height: 26px;
+    text-align: center;
+    background: #1b1b1b;
+    border: 1px solid #444;
+    border-radius: 2px;
+    color: #eee;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .cbtn-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 0 4px;
+  }
+  .cbtn-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    background: #1b1b1b;
+    border: 1px solid #303030;
+    border-radius: 2px;
+  }
+  .cbtn-idx {
+    width: 18px;
+    text-align: center;
+    font-size: 11px;
+    color: #666;
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+  }
+  .cbtn-label {
+    width: 104px;
+    flex-shrink: 0;
+    background: #242424;
+    border: 1px solid #3f3f3f;
+    border-radius: 2px;
+    color: #eee;
+    padding: 4px 7px;
+    font-size: 12px;
+  }
+  .cbtn-cmd {
+    flex: 1;
+    min-width: 140px;
+    background: #242424;
+    border: 1px solid #3f3f3f;
+    border-radius: 2px;
+    color: #a7ffeb;
+    padding: 4px 7px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+  }
+  .cbtn-label:focus,
+  .cbtn-cmd:focus {
+    outline: none;
+    border-color: #3f51b5;
+  }
+  .cbtn-color {
+    width: 82px;
+    flex-shrink: 0;
+    padding: 4px 6px;
+    font-size: 11px;
+  }
+  .cbtn-ops {
+    display: inline-flex;
+    gap: 3px;
+    flex-shrink: 0;
+  }
+  .mini-op {
+    width: 22px;
+    height: 24px;
+    border: 1px solid #3c3c3c;
+    border-radius: 2px;
+    background: #2a2a2a;
+    color: #bbb;
+    font-size: 11px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+  .mini-op:hover:not(:disabled) {
+    background: #3d3d3d;
+    color: #fff;
+  }
+  .mini-op.del:hover {
+    background: #8c2d2d;
+    border-color: #b03a3a;
+    color: #fff;
+  }
+  .mini-op:disabled {
+    opacity: 0.3;
     cursor: not-allowed;
   }
 </style>

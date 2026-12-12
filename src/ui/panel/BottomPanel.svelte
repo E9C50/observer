@@ -2,13 +2,22 @@
   import { onMount, onDestroy } from 'svelte';
   import { ui } from '../../lib/state/ui.svelte';
   import { session } from '../../lib/state/session.svelte';
+  import type { PanelDock } from '../../lib/state/config';
   import Script from './Script.svelte';
   import Console from './Console.svelte';
   import Memory from './Memory.svelte';
 
+  interface Props {
+    centerEl?: HTMLDivElement | null;
+  }
+  let { centerEl = null }: Props = $props();
+
   const HEIGHT_KEY = 'screeps-client.bottomHeight.v1';
   const MIN_HEIGHT = 130;
   const TAB_BAR_HEIGHT = 30;
+  const SIDE_COLLAPSED_WIDTH = 30;
+  const MIN_SIDE_WIDTH = 260;
+  const MIN_MAP_WIDTH = 240;
 
   type TabId = 'script' | 'console' | 'memory';
 
@@ -25,15 +34,34 @@
     memory: false,
   });
 
+  // Track total body width (Map + Aside + Console), then subtract Aside width for available split space
+  let bodyWidth = $state(typeof window !== 'undefined' ? Math.max(800, window.innerWidth) : 1280);
+  let centerWidth = $derived(Math.max(500, bodyWidth - (ui.asideOpen ? 224 : 0)));
+
+  let dock = $derived<PanelDock>(session.settings.panelDock);
+  let isSide = $derived(dock === 'left' || dock === 'right');
+
+  function maxSideWidth(): number {
+    return Math.max(MIN_SIDE_WIDTH, Math.floor(centerWidth - MIN_MAP_WIDTH));
+  }
+
+  function clampSideWidth(w: number): number {
+    return Math.min(maxSideWidth(), Math.max(MIN_SIDE_WIDTH, Math.round(w)));
+  }
+
+  let sideWidthPx = $derived(clampSideWidth(session.settings.panelSideRatio * centerWidth));
+
   // Resize & maximize state
   let dragging = $state(false);
+  let dragAxis: 'y' | 'x' = 'y';
   let dragPending = false;
   let dragWasCollapsed = false;
   let suppressNextClick = false;
   let maximized = $state(false);
   let heightBeforeMax = 260;
-  let dragStartY = 0;
-  let dragStartH = 260;
+  let ratioBeforeMax = 0.36;
+  let dragStartPos = 0;
+  let dragStartSize = 260;
 
   // Error pulse state for Console tab
   let hasUnreadError = $state(false);
@@ -68,6 +96,18 @@
     return clampHeight(ui.bottomHeight);
   }
 
+  function setDock(next: PanelDock) {
+    if (suppressNextClick) {
+      suppressNextClick = false;
+      return;
+    }
+    if (session.settings.panelDock === next) return;
+    maximized = false;
+    session.settings.panelDock = next;
+    session.saveSettings();
+    if (!ui.bottomOpen) ui.bottomOpen = true;
+  }
+
   function onTabClick(id: TabId) {
     if (suppressNextClick) {
       suppressNextClick = false;
@@ -100,6 +140,26 @@
       suppressNextClick = false;
       return;
     }
+    if (isSide) {
+      if (!ui.bottomOpen) {
+        ratioBeforeMax = session.settings.panelSideRatio;
+        ui.bottomOpen = true;
+        session.settings.panelSideRatio = 0.65;
+        maximized = true;
+        return;
+      }
+      if (maximized) {
+        session.settings.panelSideRatio = Math.min(0.75, Math.max(0.18, ratioBeforeMax));
+        maximized = false;
+        session.saveSettings();
+      } else {
+        ratioBeforeMax = session.settings.panelSideRatio;
+        session.settings.panelSideRatio = 0.65;
+        maximized = true;
+      }
+      return;
+    }
+
     if (!ui.bottomOpen) {
       heightBeforeMax = ui.bottomHeight;
       ui.bottomOpen = true;
@@ -118,6 +178,13 @@
     }
   }
 
+  function resetSplitRatio() {
+    const next = Math.abs(session.settings.panelSideRatio - 0.5) < 0.03 ? 0.36 : 0.5;
+    session.settings.panelSideRatio = next;
+    maximized = false;
+    session.saveSettings();
+  }
+
   function attachDragListeners() {
     window.addEventListener('pointermove', onDragMove);
     window.addEventListener('pointerup', onDragEnd);
@@ -132,38 +199,57 @@
     window.removeEventListener('blur', onDragEnd);
   }
 
-  function beginDragSession(clientY: number, immediate: boolean) {
-    dragStartY = clientY;
+  function beginDragSession(axis: 'x' | 'y', clientPos: number, immediate: boolean) {
+    dragAxis = axis;
+    dragStartPos = clientPos;
     dragWasCollapsed = !ui.bottomOpen;
-    dragStartH = ui.bottomOpen ? ui.bottomHeight : TAB_BAR_HEIGHT;
+    if (axis === 'y') {
+      dragStartSize = ui.bottomOpen ? ui.bottomHeight : TAB_BAR_HEIGHT;
+    } else {
+      dragStartSize = ui.bottomOpen ? sideWidthPx : SIDE_COLLAPSED_WIDTH;
+    }
     if (immediate) {
       dragging = true;
       dragPending = false;
       maximized = false;
-      document.body.style.cursor = 'ns-resize';
+      document.body.style.cursor = axis === 'y' ? 'ns-resize' : 'ew-resize';
     } else {
       dragPending = true;
     }
     attachDragListeners();
   }
 
-  function onDragStart(e: PointerEvent) {
+  function onResizeHandleDown(e: PointerEvent) {
     if (!ui.bottomOpen || e.button !== 0) return;
     e.preventDefault();
-    beginDragSession(e.clientY, true);
+    if (isSide) {
+      beginDragSession('x', e.clientX, true);
+    } else {
+      beginDragSession('y', e.clientY, true);
+    }
   }
 
   function onTabBarPointerDown(e: PointerEvent) {
     if (e.button !== 0) return;
+    if (isSide) {
+      // In side-docked mode, allow dragging horizontally from empty tab-bar space too (while keeping clicks on buttons)
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('button')) return;
+      if (ui.bottomOpen) {
+        e.preventDefault();
+        beginDragSession('x', e.clientX, true);
+      }
+      return;
+    }
     const target = e.target as HTMLElement | null;
     const onButton = !!target?.closest('button');
     if (!onButton && ui.bottomOpen) {
       e.preventDefault();
-      beginDragSession(e.clientY, true);
+      beginDragSession('y', e.clientY, true);
     } else {
       // Allow dragging vertically from anywhere on the title bar (including tabs or while collapsed)
       // while preserving normal clicks when pointer moves < 4px.
-      beginDragSession(e.clientY, false);
+      beginDragSession('y', e.clientY, false);
     }
   }
 
@@ -172,39 +258,64 @@
       onDragEnd();
       return;
     }
-    const dy = dragStartY - e.clientY;
-    if (dragPending) {
-      if (Math.abs(dy) < 4) return;
-      if (dragWasCollapsed && dy <= 0) return;
-      dragPending = false;
-      dragging = true;
-      maximized = false;
-      suppressNextClick = true;
-      if (dragWasCollapsed) {
-        ui.bottomOpen = true;
+
+    if (dragAxis === 'y') {
+      const dy = dragStartPos - e.clientY;
+      if (dragPending) {
+        if (Math.abs(dy) < 4) return;
+        if (dragWasCollapsed && dy <= 0) return;
+        dragPending = false;
+        dragging = true;
+        maximized = false;
+        suppressNextClick = true;
+        if (dragWasCollapsed) ui.bottomOpen = true;
+        document.body.style.cursor = 'ns-resize';
       }
-      document.body.style.cursor = 'ns-resize';
+      if (!dragging) return;
+      const rawH = dragStartSize + dy;
+      if (rawH < MIN_HEIGHT * 0.55) {
+        ui.bottomOpen = false;
+        return;
+      }
+      if (!ui.bottomOpen) ui.bottomOpen = true;
+      ui.bottomHeight = clampHeight(rawH);
+    } else {
+      const dx = dock === 'left' ? e.clientX - dragStartPos : dragStartPos - e.clientX;
+      if (dragPending) {
+        if (Math.abs(dx) < 4) return;
+        dragPending = false;
+        dragging = true;
+        maximized = false;
+        suppressNextClick = true;
+        if (dragWasCollapsed) ui.bottomOpen = true;
+        document.body.style.cursor = 'ew-resize';
+      }
+      if (!dragging) return;
+      const rawW = dragStartSize + dx;
+      if (rawW < MIN_SIDE_WIDTH * 0.45) {
+        ui.bottomOpen = false;
+        return;
+      }
+      if (!ui.bottomOpen) ui.bottomOpen = true;
+      const clampedW = clampSideWidth(rawW);
+      const cw = Math.max(1, centerWidth);
+      session.settings.panelSideRatio = Math.min(0.75, Math.max(0.18, clampedW / cw));
     }
-    if (!dragging) return;
-    const rawH = dragStartH + dy;
-    if (rawH < MIN_HEIGHT * 0.55) {
-      ui.bottomOpen = false;
-      return;
-    }
-    if (!ui.bottomOpen) ui.bottomOpen = true;
-    ui.bottomHeight = clampHeight(rawH);
   }
 
   function onDragEnd() {
     if (!dragging && !dragPending) return;
     const wasDragging = dragging;
+    const axis = dragAxis;
     dragging = false;
     dragPending = false;
     document.body.style.cursor = '';
     detachDragListeners();
     if (wasDragging) {
-      if (ui.bottomOpen) saveHeight(ui.bottomHeight);
-      // Clear click suppression after the current event tick if no click fired
+      if (ui.bottomOpen) {
+        if (axis === 'y') saveHeight(ui.bottomHeight);
+        else session.saveSettings();
+      }
       setTimeout(() => {
         suppressNextClick = false;
       }, 0);
@@ -212,16 +323,32 @@
   }
 
   function onWindowResize() {
-    if (maximized && ui.bottomOpen) {
-      ui.bottomHeight = maxHeight();
-    } else {
-      ui.bottomHeight = clampHeight(ui.bottomHeight);
+    if (centerEl) {
+      bodyWidth = Math.max(500, centerEl.clientWidth);
+    }
+    if (!isSide) {
+      if (maximized && ui.bottomOpen) {
+        ui.bottomHeight = maxHeight();
+      } else {
+        ui.bottomHeight = clampHeight(ui.bottomHeight);
+      }
     }
   }
 
+  $effect(() => {
+    const el = centerEl;
+    if (!el) return;
+    bodyWidth = Math.max(500, el.clientWidth);
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width;
+      if (w && w > 100) bodyWidth = w;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
   onMount(() => {
     ui.bottomHeight = loadHeight();
-    // Initialize baseline error id from any already-present errors when Console is open
     let latestErr = 0;
     for (const l of session.consoleLines) {
       if (l.kind === 'error' && l.id > latestErr) latestErr = l.id;
@@ -273,26 +400,50 @@
       hasUnreadError = true;
     }
   });
+
+  let panelStyle = $derived(
+    isSide
+      ? `width:${ui.bottomOpen ? sideWidthPx : SIDE_COLLAPSED_WIDTH}px`
+      : `height:${ui.bottomOpen ? ui.bottomHeight : TAB_BAR_HEIGHT}px`,
+  );
+
+  let splitPctLabel = $derived(`${Math.round((sideWidthPx / Math.max(1, centerWidth)) * 100)}%`);
 </script>
 
 <section
-  class="editor-panel"
+  class="editor-panel dock-{dock}"
+  class:side={isSide}
   class:collapsed={!ui.bottomOpen}
   class:dragging
-  style="height:{ui.bottomOpen ? ui.bottomHeight : TAB_BAR_HEIGHT}px"
+  style={panelStyle}
 >
   {#if ui.bottomOpen}
     <div
       class="resize-handle"
+      class:handle-top={!isSide}
+      class:handle-right={dock === 'left'}
+      class:handle-left={dock === 'right'}
       role="separator"
-      aria-orientation="horizontal"
-      aria-label="Resize bottom panel"
-      onpointerdown={onDragStart}
-    ></div>
+      aria-orientation={isSide ? 'vertical' : 'horizontal'}
+      aria-label={isSide ? 'Drag to adjust map/console split ratio' : 'Resize bottom panel'}
+      title={isSide ? `Drag to resize split (${splitPctLabel}) · Double-click to toggle 50%` : 'Drag to resize height'}
+      onpointerdown={onResizeHandleDown}
+      ondblclick={() => isSide && resetSplitRatio()}
+    >
+      {#if isSide}
+        <span class="split-grip" aria-hidden="true"></span>
+      {/if}
+    </div>
   {/if}
 
   <!-- svelte-ignore a11y_interactive_supports_focus -->
-  <div class="tab-bar" role="tablist" aria-label="Editor panel tabs" onpointerdown={onTabBarPointerDown}>
+  <div
+    class="tab-bar"
+    class:vertical-bar={isSide && !ui.bottomOpen}
+    role="tablist"
+    aria-label="Editor panel tabs"
+    onpointerdown={onTabBarPointerDown}
+  >
     <div class="tabs">
       {#each tabs as tab (tab.id)}
         {@const isActive = ui.bottomOpen && ui.bottomTab === tab.id}
@@ -314,30 +465,87 @@
     </div>
 
     <div class="bar-controls">
+      {#if !isSide || ui.bottomOpen}
+        <div class="dock-group" role="group" aria-label="Console dock position">
+          <button
+            type="button"
+            class="ctrl-btn"
+            class:active={dock === 'left'}
+            title="Dock left (horizontal split: Console | Map)"
+            aria-label="Dock panel left"
+            onclick={() => setDock('left')}
+          >
+            <svg viewBox="0 0 14 14" class="ctl-ico" aria-hidden="true">
+              <path d="M1 2h12v10H1V2zm1.2 1.2v7.6h3.6V3.2H2.2zm4.8 0v7.6h4.8V3.2H7z" />
+              <rect x="2.2" y="3.2" width="3.6" height="7.6" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="ctrl-btn"
+            class:active={dock === 'bottom'}
+            title="Dock bottom (Map above Console)"
+            aria-label="Dock panel bottom"
+            onclick={() => setDock('bottom')}
+          >
+            <svg viewBox="0 0 14 14" class="ctl-ico" aria-hidden="true">
+              <path d="M1 2h12v10H1V2zm1.2 1.2v4h9.6v-4H2.2zm0 5.2v2.4h9.6V8.4H2.2z" />
+              <rect x="2.2" y="8.2" width="9.6" height="2.6" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="ctrl-btn"
+            class:active={dock === 'right'}
+            title="Dock right (horizontal split: Map | Console)"
+            aria-label="Dock panel right"
+            onclick={() => setDock('right')}
+          >
+            <svg viewBox="0 0 14 14" class="ctl-ico" aria-hidden="true">
+              <path d="M1 2h12v10H1V2zm1.2 1.2v7.6H7V3.2H2.2zm6 0v7.6h3.6V3.2H8.2z" />
+              <rect x="8.2" y="3.2" width="3.6" height="7.6" />
+            </svg>
+          </button>
+        </div>
+
+        <span class="ctrl-sep" aria-hidden="true"></span>
+
+        <button
+          type="button"
+          class="ctrl-btn"
+          class:active={maximized && ui.bottomOpen}
+          onclick={toggleMaximize}
+          title={maximized && ui.bottomOpen ? 'Restore panel size' : 'Maximize panel'}
+          aria-label={maximized && ui.bottomOpen ? 'Restore panel size' : 'Maximize panel'}
+        >
+          {#if maximized && ui.bottomOpen}
+            <svg viewBox="0 0 14 14" class="ctl-ico" aria-hidden="true">
+              <path d="M4 2h8v8h-2V4H4V2zM2 5h7v7H2V5zm1.5 1.5v4h4v-4h-4z" />
+            </svg>
+          {:else}
+            <svg viewBox="0 0 14 14" class="ctl-ico" aria-hidden="true">
+              <path d="M2 2h10v10H2V2zm1.5 2v6.5h7V4h-7z" />
+            </svg>
+          {/if}
+        </button>
+      {/if}
+
       <button
-        class="ctrl-btn"
-        class:active={maximized && ui.bottomOpen}
-        onclick={toggleMaximize}
-        title={maximized && ui.bottomOpen ? 'Restore panel height' : 'Maximize panel'}
-        aria-label={maximized && ui.bottomOpen ? 'Restore panel height' : 'Maximize panel'}
-      >
-        {#if maximized && ui.bottomOpen}
-          <svg viewBox="0 0 14 14" class="ctl-ico" aria-hidden="true">
-            <path d="M4 2h8v8h-2V4H4V2zM2 5h7v7H2V5zm1.5 1.5v4h4v-4h-4z" />
-          </svg>
-        {:else}
-          <svg viewBox="0 0 14 14" class="ctl-ico" aria-hidden="true">
-            <path d="M2 2h10v10H2V2zm1.5 2v6.5h7V4h-7z" />
-          </svg>
-        {/if}
-      </button>
-      <button
+        type="button"
         class="ctrl-btn"
         onclick={toggleOpen}
         title={ui.bottomOpen ? 'Collapse panel (`)' : 'Expand panel (`)'}
         aria-label={ui.bottomOpen ? 'Collapse panel' : 'Expand panel'}
       >
-        {ui.bottomOpen ? '_' : '^'}
+        {#if isSide}
+          {#if dock === 'left'}
+            {ui.bottomOpen ? '«' : '»'}
+          {:else}
+            {ui.bottomOpen ? '»' : '«'}
+          {/if}
+        {:else}
+          {ui.bottomOpen ? '_' : '^'}
+        {/if}
       </button>
     </div>
   </div>
@@ -372,19 +580,64 @@
     z-index: 30;
     min-height: 30px;
   }
+  .editor-panel.side {
+    height: 100%;
+    min-width: 30px;
+    box-shadow: none;
+  }
+  .editor-panel.dock-left {
+    border-right: 1px solid #444;
+    box-shadow: 2px 0 8px rgba(0, 0, 0, 0.28);
+  }
+  .editor-panel.dock-right {
+    border-left: 1px solid #444;
+    box-shadow: -2px 0 8px rgba(0, 0, 0, 0.28);
+  }
 
+  /* Resize handles: top for bottom-dock, left/right vertical divider for side-dock */
   .resize-handle {
     position: absolute;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.12s;
+  }
+  .resize-handle.handle-top {
     top: -2px;
     left: 0;
     right: 0;
     height: 5px;
     cursor: ns-resize;
-    z-index: 40;
+  }
+  .resize-handle.handle-right {
+    top: 0;
+    bottom: 0;
+    right: -4px;
+    width: 8px;
+    cursor: ew-resize;
+  }
+  .resize-handle.handle-left {
+    top: 0;
+    bottom: 0;
+    left: -4px;
+    width: 8px;
+    cursor: ew-resize;
   }
   .resize-handle:hover,
   .editor-panel.dragging .resize-handle {
     background: rgba(121, 134, 203, 0.55);
+  }
+  .split-grip {
+    width: 2px;
+    height: 36px;
+    border-radius: 1px;
+    background: rgba(255, 255, 255, 0.25);
+    pointer-events: none;
+  }
+  .resize-handle:hover .split-grip,
+  .editor-panel.dragging .split-grip {
+    background: #fff;
   }
 
   .tab-bar {
@@ -397,11 +650,32 @@
     justify-content: space-between;
     user-select: none;
     cursor: ns-resize;
+    overflow: hidden;
+  }
+  .editor-panel.side .tab-bar {
+    border-top: none;
+    border-bottom: 1px solid #2b2b2b;
+    cursor: ew-resize;
+  }
+  .tab-bar.vertical-bar {
+    height: 100%;
+    flex: 1 1 auto;
+    width: 30px;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: space-between;
+    cursor: pointer;
+    padding: 4px 0;
   }
 
   .tabs {
     display: flex;
     align-items: stretch;
+    min-width: 0;
+  }
+  .tab-bar.vertical-bar .tabs {
+    flex-direction: column;
+    gap: 2px;
   }
 
   .tab {
@@ -423,6 +697,24 @@
     gap: 6px;
     position: relative;
     transition: background 0.12s, color 0.12s;
+  }
+  .editor-panel.side .tab {
+    width: auto;
+    min-width: 58px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+  .tab-bar.vertical-bar .tab {
+    width: 30px;
+    min-width: 0;
+    height: auto;
+    line-height: 1;
+    padding: 10px 4px;
+    border-right: none;
+    border-bottom: 1px solid #3a3a3a;
+    writing-mode: vertical-rl;
+    text-orientation: mixed;
+    font-size: 11px;
   }
   .tab:hover {
     background: #555;
@@ -468,8 +760,29 @@
   .bar-controls {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 3px;
     padding-right: 5px;
+    flex-shrink: 0;
+  }
+  .tab-bar.vertical-bar .bar-controls {
+    flex-direction: column;
+    padding-right: 0;
+    padding-bottom: 4px;
+  }
+
+  .dock-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+    background: rgba(0, 0, 0, 0.22);
+    border-radius: 2px;
+    padding: 1px;
+  }
+  .ctrl-sep {
+    width: 1px;
+    height: 14px;
+    background: #585858;
+    margin: 0 2px;
   }
 
   .ctrl-btn {
@@ -493,7 +806,7 @@
     color: #fff;
   }
   .ctrl-btn.active {
-    background: #555;
+    background: #3f51b5;
     color: #fff;
   }
   .ctl-ico {

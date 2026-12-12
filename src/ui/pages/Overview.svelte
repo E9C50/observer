@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { session } from '../../lib/state/session.svelte';
   import { ui } from '../../lib/state/ui.svelte';
-  import { gclLevel, gplLevel, fmtNum, fmtShort } from '../../lib/game/format';
+  import { gclLevel, gplLevel, fmtNum, fmtRound } from '../../lib/game/format';
   import PageBar from './PageBar.svelte';
   import { badgeUrl, fmtCredits, jumpToRoom } from './helpers';
 
@@ -19,21 +19,24 @@
     peak: number;
   }
 
-  const STATS: { id: string; label: string; short: string }[] = [
-    { id: 'energyHarvested', label: 'Energy Harvested', short: 'Harvested' },
-    { id: 'energyConstruction', label: 'Energy Construction', short: 'Construction' },
-    { id: 'energyCreeps', label: 'Energy Creeps', short: 'Creeps' },
-    { id: 'energyControl', label: 'Energy Control', short: 'Control' },
-    { id: 'creepsProduced', label: 'Creeps Produced', short: 'Produced' },
-    { id: 'creepsLost', label: 'Creeps Lost', short: 'Lost' },
-    { id: 'powerProcessed', label: 'Power Processed', short: 'Power' },
+  const STATS: { id: string; label: string }[] = [
+    { id: 'energyHarvested', label: 'Energy harvested' },
+    { id: 'energyConstruction', label: 'Energy spent on construction' },
+    { id: 'energyCreeps', label: 'Energy spent on creeps' },
+    { id: 'energyControl', label: 'Energy spent on control' },
+    { id: 'creepsProduced', label: 'Creeps produced' },
+    { id: 'creepsLost', label: 'Creeps lost' },
+    { id: 'powerProcessed', label: 'Power processed' },
   ];
 
-  const INTERVALS: { value: number; label: string; range: [string, string] }[] = [
-    { value: 8, label: '1h', range: ['-56m', 'now'] },
-    { value: 180, label: '24h', range: ['-21h', 'now'] },
-    { value: 1440, label: '7d', range: ['-6d', 'now'] },
+  const INTERVALS: { value: number; label: string; desc: string }[] = [
+    { value: 8, label: '1h', desc: 'Last 1 hour' },
+    { value: 180, label: '24h', desc: 'Last 24 hours' },
+    { value: 1440, label: '7d', desc: 'Last 7 days' },
   ];
+
+  const RING_R = 32;
+  const RING_C = 2 * Math.PI * RING_R;
 
   let statName = $state('energyHarvested');
   let interval = $state(8);
@@ -43,18 +46,19 @@
   let rooms = $state<RoomStatCard[]>([]);
   let globalMax = $state(0);
   let usedFallback = $state(false);
-  let badgeFailed = $state(false);
+  let powerCreepCount = $state<number | null>(null);
+  let myRankWorld = $state<{ rank: number; score: number } | null>(null);
+  let myRankPower = $state<{ rank: number; score: number } | null>(null);
 
-  // Double-confirmation respawn modal state: 0 = closed, 1 = step 1, 2 = step 2
+  // Double-confirmation respawn modal state
   let respawnStep = $state<0 | 1 | 2>(0);
   let respawning = $state(false);
   let respawnErr = $state('');
 
   let gcl = $derived(gclLevel(session.user?.gcl || 0));
   let gpl = $derived(gplLevel(session.user?.power || 0));
-  let myBadge = $derived(session.user?.badge ? badgeUrl(session.user?.username) : '');
-  let activeInterval = $derived(INTERVALS.find((i) => i.value === interval) ?? INTERVALS[0]);
-  let activeStat = $derived(STATS.find((s) => s.id === statName) ?? STATS[0]);
+  let myBadge = $derived(session.user?.username ? badgeUrl(session.user.username) : '');
+  let badgeFailed = $state(false);
   let totalAllRooms = $derived(rooms.reduce((acc, r) => acc + r.total, 0));
   let canRespawn = $derived(session.worldStatus === 'normal' || session.worldStatus === 'lost');
 
@@ -73,8 +77,6 @@
     const statsObj: Record<string, any> = block?.stats || {};
     const totalsObj: Record<string, any> = block?.totals || {};
     let maxVal = Number(block?.statsMax) || 0;
-
-    // Also include any room key present in statsObj if rooms list was omitted
     const allIds = roomIds.length ? roomIds : Object.keys(statsObj);
     const items: RoomStatCard[] = allIds.map((room) => {
       const series = parseSeries(statsObj[room]);
@@ -100,7 +102,6 @@
     try {
       const res = await session.api.userOverview(interval, statName);
       if (seq !== reqSeq) return;
-
       if (res?.shards && typeof res.shards === 'object') {
         for (const [sh, block] of Object.entries(res.shards)) {
           const parsed = extractShardRooms(sh, block);
@@ -118,7 +119,6 @@
       error = e?.message || 'Overview endpoint unavailable';
     }
 
-    // Fallback to user/rooms if overview returned empty or failed
     if (collected.length === 0 && session.userId && session.api) {
       try {
         const r = await session.api.userRooms(session.userId);
@@ -126,21 +126,17 @@
         if (r?.shards && typeof r.shards === 'object') {
           for (const [sh, list] of Object.entries(r.shards)) {
             if (!Array.isArray(list)) continue;
-            for (const room of list) {
-              collected.push({ room: String(room), shard: sh, total: 0, series: [], peak: 0 });
-            }
+            for (const room of list) collected.push({ room: String(room), shard: sh, total: 0, series: [], peak: 0 });
           }
         } else if (Array.isArray(r?.rooms)) {
-          for (const room of r.rooms) {
-            collected.push({ room: String(room), shard: session.shard, total: 0, series: [], peak: 0 });
-          }
+          for (const room of r.rooms) collected.push({ room: String(room), shard: session.shard, total: 0, series: [], peak: 0 });
         }
         if (collected.length > 0) {
           usedFallback = true;
           error = '';
         }
       } catch {
-        /* keep existing error or empty state */
+        /* ignore */
       }
     }
 
@@ -156,44 +152,41 @@
   });
 
   onMount(() => {
-    // Refresh /me and worldStatus gently on page entry
     session.api?.me().then((me) => { if (me) session.user = me; }).catch(() => {});
     session.api?.worldStatus().then((ws) => { if (ws?.status) session.worldStatus = ws.status; }).catch(() => {});
+    session.api?.powerCreepsList().then((r) => {
+      if (Array.isArray(r?.list)) powerCreepCount = r.list.length;
+    }).catch(() => {});
+    if (session.user?.username && session.api) {
+      const u = session.user.username;
+      session.api.leaderboardFind(u, 'world').then((r) => {
+        const entry = Array.isArray(r?.list) && r.list.length ? r.list[r.list.length - 1] : r;
+        if (entry && typeof entry.rank === 'number') myRankWorld = { rank: entry.rank + 1, score: Number(entry.score) || 0 };
+      }).catch(() => {});
+      session.api.leaderboardFind(u, 'power').then((r) => {
+        const entry = Array.isArray(r?.list) && r.list.length ? r.list[r.list.length - 1] : r;
+        if (entry && typeof entry.rank === 'number') myRankPower = { rank: entry.rank + 1, score: Number(entry.score) || 0 };
+      }).catch(() => {});
+    }
   });
 
-  function sparklineGeometry(series: StatPoint[], scaleMax: number) {
-    const W = 240;
-    const H = 64;
-    const padX = 4;
-    const padTop = 8;
-    const padBottom = 6;
-    const plotW = W - padX * 2;
-    const plotH = H - padTop - padBottom;
-    const denom = scaleMax > 0 ? scaleMax : 1;
-
-    if (series.length === 0) return null;
-
-    const coords = series.map((pt, i) => {
-      const x = series.length === 1 ? padX + plotW / 2 : padX + (i / (series.length - 1)) * plotW;
-      const ratio = Math.max(0, Math.min(1, pt.value / denom));
-      const y = padTop + plotH * (1 - ratio);
-      return { x, y, value: pt.value };
+  function buildSparkPath(series: StatPoint[], maxScale: number, width = 220, height = 46): { line: string; area: string } {
+    if (!series.length) return { line: '', area: '' };
+    const top = Math.max(1, maxScale);
+    const padY = 4;
+    const usableH = height - padY * 2;
+    const n = series.length;
+    const pts = series.map((p, i) => {
+      const x = n === 1 ? width / 2 : (i / (n - 1)) * width;
+      const y = padY + usableH * (1 - Math.max(0, Math.min(1, p.value / top)));
+      return [x, y] as const;
     });
-
-    const line = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
-    const baseY = (padTop + plotH).toFixed(1);
-    const firstX = coords[0].x.toFixed(1);
-    const lastX = coords[coords.length - 1].x.toFixed(1);
-    const area = `M ${firstX},${baseY} L ${coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' L ')} L ${lastX},${baseY} Z`;
-
-    return { W, H, coords, line, area, baseY: padTop + plotH };
+    const line = pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+    const area = `${line} L${pts[pts.length - 1][0].toFixed(1)},${height} L${pts[0][0].toFixed(1)},${height} Z`;
+    return { line, area };
   }
 
-  function openRoom(card: RoomStatCard) {
-    jumpToRoom(card.room, card.shard);
-  }
-
-  async function executeRespawn() {
+  async function confirmRespawn() {
     if (!session.api || respawning) return;
     respawning = true;
     respawnErr = '';
@@ -201,863 +194,694 @@
       await session.api.respawn();
       session.worldStatus = 'empty';
       respawnStep = 0;
-      ui.showToast('Respawn initiated. Choose a room in the World view to place your new spawn.');
-      await loadOverview();
+      ui.showToast('Respawn initiated — select a new room on the World Map');
+      ui.page = 'world';
     } catch (e: any) {
       respawnErr = e?.message || 'Respawn failed';
     } finally {
       respawning = false;
     }
   }
+
+  function ringOffset(pct: number): number {
+    return RING_C * (1 - Math.max(0, Math.min(100, pct)) / 100);
+  }
 </script>
 
-<div class="page">
-  <PageBar title="Overview" subtitle="{session.server?.name ?? ''}{session.shard ? ` · ${session.shard}` : ''}">
-    {#snippet actions()}
-      <button class="ui-ghost-btn" onclick={loadOverview} disabled={loading}>
-        {loading ? 'Loading…' : '↻ Refresh'}
-      </button>
-      {#if canRespawn}
-        <button class="ui-danger-btn" onclick={() => ((respawnErr = ''), (respawnStep = 1))}>
-          Respawn
-        </button>
-      {/if}
-    {/snippet}
-  </PageBar>
+<div class="page-scroll">
+  <section class="game-overview">
+    <PageBar
+      title="Overview"
+      subtitle="{session.user?.username ?? ''} · {session.server?.name ?? ''}{session.shard ? ` · ${session.shard}` : ''}"
+      maxWidth="900px"
+    >
+      {#snippet leading()}
+        {#if myBadge && !badgeFailed}
+          <img class="ov-badge" src={myBadge} alt="" onerror={() => (badgeFailed = true)} />
+        {/if}
+      {/snippet}
+      {#snippet actions()}
+        <button type="button" class="md-btn" onclick={() => ui.openProfile()}>Profile</button>
+        <button type="button" class="md-btn primary" onclick={() => (ui.page = 'power')}>Power Creeps</button>
+        {#if canRespawn}
+          <button
+            type="button"
+            class="md-btn warn"
+            onclick={() => {
+              respawnErr = '';
+              respawnStep = 1;
+            }}
+          >
+            Respawn
+          </button>
+        {/if}
+      {/snippet}
+    </PageBar>
 
-  <div class="scroll">
-    <div class="container">
-      <!-- Account summary grid -->
-      <section class="summary-grid">
-        <div class="card profile-card">
-          <div class="avatar-wrap">
-            {#if myBadge && !badgeFailed}
-              <img
-                src={myBadge}
-                alt={session.user?.username ?? 'Badge'}
-                class="badge-img"
-                onerror={() => (badgeFailed = true)}
-              />
-            {:else}
-              <div class="badge-fallback">{(session.user?.username || '?').slice(0, 2).toUpperCase()}</div>
-            {/if}
-          </div>
-          <div class="profile-meta">
-            <div class="username">{session.user?.username ?? '—'}</div>
-            <div class="server-line">
-              <span>{session.server?.name ?? 'Unknown server'}</span>
-              {#if session.worldStatus}
-                <span class="status-pill" class:normal={session.worldStatus === 'normal'} class:lost={session.worldStatus === 'lost'} class:empty={session.worldStatus === 'empty'}>
-                  {session.worldStatus}
+    <div class="overview-body">
+      <!-- Official 2-column GCL / GPL .overview-block cards -->
+      <div class="rank-grid">
+        <div class="overview-block">
+          <h2>Global Control Level</h2>
+          <div class="rank-row">
+            <div class="level-ring gcl">
+              <svg viewBox="0 0 74 74" aria-hidden="true">
+                <circle cx="37" cy="37" r={RING_R} class="ring-track" />
+                <circle
+                  cx="37"
+                  cy="37"
+                  r={RING_R}
+                  class="ring-fill gcl-stroke"
+                  stroke-dasharray={RING_C}
+                  stroke-dashoffset={ringOffset(gcl.progressPct)}
+                />
+              </svg>
+              <div class="ring-text">
+                <div class="ring-num">{gcl.level}</div>
+                <div class="ring-lbl">GCL</div>
+              </div>
+            </div>
+            <div class="rank-info">
+              <div class="rank-stat">
+                <span class="k">Progress:</span>
+                <span class="v" title="{fmtNum(gcl.progress)} / {fmtNum(gcl.total)}">
+                  {fmtRound(gcl.progress)} / {fmtRound(gcl.total)} ({gcl.progressPct.toFixed(1)}%)
                 </span>
+              </div>
+              <div class="rank-stat">
+                <span class="k">Max rooms:</span>
+                <span class="v">{gcl.level}</span>
+              </div>
+              {#if myRankWorld}
+                <div class="rank-stat">
+                  <span class="k">World rank:</span>
+                  <button type="button" class="link-inline" onclick={() => (ui.page = 'leaderboard')}>
+                    #{myRankWorld.rank} ({fmtRound(myRankWorld.score)})
+                  </button>
+                </div>
+              {/if}
+              <div class="rank-stat">
+                <span class="k">CPU / Credits:</span>
+                <span class="v">
+                  {session.user?.cpu ?? 0} CPU · {fmtCredits(session.user?.money ?? 0)} cr
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="overview-block">
+          <div class="block-head">
+            <h2>Global Power Level</h2>
+            <button type="button" class="link-inline" onclick={() => (ui.page = 'power')}>
+              Manage Power Creeps →
+            </button>
+          </div>
+          <div class="rank-row">
+            <div class="level-ring gpl">
+              <svg viewBox="0 0 74 74" aria-hidden="true">
+                <circle cx="37" cy="37" r={RING_R} class="ring-track" />
+                <circle
+                  cx="37"
+                  cy="37"
+                  r={RING_R}
+                  class="ring-fill gpl-stroke"
+                  stroke-dasharray={RING_C}
+                  stroke-dashoffset={ringOffset(gpl.progressPct)}
+                />
+              </svg>
+              <div class="ring-text">
+                <div class="ring-num">{gpl.level}</div>
+                <div class="ring-lbl">GPL</div>
+              </div>
+            </div>
+            <div class="rank-info">
+              <div class="rank-stat">
+                <span class="k">Progress:</span>
+                <span class="v" title="{fmtNum(gpl.progress)} / {fmtNum(gpl.total)}">
+                  {fmtRound(gpl.progress)} / {fmtRound(gpl.total)} ({gpl.progressPct.toFixed(1)}%)
+                </span>
+              </div>
+              <div class="rank-stat">
+                <span class="k">Total Power:</span>
+                <span class="v">{fmtNum(session.user?.power ?? 0)}</span>
+              </div>
+              {#if powerCreepCount !== null}
+                <div class="rank-stat">
+                  <span class="k">Power Creeps:</span>
+                  <button type="button" class="link-inline" onclick={() => (ui.page = 'power')}>
+                    {powerCreepCount} created
+                  </button>
+                </div>
+              {/if}
+              {#if myRankPower}
+                <div class="rank-stat">
+                  <span class="k">Power rank:</span>
+                  <button type="button" class="link-inline" onclick={() => (ui.page = 'leaderboard')}>
+                    #{myRankPower.rank} ({fmtRound(myRankPower.score)})
+                  </button>
+                </div>
               {/if}
             </div>
-            <div class="shard-line">
-              {#if session.shards.length > 0}
-                {session.shards.length} {session.shards.length === 1 ? 'shard' : 'shards'} · active: <span class="amber">{session.shard}</span>
-              {:else}
-                Single-shard / Private server
+          </div>
+        </div>
+      </div>
+
+      <!-- Official Room Statistics block -->
+      <div class="overview-block">
+        <div class="stats-toolbar">
+          <div class="stats-title">
+            <h2>Room Statistics</h2>
+            <span class="total-badge">
+              {rooms.length} {rooms.length === 1 ? 'room' : 'rooms'}
+              {#if totalAllRooms > 0}
+                · Total: <b>{fmtRound(totalAllRooms)}</b>
               {/if}
-            </div>
-          </div>
-        </div>
-
-        <div class="card stat-card">
-          <div class="card-head">
-            <span class="card-label">Global Control Level</span>
-            <span class="big-val accent">GCL {gcl.level}</span>
-          </div>
-          <div class="progress-track">
-            <div class="progress-fill gcl" style="width: {Math.max(0, Math.min(100, gcl.progressPct))}%"></div>
-          </div>
-          <div class="card-foot">
-            <span>{fmtShort(gcl.progress)} / {fmtShort(gcl.total)}</span>
-            <span>{gcl.progressPct.toFixed(1)}%</span>
-          </div>
-        </div>
-
-        <div class="card stat-card">
-          <div class="card-head">
-            <span class="card-label">Global Power Level</span>
-            <span class="big-val power">GPL {gpl.level}</span>
-          </div>
-          <div class="progress-track">
-            <div class="progress-fill gpl" style="width: {Math.max(0, Math.min(100, gpl.progressPct))}%"></div>
-          </div>
-          <div class="card-foot">
-            <span>{fmtShort(gpl.progress)} / {fmtShort(gpl.total)}</span>
-            <span>{gpl.progressPct.toFixed(1)}%</span>
-          </div>
-        </div>
-
-        <div class="card stat-card">
-          <div class="card-head">
-            <span class="card-label">CPU Limit</span>
-            <span class="big-val">{session.user?.cpu ?? '—'}</span>
-          </div>
-          <div class="metric-sub">
-            Live usage: <span class="mono bright">{session.cpu.cpu}</span> / {session.user?.cpu ?? '—'}
-          </div>
-          <div class="card-foot">
-            <span>Memory: {(session.cpu.memory / 1024).toFixed(1)} KB</span>
-            <span>Tick: {session.gameTime ? fmtNum(session.gameTime) : '—'}</span>
-          </div>
-        </div>
-
-        <div class="card stat-card">
-          <div class="card-head">
-            <span class="card-label">Credits</span>
-            <span class="big-val amber">{fmtCredits(session.user?.money ?? 0)}</span>
-          </div>
-          <div class="metric-sub">
-            Rooms controlled: <span class="bright">{rooms.length}</span>
-          </div>
-          <div class="card-foot">
-            <button class="link-btn" onclick={() => (ui.page = 'market')}>Open Market →</button>
-            <button class="link-btn" onclick={() => (ui.page = 'leaderboard')}>Leaderboard →</button>
-          </div>
-        </div>
-      </section>
-
-      <!-- Room statistics controls -->
-      <section class="rooms-section">
-        <div class="section-bar">
-          <div class="section-title-group">
-            <h2>Rooms</h2>
-            <span class="pill-count">{rooms.length}</span>
-            {#if totalAllRooms > 0}
-              <span class="total-sum">
-                Total {activeStat.label}: <b class="amber">{fmtNum(totalAllRooms)}</b>
-              </span>
-            {/if}
+            </span>
           </div>
 
-          <div class="controls">
-            <select class="ui-select" bind:value={statName} aria-label="Statistic">
-              {#each STATS as st}
-                <option value={st.id}>{st.label}</option>
+          <div class="stats-controls">
+            <select class="off-select" bind:value={statName} aria-label="Statistic metric">
+              {#each STATS as s}
+                <option value={s.id}>{s.label}</option>
               {/each}
             </select>
 
-            <div class="segmented" role="group" aria-label="Interval">
+            <div class="interval-group" role="group" aria-label="Time interval">
               {#each INTERVALS as iv}
-                <button class:active={interval === iv.value} onclick={() => (interval = iv.value)}>
+                <button
+                  type="button"
+                  class="iv-btn"
+                  class:active={interval === iv.value}
+                  title={iv.desc}
+                  onclick={() => (interval = iv.value)}
+                >
                   {iv.label}
                 </button>
               {/each}
             </div>
 
-            <label class="toggle-inline" title="Scale each room chart independently">
+            <label class="norm-check" title="Use same vertical scale across all room graphs">
               <input type="checkbox" bind:checked={normalizeScale} />
-              <span>Normalize</span>
+              <span>Same scale</span>
             </label>
           </div>
         </div>
 
-        {#if error}
-          <div class="banner warn">{error}</div>
-        {/if}
-        {#if usedFallback}
-          <div class="banner info">
-            Detailed overview telemetry is unavailable on this server; displaying owned rooms list.
-          </div>
-        {/if}
-
         {#if loading && rooms.length === 0}
-          <div class="empty-card">Loading room statistics…</div>
+          <div class="state-msg">Loading room statistics…</div>
+        {:else if error && rooms.length === 0}
+          <div class="state-msg err">{error}</div>
         {:else if rooms.length === 0}
-          <div class="empty-card">
-            <div class="empty-title">No controlled rooms found</div>
-            <div class="empty-sub">
-              {#if session.worldStatus === 'empty'}
-                You haven't placed a spawn yet. Head to the World view to choose a starting room.
-              {:else}
-                Rooms with claimed controllers will appear here with telemetry sparklines.
-              {/if}
-            </div>
-            <button class="ui-btn primary-sm" onclick={() => (ui.page = 'world')}>Explore World</button>
+          <div class="state-msg">
+            No controlled rooms found.
+            <button type="button" class="link-inline" onclick={() => (ui.page = 'world')}>Go to World Map</button>
           </div>
         {:else}
+          {#if usedFallback}
+            <div class="fallback-note">Room graph history unavailable on this server — showing controlled rooms list.</div>
+          {/if}
           <div class="rooms-grid">
-            {#each rooms as card (card.shard ? `${card.shard}/${card.room}` : card.room)}
-              {@const scaleMax = normalizeScale ? card.peak : Math.max(globalMax, card.peak)}
-              {@const geo = sparklineGeometry(card.series, scaleMax)}
-              {@const gradId = `spark-${(card.shard || 'x')}-${card.room}`}
-              <button class="room-card" onclick={() => openRoom(card)}>
-                <div class="room-head">
-                  <div class="room-ident">
-                    <span class="room-name">{card.room}</span>
-                    {#if card.shard}
-                      <span class="shard-tag">{card.shard}</span>
+            {#each rooms as r (`${r.shard ?? ''}:${r.room}`)}
+              {@const scale = normalizeScale ? globalMax : r.peak}
+              {@const paths = buildSparkPath(r.series, scale)}
+              <button
+                type="button"
+                class="room-card"
+                onclick={() => jumpToRoom(r.room, r.shard)}
+              >
+                <div class="rc-top">
+                  <div class="rc-name">
+                    <span class="room-id">{r.room}</span>
+                    {#if r.shard}
+                      <span class="shard-pill">{r.shard}</span>
                     {/if}
                   </div>
-                  <div class="room-total" title="{activeStat.label}: {fmtNum(card.total)}">
-                    <span class="total-num">{card.series.length > 0 || card.total > 0 ? fmtShort(card.total) : '—'}</span>
-                    <span class="total-lbl">{activeStat.short}</span>
-                  </div>
+                  <div class="rc-total" title={fmtNum(r.total)}>{fmtRound(r.total)}</div>
                 </div>
-
-                <div class="spark-box">
-                  {#if geo}
-                    <svg viewBox="0 0 {geo.W} {geo.H}" class="spark-svg" preserveAspectRatio="none">
-                      <defs>
-                        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stop-color="#5973FF" stop-opacity="0.35" />
-                          <stop offset="100%" stop-color="#5973FF" stop-opacity="0.02" />
-                        </linearGradient>
-                      </defs>
-                      <line x1="4" y1={geo.baseY} x2={geo.W - 4} y2={geo.baseY} stroke="rgba(236,239,255,0.08)" stroke-width="1" />
-                      <line x1="4" y1="32" x2={geo.W - 4} y2="32" stroke="rgba(236,239,255,0.05)" stroke-dasharray="3,3" stroke-width="1" />
-                      <path d={geo.area} fill={`url(#${gradId})`} />
-                      <polyline
-                        points={geo.line}
-                        fill="none"
-                        stroke="#5973FF"
-                        stroke-width="2"
-                        stroke-linejoin="round"
-                        stroke-linecap="round"
-                      />
-                      {#each geo.coords as pt, idx}
-                        <circle
-                          cx={pt.x}
-                          cy={pt.y}
-                          r={idx === geo.coords.length - 1 ? 3 : 1.75}
-                          fill={idx === geo.coords.length - 1 ? '#FFD180' : '#5973FF'}
-                        >
-                          <title>{fmtNum(pt.value)}</title>
-                        </circle>
-                      {/each}
-                    </svg>
-                    <div class="spark-axis">
-                      <span>{activeInterval.range[0]}</span>
-                      <span>peak {fmtShort(card.peak)}</span>
-                      <span>{activeInterval.range[1]}</span>
-                    </div>
-                  {:else}
-                    <div class="spark-empty">
-                      <svg viewBox="0 0 240 44" class="spark-svg muted-line" preserveAspectRatio="none">
-                        <line x1="4" y1="36" x2="236" y2="36" stroke="rgba(236,239,255,0.12)" stroke-dasharray="4,4" stroke-width="1.5" />
-                      </svg>
-                      <span>No stats for this interval</span>
-                    </div>
-                  {/if}
-                </div>
-
-                <div class="room-foot">
-                  <span>Open in World View</span>
-                  <span class="go-arrow">→</span>
-                </div>
+                {#if r.series.length > 0}
+                  <svg class="spark" viewBox="0 0 220 46" preserveAspectRatio="none" aria-hidden="true">
+                    <path d={paths.area} class="spark-area" />
+                    <path d={paths.line} class="spark-line" />
+                  </svg>
+                {:else}
+                  <div class="spark-empty">Click to view room</div>
+                {/if}
               </button>
             {/each}
           </div>
         {/if}
-      </section>
+      </div>
     </div>
-  </div>
+  </section>
 </div>
 
-<!-- Double-confirmation Respawn Modal -->
 {#if respawnStep > 0}
   <div class="modal-backdrop" role="presentation" onclick={() => !respawning && (respawnStep = 0)}>
-    <div class="modal" role="dialog" aria-modal="true" aria-label="Confirm Respawn" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.key === 'Escape' && !respawning && (respawnStep = 0)}>
-      {#if respawnStep === 1}
-        <div class="modal-head danger">
-          <h3>Respawn your empire?</h3>
-          <span class="step-tag">Step 1 of 2</span>
-        </div>
-        <div class="modal-body">
-          <p>
-            Respawning will <strong>permanently destroy all your creeps, structures, construction sites, and unclaim all your rooms</strong> on this server.
-          </p>
-          <p class="muted-p">
-            Your GCL, GPL, credits, and scripts are preserved. You will be able to choose a new starting room afterwards.
-          </p>
-        </div>
-        <div class="modal-foot">
-          <button class="ui-ghost-btn" onclick={() => (respawnStep = 0)}>Cancel</button>
-          <button class="ui-danger-btn solid" onclick={() => (respawnStep = 2)}>I understand, continue →</button>
-        </div>
-      {:else}
-        <div class="modal-head danger">
-          <h3>Final Confirmation</h3>
-          <span class="step-tag">Step 2 of 2</span>
-        </div>
-        <div class="modal-body">
-          <p>
-            Are you <strong>absolutely sure</strong> you want to respawn <strong>{session.user?.username}</strong>? This action cannot be undone.
-          </p>
-          {#if respawnErr}
-            <div class="banner warn">{respawnErr}</div>
-          {/if}
-        </div>
-        <div class="modal-foot">
-          <button class="ui-ghost-btn" disabled={respawning} onclick={() => (respawnStep = 1)}>← Back</button>
-          <button class="ui-danger-btn solid" disabled={respawning} onclick={executeRespawn}>
+    <div
+      class="modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Confirm Respawn"
+      tabindex="-1"
+      onclick={(e) => e.stopPropagation()}
+      onkeydown={(e) => e.key === 'Escape' && !respawning && (respawnStep = 0)}
+    >
+      <h3>{respawnStep === 1 ? 'Respawn in a new location?' : 'Final confirmation'}</h3>
+      <p>
+        {#if respawnStep === 1}
+          Respawning will remove all your existing rooms, structures, creeps, and construction sites. Your GCL, GPL,
+          Power Creeps, credits, and code remain intact.
+        {:else}
+          This action cannot be undone. Are you completely sure you want to destroy all your rooms and respawn?
+        {/if}
+      </p>
+      {#if respawnErr}
+        <div class="modal-err">{respawnErr}</div>
+      {/if}
+      <div class="modal-actions">
+        <button type="button" class="md-btn" disabled={respawning} onclick={() => (respawnStep = 0)}>Cancel</button>
+        {#if respawnStep === 1}
+          <button type="button" class="md-btn warn" onclick={() => (respawnStep = 2)}>Continue</button>
+        {:else}
+          <button type="button" class="md-btn danger" disabled={respawning} onclick={confirmRespawn}>
             {respawning ? 'Respawning…' : 'Confirm Respawn'}
           </button>
-        </div>
-      {/if}
+        {/if}
+      </div>
     </div>
   </div>
 {/if}
 
 <style>
-  .page {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    min-height: 0;
-  }
-  .scroll {
+  .page-scroll {
     flex: 1;
+    min-height: 0;
     overflow-y: auto;
-    padding: 24px;
+    padding-bottom: 40px;
   }
-  .container {
-    max-width: 1240px;
-    margin: 0 auto;
+  .game-overview {
+    width: 100%;
+    color: #ccc;
+    font-family: Roboto, sans-serif;
+  }
+  .ov-badge {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.45);
+    display: block;
+  }
+  .overview-body {
+    max-width: 900px;
+    margin: 20px auto 0 auto;
+    padding: 0 24px;
     display: flex;
     flex-direction: column;
-    gap: 24px;
+    gap: 20px;
   }
-
-  .summary-grid {
+  .rank-grid {
     display: grid;
-    grid-template-columns: minmax(250px, 1.45fr) repeat(4, minmax(175px, 1fr));
-    gap: 14px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
   }
-  @media (max-width: 1120px) {
-    .summary-grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .profile-card {
-      grid-column: 1 / -1;
-    }
-  }
-  @media (max-width: 600px) {
-    .summary-grid {
+  @media (max-width: 720px) {
+    .rank-grid {
       grid-template-columns: 1fr;
     }
   }
-  .card {
-    background: var(--ui-card);
-    border: 1px solid rgba(236, 239, 255, 0.06);
-    border-radius: 4px;
+  /* Official .overview-block */
+  .overview-block {
+    background: #222;
+    box-shadow: 0 2px 2px rgba(0, 0, 0, 0.25);
     padding: 16px 18px;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    gap: 10px;
+    text-align: left;
   }
-  .profile-card {
-    flex-direction: row;
-    align-items: center;
-    justify-content: flex-start;
-    gap: 14px;
-  }
-  .avatar-wrap {
-    width: 56px;
-    height: 56px;
-    flex-shrink: 0;
-    border-radius: 50%;
-    overflow: hidden;
-    background: #131416;
-    border: 2px solid rgba(89, 115, 255, 0.35);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .badge-img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-  }
-  .badge-fallback {
+  .overview-block h2 {
+    margin: 0 0 12px 0;
     font-size: 18px;
-    font-weight: 600;
-    color: var(--ui-accent);
+    font-weight: 400;
+    color: #ffd180;
   }
-  .profile-meta {
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .username {
-    font-size: 20px;
-    font-weight: 500;
-    color: var(--ui-text);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .server-line {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 12px;
-    color: var(--ui-text-60);
-    flex-wrap: wrap;
-  }
-  .shard-line {
-    font-size: 12px;
-    color: var(--ui-text-40);
-  }
-  .status-pill {
-    padding: 1px 7px;
-    border-radius: 10px;
-    font-size: 10px;
-    font-weight: 500;
-    text-transform: uppercase;
-    letter-spacing: 0.4px;
-    background: rgba(236, 239, 255, 0.1);
-    color: var(--ui-text-60);
-  }
-  .status-pill.normal {
-    background: rgba(128, 212, 123, 0.16);
-    color: var(--ui-success);
-  }
-  .status-pill.lost {
-    background: rgba(255, 115, 120, 0.18);
-    color: var(--ui-warning);
-  }
-  .status-pill.empty {
-    background: rgba(255, 209, 128, 0.16);
-    color: var(--amber);
-  }
-
-  .card-head {
+  .block-head {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
     gap: 8px;
+    margin-bottom: 12px;
   }
-  .card-label {
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.6px;
-    color: var(--ui-text-40);
-    font-weight: 500;
+  .block-head h2 {
+    margin: 0;
   }
-  .big-val {
-    font-size: 19px;
-    font-weight: 600;
-    color: var(--ui-text);
-    white-space: nowrap;
+  .rank-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  /* Official 73x73 circular GCL / GPL ring */
+  .level-ring {
+    position: relative;
+    width: 74px;
+    height: 74px;
+    border-radius: 50%;
+    background: #2c2c2c;
+    box-shadow: 0 3px 4px rgba(0, 0, 0, 0.4);
     flex-shrink: 0;
   }
-  .big-val.accent {
-    color: var(--ui-accent);
+  .level-ring svg {
+    position: absolute;
+    inset: 0;
+    width: 74px;
+    height: 74px;
+    transform: rotate(-90deg);
   }
-  .big-val.power {
-    color: #ff7378;
+  .ring-track {
+    fill: none;
+    stroke: #3a3a3a;
+    stroke-width: 5.5;
   }
-  .big-val.amber {
-    color: var(--amber);
+  .ring-fill {
+    fill: none;
+    stroke-width: 5.5;
+    stroke-linecap: round;
+    transition: stroke-dashoffset 0.35s ease;
   }
-  .progress-track {
-    height: 6px;
-    background: rgba(236, 239, 255, 0.08);
-    border-radius: 3px;
-    overflow: hidden;
+  .gcl-stroke {
+    stroke: #4db6ac;
   }
-  .progress-fill {
-    height: 100%;
-    border-radius: 3px;
-    transition: width 0.35s ease;
+  .gpl-stroke {
+    stroke: #c54444;
   }
-  .progress-fill.gcl {
-    background: linear-gradient(90deg, var(--ui-primary), var(--ui-accent));
-  }
-  .progress-fill.gpl {
-    background: linear-gradient(90deg, #b83b44, #ff7378);
-  }
-  .metric-sub {
-    font-size: 12px;
-    color: var(--ui-text-60);
-  }
-  .bright {
-    color: var(--ui-text);
-    font-weight: 500;
-  }
-  .card-foot {
+  .ring-text {
+    position: absolute;
+    inset: 0;
     display: flex;
-    justify-content: space-between;
+    flex-direction: column;
     align-items: center;
-    font-size: 11px;
-    color: var(--ui-text-40);
+    justify-content: center;
+    line-height: 1;
   }
-  .link-btn {
+  .ring-num {
+    font-size: 24px;
+    font-weight: 700;
+  }
+  .level-ring.gcl .ring-num {
+    color: #a7ffeb;
+  }
+  .level-ring.gpl .ring-num {
+    color: #ff9a9a;
+  }
+  .ring-lbl {
+    font-size: 10px;
+    font-weight: 400;
+    color: #aaa;
+    margin-top: 2px;
+    letter-spacing: 0.4px;
+  }
+  .rank-info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 13px;
+  }
+  .rank-stat {
+    display: flex;
+    gap: 6px;
+    align-items: baseline;
+    flex-wrap: wrap;
+  }
+  .rank-stat .k {
+    color: #888;
+  }
+  .rank-stat .v {
+    color: #ddd;
+    font-variant-numeric: tabular-nums;
+  }
+  .link-inline {
     background: none;
     border: none;
     padding: 0;
-    color: var(--ui-accent);
+    color: #428bca;
+    font: inherit;
     font-size: 12px;
     cursor: pointer;
   }
-  .link-btn:hover {
-    color: var(--ui-accent-hover);
+  .link-inline:hover {
     text-decoration: underline;
+    color: #6ab0f3;
   }
 
-  .rooms-section {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
-  .section-bar {
+  /* Room Stats */
+  .stats-toolbar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    flex-wrap: wrap;
     gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid #333;
   }
-  .section-title-group {
+  .stats-title {
     display: flex;
-    align-items: center;
+    align-items: baseline;
     gap: 10px;
   }
-  h2 {
+  .stats-title h2 {
     margin: 0;
-    font-size: 17px;
-    font-weight: 500;
-    color: var(--ui-text);
   }
-  .pill-count {
-    background: rgba(89, 115, 255, 0.18);
-    color: var(--ui-accent);
-    font-size: 11px;
-    font-weight: 600;
-    padding: 2px 8px;
-    border-radius: 10px;
-  }
-  .total-sum {
+  .total-badge {
     font-size: 12px;
-    color: var(--ui-text-60);
-    margin-left: 6px;
+    color: #888;
   }
-  .controls {
+  .total-badge b {
+    color: #ddd;
+    font-weight: 500;
+  }
+  .stats-controls {
     display: flex;
     align-items: center;
     gap: 10px;
     flex-wrap: wrap;
   }
-  .ui-select {
-    height: 32px;
-    background: var(--ui-card);
-    border: 1px solid rgba(236, 239, 255, 0.12);
-    border-radius: 3px;
-    color: var(--ui-text-80);
-    padding: 0 10px;
+  .off-select {
+    background: #2b2b2b;
+    color: #ddd;
+    border: 1px solid #444;
+    border-radius: 2px;
+    padding: 5px 10px;
     font-size: 12px;
     cursor: pointer;
   }
-  .ui-select:focus {
-    border-color: var(--ui-accent);
-    box-shadow: none;
-  }
-  .segmented {
+  .interval-group {
     display: inline-flex;
-    background: var(--ui-card);
-    border: 1px solid rgba(236, 239, 255, 0.1);
-    border-radius: 3px;
+    border: 1px solid #444;
+    border-radius: 2px;
     overflow: hidden;
   }
-  .segmented button {
-    background: none;
+  .iv-btn {
+    background: #2b2b2b;
     border: none;
-    padding: 6px 12px;
+    border-right: 1px solid #444;
+    color: #aaa;
+    padding: 5px 10px;
     font-size: 12px;
-    color: var(--ui-text-60);
     cursor: pointer;
-    transition: background 0.15s, color 0.15s;
   }
-  .segmented button:hover {
-    color: var(--ui-text);
+  .iv-btn:last-child {
+    border-right: none;
   }
-  .segmented button.active {
-    background: var(--ui-primary);
+  .iv-btn:hover {
+    background: #383838;
     color: #fff;
-    font-weight: 500;
   }
-  .toggle-inline {
+  .iv-btn.active {
+    background: #3f51b5;
+    color: #fff;
+  }
+  .norm-check {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     font-size: 12px;
-    color: var(--ui-text-60);
+    color: #999;
     cursor: pointer;
   }
-
-  .banner {
-    padding: 10px 14px;
-    border-radius: 4px;
-    font-size: 12px;
-  }
-  .banner.warn {
-    background: rgba(255, 115, 120, 0.12);
-    border: 1px solid rgba(255, 115, 120, 0.3);
-    color: var(--ui-warning);
-  }
-  .banner.info {
-    background: rgba(89, 115, 255, 0.1);
-    border: 1px solid rgba(89, 115, 255, 0.25);
-    color: var(--ui-text-80);
-  }
-
-  .empty-card {
-    background: var(--ui-card);
-    border: 1px solid rgba(236, 239, 255, 0.06);
-    border-radius: 4px;
-    padding: 40px 24px;
-    text-align: center;
-    color: var(--ui-text-60);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 10px;
-  }
-  .empty-title {
-    font-size: 16px;
-    font-weight: 500;
-    color: var(--ui-text);
-  }
-  .empty-sub {
-    font-size: 13px;
-    color: var(--ui-text-40);
-    max-width: 440px;
-  }
-  .primary-sm {
-    height: 36px;
-    padding: 0 18px;
-    font-size: 13px;
-    margin-top: 6px;
+  .norm-check input {
+    accent-color: #3f51b5;
   }
 
   .rooms-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
-    gap: 14px;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 10px;
   }
   .room-card {
-    text-align: left;
-    background: var(--ui-card);
-    border: 1px solid rgba(236, 239, 255, 0.07);
-    border-radius: 4px;
-    padding: 14px 16px 12px;
-    cursor: pointer;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    transition: border-color 0.2s, box-shadow 0.2s, transform 0.15s;
+    gap: 6px;
+    padding: 10px 12px;
+    background: #2a2a2a;
+    border: 1px solid #353535;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.12s, border-color 0.12s;
   }
   .room-card:hover {
-    border-color: rgba(89, 115, 255, 0.5);
-    box-shadow: 0 4px 24px rgba(89, 115, 255, 0.12);
-    transform: translateY(-1px);
+    background: #313131;
+    border-color: #3f51b5;
   }
-  .room-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 8px;
-  }
-  .room-ident {
+  .rc-top {
     display: flex;
     align-items: center;
-    gap: 8px;
-  }
-  .room-name {
-    font-size: 16px;
-    font-weight: 600;
-    color: var(--amber);
-    font-family: var(--font-mono);
-  }
-  .shard-tag {
-    font-size: 10px;
-    padding: 2px 6px;
-    border-radius: 3px;
-    background: rgba(89, 115, 255, 0.15);
-    color: var(--ui-accent);
-    font-weight: 500;
-  }
-  .room-total {
-    text-align: right;
-    display: flex;
-    flex-direction: column;
-  }
-  .total-num {
-    font-size: 15px;
-    font-weight: 600;
-    color: var(--ui-text);
-  }
-  .total-lbl {
-    font-size: 10px;
-    text-transform: uppercase;
-    color: var(--ui-text-40);
-  }
-
-  .spark-box {
-    background: rgba(15, 16, 18, 0.45);
-    border-radius: 3px;
-    padding: 6px 8px 4px;
-  }
-  .spark-svg {
-    width: 100%;
-    height: 64px;
-    display: block;
-  }
-  .spark-svg.muted-line {
-    height: 44px;
-  }
-  .spark-axis {
-    display: flex;
     justify-content: space-between;
+    gap: 6px;
+  }
+  .rc-name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .room-id {
+    font-size: 14px;
+    font-weight: 600;
+    color: #eee;
+  }
+  .shard-pill {
     font-size: 10px;
-    color: var(--ui-text-40);
-    margin-top: 2px;
+    color: #999;
+    background: #1e1e1e;
+    padding: 1px 5px;
+    border-radius: 2px;
+  }
+  .rc-total {
+    font-size: 13px;
+    font-weight: 500;
+    color: #a7ffeb;
+    font-variant-numeric: tabular-nums;
+  }
+  .spark {
+    width: 100%;
+    height: 44px;
+    display: block;
+    background: #1f1f1f;
+  }
+  .spark-area {
+    fill: rgba(77, 182, 172, 0.18);
+  }
+  .spark-line {
+    fill: none;
+    stroke: #4db6ac;
+    stroke-width: 1.5;
   }
   .spark-empty {
+    height: 30px;
     display: flex;
-    flex-direction: column;
-    align-items: center;
-    padding-bottom: 4px;
-    font-size: 11px;
-    color: var(--ui-text-40);
-  }
-
-  .room-foot {
-    display: flex;
-    justify-content: space-between;
     align-items: center;
     font-size: 11px;
-    color: var(--ui-text-40);
-    padding-top: 2px;
+    color: #666;
   }
-  .room-card:hover .room-foot {
-    color: var(--ui-accent);
+  .state-msg {
+    padding: 24px 0;
+    text-align: center;
+    color: #888;
+    font-size: 13px;
   }
-  .go-arrow {
-    transition: transform 0.2s;
+  .state-msg.err {
+    color: #e79da7;
   }
-  .room-card:hover .go-arrow {
-    transform: translateX(3px);
+  .fallback-note {
+    margin-bottom: 10px;
+    font-size: 12px;
+    color: #888;
   }
 
-  .ui-ghost-btn {
-    height: 34px;
-    padding: 0 12px;
-    border-radius: 3px;
-    border: 1px solid rgba(236, 239, 255, 0.14);
-    background: rgba(236, 239, 255, 0.04);
-    color: var(--ui-text-80);
+  /* Official Material buttons */
+  .md-btn {
+    padding: 7px 14px;
+    border: none;
+    border-radius: 2px;
+    background: #3a3a3a;
+    color: #ddd;
     font-size: 12px;
     font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
     cursor: pointer;
-    transition: background 0.15s, border-color 0.15s;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+    transition: background 0.15s;
   }
-  .ui-ghost-btn:hover:not(:disabled) {
-    background: rgba(236, 239, 255, 0.1);
-    border-color: rgba(236, 239, 255, 0.25);
+  .md-btn:hover:not(:disabled) {
+    background: #484848;
   }
-  .ui-ghost-btn:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-  .ui-danger-btn {
-    height: 34px;
-    padding: 0 14px;
-    border-radius: 3px;
-    border: 1px solid rgba(255, 115, 120, 0.45);
-    background: rgba(255, 115, 120, 0.12);
-    color: var(--ui-warning);
-    font-size: 12px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: background 0.15s, border-color 0.15s, color 0.15s;
-  }
-  .ui-danger-btn:hover:not(:disabled) {
-    background: rgba(236, 58, 60, 0.25);
-    border-color: #ff7378;
+  .md-btn.primary {
+    background: #3f51b5;
     color: #fff;
   }
-  .ui-danger-btn.solid {
-    background: #c83336;
-    border-color: #ec3a3c;
+  .md-btn.primary:hover:not(:disabled) {
+    background: #4d5ec1;
+  }
+  .md-btn.warn {
+    background: #5a3a18;
+    color: #ffb74d;
+  }
+  .md-btn.warn:hover:not(:disabled) {
+    background: #70491f;
+  }
+  .md-btn.danger {
+    background: #c62828;
     color: #fff;
   }
-  .ui-danger-btn.solid:hover:not(:disabled) {
-    background: #dc3c40;
+  .md-btn.danger:hover:not(:disabled) {
+    background: #d32f2f;
   }
-  .ui-danger-btn:disabled {
+  .md-btn:disabled {
     opacity: 0.5;
     cursor: not-allowed;
   }
 
+  /* Modal */
   .modal-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(15, 16, 18, 0.78);
-    backdrop-filter: blur(4px);
+    background: rgba(0, 0, 0, 0.65);
     display: flex;
     align-items: center;
     justify-content: center;
-    z-index: 200;
-    padding: 20px;
+    z-index: 1500;
   }
   .modal {
-    width: 100%;
-    max-width: 460px;
-    background: var(--ui-bg);
-    border: 1px solid rgba(255, 115, 120, 0.35);
-    border-radius: 6px;
-    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.65);
-    overflow: hidden;
+    width: 420px;
+    max-width: 92vw;
+    background: #2b2b2b;
+    padding: 20px 24px;
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6);
+    color: #ccc;
   }
-  .modal-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 16px 20px;
-    background: rgba(236, 58, 60, 0.12);
-    border-bottom: 1px solid rgba(255, 115, 120, 0.2);
+  .modal h3 {
+    margin: 0 0 10px 0;
+    color: #ffd180;
+    font-size: 18px;
+    font-weight: 400;
   }
-  .modal-head h3 {
-    margin: 0;
-    font-size: 16px;
-    font-weight: 500;
-    color: var(--ui-warning);
-  }
-  .step-tag {
-    font-size: 11px;
-    color: var(--ui-text-60);
-    background: rgba(236, 239, 255, 0.08);
-    padding: 2px 8px;
-    border-radius: 10px;
-  }
-  .modal-body {
-    padding: 18px 20px;
-    color: var(--ui-text-80);
-    line-height: 1.55;
+  .modal p {
+    margin: 0 0 16px 0;
     font-size: 13px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
+    line-height: 1.5;
+    color: #aaa;
   }
-  .modal-body p {
-    margin: 0;
-  }
-  .muted-p {
-    color: var(--ui-text-60);
+  .modal-err {
+    margin-bottom: 12px;
+    padding: 8px 10px;
+    background: rgba(244, 67, 54, 0.15);
+    color: #ff8a80;
     font-size: 12px;
   }
-  .modal-foot {
+  .modal-actions {
     display: flex;
     justify-content: flex-end;
-    gap: 10px;
-    padding: 14px 20px;
-    background: rgba(15, 16, 18, 0.4);
-    border-top: 1px solid rgba(236, 239, 255, 0.06);
+    gap: 8px;
   }
 </style>

@@ -197,11 +197,16 @@
     w.goToRoom(w.centerRoom, { roomPx: Math.min(w.camera.width, w.camera.height) * 0.92 });
   }
 
-  function overview3x3() {
+  function overviewGrid(side: number) {
     const w = ui.world;
     if (!w) return;
-    const minDetailed = session.settings.detailMinRoomPx + 12;
-    w.goToRoom(w.centerRoom, { roomPx: Math.max(minDetailed, Math.min(w.camera.width, w.camera.height) / 3.05) });
+    const count = side * side;
+    if (session.settings.maxDetailRooms < count) {
+      session.settings.maxDetailRooms = count;
+      session.saveSettings();
+    }
+    const minPx = count >= 25 ? 110 : count >= 16 ? 150 : session.settings.detailMinRoomPx + 12;
+    w.goToRoom(w.centerRoom, { roomPx: Math.max(minPx, Math.min(w.camera.width, w.camera.height) / (side + 0.08)) });
   }
 
   function worldMap() {
@@ -307,7 +312,7 @@
   </div>
 {/if}
 
-<!-- Official top-right world-map display pill (shifted left of aside .right-top-controls gear) -->
+<!-- Official top-right world-map display pill + display options gear (always inside map viewport) -->
 <div class="map-display-bar">
   <label class="disp-item">
     <span class="disp-lbl">Display:</span>
@@ -317,14 +322,29 @@
       <option value="none">None</option>
     </select>
   </label>
-  <label class="disp-item" title="Maximum rooms rendered in full detail simultaneously (1-9)">
+  <label class="disp-item" title="Maximum rooms rendered in full detail simultaneously (up to 5×5 = 25)">
     <span class="disp-lbl">Detail:</span>
     <select value={session.settings.maxDetailRooms} onchange={(e) => setMaxDetail(Number((e.currentTarget as HTMLSelectElement).value))}>
-      {#each [1, 2, 3, 4, 6, 9] as n}
-        <option value={n}>≤{n} rooms</option>
+      {#each [1, 4, 9, 16, 25] as n}
+        <option value={n}>≤{n}{n === 4 ? ' (2×2)' : n === 9 ? ' (3×3)' : n === 16 ? ' (4×4)' : n === 25 ? ' (5×5)' : ' room'}</option>
       {/each}
+      {#if ![1, 4, 9, 16, 25].includes(session.settings.maxDetailRooms)}
+        <option value={session.settings.maxDetailRooms}>≤{session.settings.maxDetailRooms} (custom)</option>
+      {/if}
     </select>
   </label>
+</div>
+
+<div class="map-gear-wrap">
+  <button
+    type="button"
+    class="map-gear-btn"
+    title="Display options"
+    aria-label="Display options"
+    onclick={() => (ui.displayOptionsOpen = true)}
+  >
+    <img src="/icons/cog.svg" alt="Display options" />
+  </button>
 </div>
 
 {#if ui.mode === 'flag'}
@@ -372,7 +392,9 @@
     <button type="button" class="zbtn" title="Zoom in (+)" onclick={() => zoom(1.4)}>+</button>
     <button type="button" class="zbtn" title="Zoom out (-)" onclick={() => zoom(1 / 1.4)}>−</button>
     <button type="button" class="zbtn small" title="Fit single room" onclick={fitRoom}>1</button>
-    <button type="button" class="zbtn small" title="3×3 rooms (9 live)" onclick={overview3x3}>9</button>
+    <button type="button" class="zbtn small" title="3×3 rooms (9 live)" onclick={() => overviewGrid(3)}>9</button>
+    <button type="button" class="zbtn small" title="4×4 rooms (16 live)" onclick={() => overviewGrid(4)}>16</button>
+    <button type="button" class="zbtn small" title="5×5 rooms (25 live)" onclick={() => overviewGrid(5)}>25</button>
   </div>
 </div>
 
@@ -642,7 +664,8 @@
   }
   .colors {
     display: flex;
-    gap: 6px;
+    flex-wrap: nowrap;
+    gap: 5px;
     align-items: center;
     margin-bottom: 6px;
   }
@@ -659,7 +682,7 @@
     box-shadow: 0 0 0 1px #222;
   }
 
-  /* Official top-right display bar (shifted left of aside .right-top-controls gear button) */
+  /* Official top-right display bar (shifted left of gear button) */
   .map-display-bar {
     position: absolute;
     top: 10px;
@@ -672,6 +695,38 @@
     border-radius: 4px;
     padding: 4px 10px;
     z-index: 21;
+  }
+  .map-gear-wrap {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    z-index: 21;
+  }
+  .map-gear-btn {
+    width: 40px;
+    height: 40px;
+    padding: 10px;
+    border: none;
+    border-radius: 2px;
+    background: transparent;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.15s;
+  }
+  .map-gear-btn img {
+    width: 20px;
+    height: 20px;
+    opacity: 0.55;
+    display: block;
+    transition: opacity 0.15s;
+  }
+  .map-gear-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+  .map-gear-btn:hover img {
+    opacity: 0.95;
   }
   .disp-item {
     display: flex;
@@ -691,6 +746,33 @@
   }
   .map-display-bar select:hover {
     color: var(--ui-accent);
+  }
+
+  /* Responsive top overlay bars when map viewport is split side-by-side with Console */
+  @container (max-width: 960px) {
+    .search-form input {
+      width: 140px;
+    }
+    .disp-lbl {
+      display: none;
+    }
+  }
+  @container (max-width: 720px) {
+    .map-search-bar {
+      top: 56px;
+      left: 62px;
+      height: 32px;
+    }
+    .map-display-bar {
+      top: 56px;
+      right: 10px;
+      padding: 3px 6px;
+      gap: 5px;
+    }
+    .search-form input {
+      width: 120px;
+      font-size: 12px;
+    }
   }
 
   .map-float-info {

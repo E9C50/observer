@@ -3,7 +3,7 @@ import type { WorldView, HoverInfo } from '../world/WorldView';
 import type { RoomObject } from '../game/RoomState';
 
 export type ToolMode = 'view' | 'construct' | 'flag' | 'moveFlag' | 'spawn';
-export type Page = 'world' | 'overview' | 'market' | 'leaderboard' | 'messages' | 'settings' | 'profile';
+export type Page = 'world' | 'overview' | 'power' | 'market' | 'leaderboard' | 'messages' | 'settings' | 'profile';
 
 class UiState {
   page = $state<Page>('world');
@@ -40,11 +40,25 @@ class UiState {
   maxMs = $state(0);
   metrics = $state<{ rooms: number; objects: number; actions: number }>({ rooms: 0, objects: 0, actions: 0 });
   toast = $state<{ text: string; kind: 'info' | 'error' } | null>(null);
+  /** target username for the Profile page (null = currently signed-in user) */
+  profileUsername = $state<string | null>(null);
+  /** optional section anchor to scroll into view when opening Settings */
+  settingsFocusSection = $state<string | null>(null);
   /** set when a memory path should be watched (from inspector) */
   memoryWatchRequest = $state<string | null>(null);
 
   world: WorldView | null = null;
   private toastTimer: any = null;
+
+  openProfile(username?: string | null) {
+    this.profileUsername = username ? username.trim() : null;
+    this.page = 'profile';
+  }
+
+  openSettingsSection(sectionId: string) {
+    this.settingsFocusSection = sectionId;
+    this.page = 'settings';
+  }
 
   showToast(text: string, kind: 'info' | 'error' = 'info') {
     this.toast = { text, kind };

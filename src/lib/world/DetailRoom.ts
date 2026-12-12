@@ -35,6 +35,10 @@ export class DetailRoom {
   private historyOverride = false;
   /** true once initial spawn queue finishes and room has been revealed for fade-in */
   hasRevealed = false;
+  /** timestamp when start() began, used for progressive center-out expansion fallback */
+  startedAt = 0;
+  /** center-room priority flag: bypasses terrain batching & update throttling */
+  priority = false;
   private dirtyState = false;
   private dirtyImmediate = false;
   private pendingVisual: string | null = null;
@@ -49,7 +53,9 @@ export class DetailRoom {
     private renderer: MultiRoomRenderer,
     private visualsParent: Container,
     private getOptions: () => Record<string, any>,
+    priority = false,
   ) {
+    this.priority = priority;
     this.state = new RoomState(name);
     const [ox, oy] = roomOrigin(name);
     this.originX = ox;
@@ -60,8 +66,11 @@ export class DetailRoom {
   }
 
   async start() {
+    this.startedAt = performance.now();
     try {
-      const terrain = await terrainRepo.load(this.name);
+      const terrain = this.priority
+        ? await terrainRepo.loadPriority(this.name)
+        : await terrainRepo.load(this.name);
       if (this.destroyed) return;
       this.terrain = terrain;
       if (!terrain) {
@@ -122,17 +131,34 @@ export class DetailRoom {
     return !!this.world && !this.world.isSpawnComplete;
   }
 
+  /** True while still loading terrain/first packet or finishing initial object spawning (bounded by timeout). */
+  isLoadingInFlight(now: number, maxWaitMs = 900): boolean {
+    if (this.destroyed) return false;
+    if (this.hasRevealed) return false;
+    if (this.status === 'empty' || this.status === 'throttled' || this.status === 'error') return false;
+    if (this.startedAt > 0 && now - this.startedAt > maxWaitMs) return false;
+    return true;
+  }
+
   needsVisualUpdate(vp: VisualViewport, zoomSettled: boolean): boolean {
     if (!session.settings.showRoomVisuals || !this.visuals.root.visible) return false;
     if (this.hasPendingVisual) return true;
     return this.visuals.needsResample(vp, this.originX, this.originY, zoomSettled);
   }
 
-  needsApply(now: number): boolean {
+  /**
+   * Priority-aware update cadence:
+   *  - Center room (rank 0): 0ms throttle — always updates immediately on the very next frame.
+   *  - Inner ring (rank 1..8): low throttle (80ms) for smooth nearby activity.
+   *  - Outer ring (rank 9..24): adaptive throttle (140..170ms) to keep 60 FPS with 16–25 rooms.
+   */
+  needsApply(now: number, priorityRank = 1): boolean {
     if (!this.dirtyState || !this.world || this.destroyed || this.historyOverride) return false;
     if (!this.world.isSpawnComplete) return false;
-    if (!this.hasRevealed || this.dirtyImmediate) return true;
-    return now - this.lastApply >= 100;
+    if (!this.hasRevealed || this.dirtyImmediate || priorityRank === 0) return true;
+    const maxRooms = session.settings.maxDetailRooms;
+    const minGap = priorityRank <= 8 ? 80 : maxRooms > 16 ? 170 : 130;
+    return now - this.lastApply >= minGap;
   }
 
   /** Step time-sliced initial object creation within `budgetMs`. */
@@ -144,8 +170,8 @@ export class DetailRoom {
   }
 
   /** Apply pending room state diff within `budgetMs` (for initial spawn slice). */
-  stepApply(now: number, budgetMs: number): boolean {
-    if (!this.needsApply(now)) return false;
+  stepApply(now: number, budgetMs: number, priorityRank = 1): boolean {
+    if (!this.needsApply(now, priorityRank)) return false;
     const immediate = this.dirtyImmediate || !this.hasRevealed;
     this.dirtyState = false;
     this.dirtyImmediate = false;

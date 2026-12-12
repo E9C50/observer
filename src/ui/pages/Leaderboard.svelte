@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { session } from '../../lib/state/session.svelte';
-  import { fmtNum, gclLevel, gplLevel } from '../../lib/game/format';
+  import { ui } from '../../lib/state/ui.svelte';
+  import { fmtNum, fmtRound, gclLevel, gplLevel } from '../../lib/game/format';
   import PageBar from './PageBar.svelte';
   import { badgeUrl } from './helpers';
 
@@ -60,10 +61,6 @@
     return arr;
   });
 
-  let hasPlaceholderSeasons = $derived(
-    seasons.length === 0 || seasons.every((s) => /^empty\d*$/i.test(s._id) || s.name === '—'),
-  );
-
   async function loadSeasons() {
     if (!session.api) return;
     seasonsLoading = true;
@@ -113,8 +110,6 @@
     findResult = null;
     try {
       const res = await session.api.leaderboardFind(q, mode, seasonId || undefined);
-      // With season specified, server returns { _id, season, user, score, rank }
-      // Without season, server returns { list: [...] }
       let entry: any = null;
       if (res && typeof res.rank === 'number') {
         entry = res;
@@ -161,543 +156,497 @@
     findMsg = '';
   }
 
-  function onSeasonChange() {
-    page = 0;
-    findResult = null;
-    findMsg = '';
-  }
-
-  onMount(async () => {
-    await loadSeasons();
-    await loadList();
-  });
-
-  let initialized = false;
   $effect(() => {
     void [mode, seasonId, page];
-    if (!initialized) {
-      initialized = true;
-      return;
-    }
     loadList();
   });
 
-  function isCurrentUser(row: LeaderboardRow, u?: UserSummary): boolean {
-    if (session.userId && row.user === session.userId) return true;
-    if (session.user?.username && u?.username && u.username.toLowerCase() === session.user.username.toLowerCase()) return true;
-    return false;
-  }
-
-  function isHighlighted(u?: UserSummary): boolean {
-    return Boolean(highlightUser && u?.username && u.username.toLowerCase() === highlightUser);
-  }
+  onMount(() => {
+    loadSeasons();
+  });
 </script>
 
-<div class="page">
-  <PageBar
-    title="Leaderboard"
-    subtitle={mode === 'world' ? 'Global Control rankings' : 'Power processing rankings'}
-  >
-    {#snippet actions()}
-      <button class="ui-ghost-btn" onclick={loadList} disabled={listLoading}>
-        {listLoading ? 'Loading…' : '↻ Refresh'}
-      </button>
-    {/snippet}
-  </PageBar>
-
-  <div class="scroll">
-    <div class="container">
-      <!-- Controls bar -->
-      <div class="toolbar">
-        <div class="left-tools">
-          <div class="segmented" role="group" aria-label="Leaderboard mode">
-            <button class:active={mode === 'world'} onclick={() => switchMode('world')}>Global Control</button>
-            <button class:active={mode === 'power'} onclick={() => switchMode('power')}>Power</button>
-          </div>
-
-          {#if seasons.length > 0}
-            <select
-              class="ui-select"
-              bind:value={seasonId}
-              onchange={onSeasonChange}
-              disabled={seasonsLoading}
-              aria-label="Season"
-            >
-              {#each seasons as s (s._id)}
-                <option value={s._id}>{s.name === '—' ? `${s._id} (—)` : s.name}</option>
-              {/each}
-            </select>
-          {/if}
-        </div>
-
-        <form class="search-bar" onsubmit={onSearchSubmit}>
-          <input
-            class="ui-input"
-            type="search"
-            placeholder="Find player by username…"
-            bind:value={searchInput}
-          />
-          <button class="ui-accent-btn" type="submit" disabled={finding || !searchInput.trim()}>
-            {finding ? 'Finding…' : 'Search'}
+<div class="page-scroll">
+  <section class="lobby-generic">
+    <PageBar
+      title="Leaderboard"
+      subtitle={mode === 'world' ? 'Global Control Points ranking' : 'Power Processed ranking'}
+      maxWidth="900px"
+    >
+      {#snippet actions()}
+        <div class="mode-tabs" role="tablist">
+          <button
+            type="button"
+            class="mode-btn"
+            class:active={mode === 'world'}
+            onclick={() => switchMode('world')}
+          >
+            Global Control
           </button>
-          {#if session.user?.username}
-            <button class="ui-ghost-btn" type="button" disabled={finding} onclick={findMe}>
-              Find me
-            </button>
-          {/if}
-        </form>
-      </div>
-
-      {#if findResult}
-        <div class="banner success">
-          Found <b>{findResult.username}</b> at rank <b class="amber">#{fmtNum(findResult.rank + 1)}</b> with score
-          <b>{fmtNum(findResult.score)}</b>.
+          <button
+            type="button"
+            class="mode-btn power"
+            class:active={mode === 'power'}
+            onclick={() => switchMode('power')}
+          >
+            Power
+          </button>
         </div>
-      {/if}
-      {#if findMsg}
-        <div class="banner info">{findMsg}</div>
-      {/if}
-      {#if seasonsError || listError}
-        <div class="banner warn">{listError || seasonsError}</div>
-      {/if}
+      {/snippet}
+    </PageBar>
 
-      <!-- Leaderboard Table Card -->
-      <section class="card">
-        {#if listLoading && rows.length === 0}
-          <div class="empty-state">Loading leaderboard…</div>
-        {:else if rows.length === 0}
-          <div class="empty-state">
-            <div class="empty-title">No leaderboard entries</div>
-            <div class="empty-sub">
-              {#if hasPlaceholderSeasons}
-                This private server does not appear to populate leaderboard seasons. Seasonal Global Control and Power
-                rankings are available on screeps.com or servers with leaderboard mods enabled.
-              {:else}
-                No ranked players were returned for this mode and season.
-              {/if}
-            </div>
+    <div class="lb-body">
+      <div class="lb-card">
+        <div class="lb-controls">
+          <div class="season-row">
+            <span class="season-lbl">Season:</span>
+            {#if seasons.length > 0}
+              <select
+                class="season-select"
+                bind:value={seasonId}
+                onchange={() => {
+                  page = 0;
+                  findResult = null;
+                  findMsg = '';
+                }}
+              >
+                {#each seasons as s (s._id)}
+                  <option value={s._id}>{s.name || s._id}</option>
+                {/each}
+              </select>
+            {:else if seasonsLoading}
+              <span class="muted">Loading seasons…</span>
+            {:else if seasonsError}
+              <span class="muted">{seasonsError}</span>
+            {:else}
+              <span class="muted">Current</span>
+            {/if}
           </div>
+
+          <form class="search-form" onsubmit={onSearchSubmit}>
+            <input
+              type="text"
+              class="search-input"
+              placeholder="Find player by username…"
+              bind:value={searchInput}
+            />
+            <button type="submit" class="md-btn primary" disabled={finding || !searchInput.trim()}>
+              {finding ? '…' : 'Find'}
+            </button>
+            {#if session.user?.username}
+              <button type="button" class="md-btn" onclick={findMe}>Find me</button>
+            {/if}
+          </form>
+        </div>
+
+        {#if findResult}
+          <div class="find-banner ok">
+            <b>{findResult.username}</b> — Rank <b>#{findResult.rank + 1}</b> · Score <b>{fmtNum(findResult.score)}</b>
+          </div>
+        {:else if findMsg}
+          <div class="find-banner err">{findMsg}</div>
+        {/if}
+
+        {#if listLoading && rows.length === 0}
+          <div class="state-msg">Loading rankings…</div>
+        {:else if listError}
+          <div class="state-msg err">{listError}</div>
+        {:else if rows.length === 0}
+          <div class="state-msg">No leaderboard entries for this season.</div>
         {:else}
-          <div class="table-wrap">
-            <table>
+          <div class="table-wrap" class:dim={listLoading}>
+            <table class="lb-table">
               <thead>
                 <tr>
-                  <th class="rank-col">Rank</th>
+                  <th class="col-rank">Rank</th>
                   <th>Player</th>
-                  <th class="num">{mode === 'world' ? 'GCL' : 'GPL'}</th>
-                  <th class="num">Score</th>
+                  <th class="col-lvl">{mode === 'world' ? 'GCL' : 'GPL'}</th>
+                  <th class="col-score">{mode === 'world' ? 'Control Points' : 'Power Processed'}</th>
                 </tr>
               </thead>
               <tbody>
-                {#each rows as row, i (row._id ?? `${row.user}-${i}`)}
+                {#each rows as row, i (row._id || `${row.user}-${i}`)}
                   {@const u = users[row.user]}
+                  {@const uname = u?.username || row.user}
                   {@const rankNum = (typeof row.rank === 'number' ? row.rank : page * PAGE_SIZE + i) + 1}
-                  {@const mine = isCurrentUser(row, u)}
-                  {@const matched = isHighlighted(u)}
-                  {@const uname = u?.username ?? row.user}
-                  {@const bUrl = u?.username && u?.badge ? badgeUrl(u.username) : ''}
-                  <tr class:is-me={mine} class:is-hit={matched && !mine}>
-                    <td class="rank-col">
-                      <span
-                        class="rank-badge"
-                        class:gold={rankNum === 1}
-                        class:silver={rankNum === 2}
-                        class:bronze={rankNum === 3}
+                  {@const isMe = session.userId && row.user === session.userId}
+                  {@const isHit = highlightUser && uname.toLowerCase() === highlightUser}
+                  {@const lvl = mode === 'world' ? gclLevel(u?.gcl || 0).level : gplLevel(u?.power || 0).level}
+                  <tr class:is-me={isMe} class:is-hit={isHit}>
+                    <td class="col-rank">
+                      <span class="rank-num" class:top3={rankNum <= 3}>#{rankNum}</span>
+                    </td>
+                    <td class="col-player">
+                      <button
+                        type="button"
+                        class="player-link"
+                        onclick={() => ui.openProfile(uname)}
                       >
-                        #{rankNum}
-                      </span>
-                    </td>
-                    <td>
-                      <div class="user-cell">
-                        <div class="avatar">
-                          {#if bUrl && !failedBadges[uname]}
-                            <img
-                              src={bUrl}
-                              alt={uname}
-                              onerror={() => (failedBadges[uname] = true)}
-                            />
-                          {:else}
-                            <span>{uname.slice(0, 2).toUpperCase()}</span>
-                          {/if}
-                        </div>
-                        <span class="uname">{uname}</span>
-                        {#if mine}
-                          <span class="you-tag">YOU</span>
+                        {#if !failedBadges[uname]}
+                          <img
+                            class="p-badge"
+                            src={badgeUrl(uname)}
+                            alt=""
+                            onerror={() => (failedBadges[uname] = true)}
+                          />
+                        {:else}
+                          <span class="p-badge-empty"></span>
                         {/if}
-                      </div>
+                        <span class="p-name">{uname}</span>
+                        {#if isMe}
+                          <span class="me-tag">YOU</span>
+                        {/if}
+                      </button>
                     </td>
-                    <td class="num mono dim">
-                      {#if mode === 'world' && u?.gcl !== undefined}
-                        GCL {gclLevel(u.gcl).level}
-                      {:else if mode === 'power' && u?.power !== undefined}
-                        GPL {gplLevel(u.power).level}
-                      {:else}
-                        —
-                      {/if}
+                    <td class="col-lvl">
+                      <span class="lvl-pill" class:power={mode === 'power'}>{lvl}</span>
                     </td>
-                    <td class="num mono score">{fmtNum(row.score)}</td>
+                    <td class="col-score" title={fmtNum(row.score)}>
+                      {fmtNum(row.score)}
+                      <span class="score-short">({fmtRound(row.score)})</span>
+                    </td>
                   </tr>
                 {/each}
               </tbody>
             </table>
           </div>
 
-          <!-- Pagination -->
-          <div class="pager-bar">
-            <div class="pager-meta">
-              Showing {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, totalCount)} of {fmtNum(totalCount)} players
-            </div>
-            <div class="pager-btns">
-              <button class="ui-ghost-btn small" disabled={page <= 0 || listLoading} onclick={() => (page = 0)}>
-                « First
-              </button>
-              <button class="ui-ghost-btn small" disabled={page <= 0 || listLoading} onclick={() => (page = page - 1)}>
-                ← Prev
-              </button>
-              {#each pageNumbers as p}
-                <button
-                  class="page-num"
-                  class:active={p === page}
-                  disabled={listLoading}
-                  onclick={() => (page = p)}
-                >
+          {#if totalPages > 1}
+            <div class="pager">
+              <button type="button" class="pg-btn" disabled={page <= 0} onclick={() => (page = 0)}>«</button>
+              <button type="button" class="pg-btn" disabled={page <= 0} onclick={() => (page = Math.max(0, page - 1))}>‹</button>
+              {#each pageNumbers as p (p)}
+                <button type="button" class="pg-btn" class:active={p === page} onclick={() => (page = p)}>
                   {p + 1}
                 </button>
               {/each}
               <button
-                class="ui-ghost-btn small"
-                disabled={page >= totalPages - 1 || listLoading}
-                onclick={() => (page = page + 1)}
+                type="button"
+                class="pg-btn"
+                disabled={page >= totalPages - 1}
+                onclick={() => (page = Math.min(totalPages - 1, page + 1))}
               >
-                Next →
+                ›
               </button>
-              <button
-                class="ui-ghost-btn small"
-                disabled={page >= totalPages - 1 || listLoading}
-                onclick={() => (page = totalPages - 1)}
-              >
-                Last »
-              </button>
+              <button type="button" class="pg-btn" disabled={page >= totalPages - 1} onclick={() => (page = totalPages - 1)}>»</button>
+              <span class="pg-info">Page {page + 1} / {totalPages} ({fmtNum(totalCount)})</span>
             </div>
-          </div>
+          {/if}
         {/if}
-      </section>
+      </div>
     </div>
-  </div>
+  </section>
 </div>
 
 <style>
-  .page {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    min-height: 0;
-  }
-  .scroll {
+  .page-scroll {
     flex: 1;
+    min-height: 0;
     overflow-y: auto;
-    padding: 24px;
+    padding-bottom: 40px;
   }
-  .container {
-    max-width: 1040px;
-    margin: 0 auto;
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
+  .lobby-generic {
+    width: 100%;
+    color: #ccc;
+    font-family: Roboto, sans-serif;
   }
-
-  .toolbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    flex-wrap: wrap;
-  }
-  .left-tools {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
-  }
-  .segmented {
+  .mode-tabs {
     display: inline-flex;
-    background: var(--ui-card);
-    border: 1px solid rgba(236, 239, 255, 0.1);
-    border-radius: 3px;
+    border: 1px solid #444;
+    border-radius: 2px;
     overflow: hidden;
   }
-  .segmented button {
-    background: none;
+  .mode-btn {
+    padding: 7px 14px;
     border: none;
-    padding: 8px 16px;
-    font-size: 13px;
+    background: #2b2b2b;
+    color: #aaa;
+    font-size: 12px;
     font-weight: 500;
-    color: var(--ui-text-60);
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
     cursor: pointer;
-    transition: background 0.15s, color 0.15s;
   }
-  .segmented button:hover {
-    color: var(--ui-text);
+  .mode-btn:hover {
+    background: #383838;
+    color: #fff;
   }
-  .segmented button.active {
-    background: var(--ui-primary);
+  .mode-btn.active {
+    background: #3f51b5;
+    color: #fff;
+  }
+  .mode-btn.power.active {
+    background: #b73b3b;
     color: #fff;
   }
 
-  .search-bar {
+  .lb-body {
+    max-width: 900px;
+    margin: 20px auto 0 auto;
+    padding: 0 24px;
+  }
+  .lb-card {
+    background: #222;
+    box-shadow: 0 2px 2px rgba(0, 0, 0, 0.25);
+    padding: 20px 24px;
+  }
+  .lb-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid #333;
+  }
+  .season-row {
     display: flex;
     align-items: center;
     gap: 8px;
-    flex-wrap: wrap;
   }
-  .ui-input {
+  .season-lbl {
+    font-size: 14px;
+    color: #ddd;
+  }
+  /* Official amber .switch-season accent */
+  .season-select {
+    background: #2b2b2b;
+    color: #ffb74d;
+    border: 1px solid #444;
+    border-radius: 2px;
+    padding: 5px 10px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .season-select:hover {
+    color: #ffd180;
+  }
+  .muted {
+    color: #888;
+    font-size: 13px;
+  }
+  .search-form {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .search-input {
     width: 220px;
-    height: 34px;
-    background: var(--ui-card);
-    border: 1px solid rgba(236, 239, 255, 0.14);
-    border-radius: 3px;
-    padding: 0 10px;
-    color: var(--ui-text);
-    font-size: 12px;
+    background: #1b1b1b;
+    border: 1px solid #3d3d3d;
+    border-radius: 2px;
+    color: #ddd;
+    padding: 6px 10px;
+    font-size: 13px;
   }
-  .ui-input:focus {
-    border-color: var(--ui-accent);
-    box-shadow: none;
-  }
-  .ui-select {
-    height: 34px;
-    background: var(--ui-card);
-    border: 1px solid rgba(236, 239, 255, 0.14);
-    border-radius: 3px;
-    color: var(--ui-text-80);
-    padding: 0 10px;
-    font-size: 12px;
+  .search-input:focus {
+    border-color: #3f51b5;
+    outline: none;
   }
 
-  .banner {
-    padding: 10px 14px;
-    border-radius: 4px;
-    font-size: 12px;
+  .find-banner {
+    padding: 8px 12px;
+    margin-bottom: 12px;
+    font-size: 13px;
+    border-left: 3px solid;
   }
-  .banner.warn {
-    background: rgba(255, 115, 120, 0.12);
-    border: 1px solid rgba(255, 115, 120, 0.3);
-    color: var(--ui-warning);
+  .find-banner.ok {
+    background: rgba(63, 81, 181, 0.16);
+    border-color: #5973ff;
+    color: #ddd;
   }
-  .banner.info {
-    background: rgba(89, 115, 255, 0.12);
-    border: 1px solid rgba(89, 115, 255, 0.3);
-    color: var(--ui-text-80);
-  }
-  .banner.success {
-    background: rgba(128, 212, 123, 0.12);
-    border: 1px solid rgba(128, 212, 123, 0.32);
-    color: var(--ui-success);
+  .find-banner.err {
+    background: rgba(244, 67, 54, 0.12);
+    border-color: #ef5350;
+    color: #ff9e9e;
   }
 
-  .card {
-    background: var(--ui-card);
-    border: 1px solid rgba(236, 239, 255, 0.06);
-    border-radius: 4px;
-    overflow: hidden;
-  }
   .table-wrap {
     overflow-x: auto;
+    transition: opacity 0.15s;
   }
-  table {
+  .table-wrap.dim {
+    opacity: 0.6;
+  }
+  .lb-table {
     width: 100%;
     border-collapse: collapse;
     font-size: 13px;
   }
-  th {
+  .lb-table th {
     text-align: left;
-    padding: 11px 16px;
-    font-size: 10px;
+    padding: 8px 10px;
+    color: #888;
+    font-size: 11px;
+    font-weight: 600;
     text-transform: uppercase;
-    letter-spacing: 0.6px;
-    color: var(--ui-text-40);
-    background: rgba(15, 16, 18, 0.35);
-    border-bottom: 1px solid rgba(236, 239, 255, 0.08);
-    font-weight: 600;
+    letter-spacing: 0.4px;
+    border-bottom: 1px solid #3a3a3a;
   }
-  td {
-    padding: 10px 16px;
-    border-bottom: 1px solid rgba(236, 239, 255, 0.05);
-    color: var(--ui-text-80);
+  .lb-table td {
+    padding: 8px 10px;
+    border-bottom: 1px solid #2d2d2d;
+    vertical-align: middle;
   }
-  tbody tr:hover {
-    background: rgba(236, 239, 255, 0.03);
+  .lb-table tbody tr:hover {
+    background: rgba(255, 255, 255, 0.03);
   }
-  tbody tr.is-me {
-    background: rgba(89, 115, 255, 0.16);
+  .lb-table tbody tr.is-me {
+    background: rgba(77, 182, 172, 0.1);
   }
-  tbody tr.is-me:hover {
-    background: rgba(89, 115, 255, 0.22);
+  .lb-table tbody tr.is-hit {
+    background: rgba(63, 81, 181, 0.22);
   }
-  tbody tr.is-hit {
-    background: rgba(255, 209, 128, 0.12);
+  .col-rank {
+    width: 72px;
   }
-  .rank-col {
-    width: 90px;
+  .rank-num {
+    color: #999;
+    font-variant-numeric: tabular-nums;
   }
-  .rank-badge {
-    font-family: var(--font-mono);
-    font-weight: 600;
-    font-size: 13px;
-    color: var(--ui-text-60);
-  }
-  .rank-badge.gold {
+  .rank-num.top3 {
     color: #ffd180;
-  }
-  .rank-badge.silver {
-    color: #d7deed;
-  }
-  .rank-badge.bronze {
-    color: #e09f74;
-  }
-  .user-cell {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-  .avatar {
-    width: 28px;
-    height: 28px;
-    border-radius: 50%;
-    overflow: hidden;
-    background: #131416;
-    border: 1px solid rgba(236, 239, 255, 0.12);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 10px;
-    font-weight: 600;
-    color: var(--ui-accent);
-    flex-shrink: 0;
-  }
-  .avatar img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-  }
-  .uname {
-    font-weight: 500;
-    color: var(--ui-text);
-  }
-  .you-tag {
-    font-size: 9px;
     font-weight: 700;
-    letter-spacing: 0.5px;
-    padding: 2px 6px;
-    border-radius: 3px;
-    background: var(--ui-accent);
-    color: #fff;
   }
-  .num {
-    text-align: right;
-  }
-  .dim {
-    color: var(--ui-text-40);
-  }
-  .score {
-    color: var(--amber);
-    font-weight: 600;
-  }
-
-  .pager-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 12px 16px;
-    background: rgba(15, 16, 18, 0.3);
-    border-top: 1px solid rgba(236, 239, 255, 0.06);
-    flex-wrap: wrap;
-  }
-  .pager-meta {
-    font-size: 12px;
-    color: var(--ui-text-40);
-  }
-  .pager-btns {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-  .page-num {
-    min-width: 30px;
-    height: 30px;
-    padding: 0 8px;
-    border-radius: 3px;
-    border: 1px solid rgba(236, 239, 255, 0.12);
-    background: rgba(236, 239, 255, 0.04);
-    color: var(--ui-text-80);
-    font-size: 12px;
-    cursor: pointer;
-  }
-  .page-num:hover:not(:disabled) {
-    background: rgba(236, 239, 255, 0.1);
-  }
-  .page-num.active {
-    background: var(--ui-primary);
-    border-color: var(--ui-accent);
-    color: #fff;
-    font-weight: 600;
-  }
-
-  .empty-state {
-    padding: 52px 24px;
-    text-align: center;
-    display: flex;
-    flex-direction: column;
+  .player-link {
+    background: none;
+    border: none;
+    padding: 0;
+    display: inline-flex;
     align-items: center;
     gap: 8px;
-    color: var(--ui-text-60);
-  }
-  .empty-title {
-    font-size: 16px;
-    font-weight: 500;
-    color: var(--ui-text);
-  }
-  .empty-sub {
-    max-width: 480px;
+    color: #428bca;
     font-size: 13px;
-    color: var(--ui-text-40);
-    line-height: 1.5;
-  }
-
-  .ui-ghost-btn,
-  .ui-accent-btn {
-    height: 34px;
-    padding: 0 14px;
-    border-radius: 3px;
-    font-size: 12px;
     font-weight: 500;
     cursor: pointer;
+  }
+  .player-link:hover .p-name {
+    text-decoration: underline;
+    color: #6ab0f3;
+  }
+  .p-badge,
+  .p-badge-empty {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: #333;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+    flex-shrink: 0;
+    display: inline-block;
+  }
+  .me-tag {
+    font-size: 9px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 2px;
+    background: #2e5f44;
+    color: #a7ffeb;
+    letter-spacing: 0.3px;
+  }
+  .col-lvl {
+    width: 72px;
+    text-align: center;
+  }
+  .lvl-pill {
+    display: inline-block;
+    min-width: 28px;
+    padding: 2px 6px;
+    border-radius: 10px;
+    background: rgba(77, 182, 172, 0.16);
+    border: 1px solid rgba(77, 182, 172, 0.45);
+    color: #a7ffeb;
+    font-size: 11px;
+    font-weight: 600;
+    text-align: center;
+  }
+  .lvl-pill.power {
+    background: rgba(197, 68, 68, 0.18);
+    border-color: rgba(197, 68, 68, 0.5);
+    color: #ff9a9a;
+  }
+  .col-score {
+    text-align: right;
+    color: #ddd;
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
-  .ui-ghost-btn.small {
-    height: 30px;
-    padding: 0 10px;
+  .score-short {
+    margin-left: 5px;
+    font-size: 11px;
+    color: #888;
   }
-  .ui-ghost-btn {
-    border: 1px solid rgba(236, 239, 255, 0.14);
-    background: rgba(236, 239, 255, 0.04);
-    color: var(--ui-text-80);
+
+  .pager {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 16px;
+    flex-wrap: wrap;
   }
-  .ui-ghost-btn:hover:not(:disabled) {
-    background: rgba(236, 239, 255, 0.1);
+  .pg-btn {
+    min-width: 30px;
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid #3c3c3c;
+    border-radius: 2px;
+    background: #2b2b2b;
+    color: #bbb;
+    font-size: 12px;
+    cursor: pointer;
   }
-  .ui-accent-btn {
-    border: 1px solid var(--ui-accent);
-    background: var(--ui-primary);
+  .pg-btn:hover:not(:disabled) {
+    background: #3a3a3a;
     color: #fff;
   }
-  .ui-accent-btn:hover:not(:disabled) {
-    background: #4a50db;
+  .pg-btn.active {
+    background: #3f51b5;
+    border-color: #3f51b5;
+    color: #fff;
   }
-  button:disabled {
+  .pg-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  .pg-info {
+    margin-left: auto;
+    font-size: 12px;
+    color: #888;
+  }
+
+  .state-msg {
+    padding: 28px 0;
+    text-align: center;
+    color: #888;
+    font-size: 13px;
+  }
+  .state-msg.err {
+    color: #e79da7;
+  }
+  .md-btn {
+    padding: 6px 12px;
+    border: none;
+    border-radius: 2px;
+    background: #3a3a3a;
+    color: #ddd;
+    font-size: 12px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+    cursor: pointer;
+  }
+  .md-btn:hover:not(:disabled) {
+    background: #484848;
+  }
+  .md-btn.primary {
+    background: #3f51b5;
+    color: #fff;
+  }
+  .md-btn.primary:hover:not(:disabled) {
+    background: #4d5ec1;
+  }
+  .md-btn:disabled {
     opacity: 0.45;
     cursor: not-allowed;
   }

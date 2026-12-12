@@ -70,6 +70,55 @@ class TerrainRepo {
     });
   }
 
+  /**
+   * High-priority single-room terrain load for the viewport center room.
+   * Bypasses the 30ms map batch timer and large MapLayer chunks so the center room
+   * subscribes and renders as fast as possible.
+   */
+  async loadPriority(room: string): Promise<string | null> {
+    this.resetScope();
+    if (this.cache.has(room)) return this.cache.get(room)!;
+    if (this.inflight.has(room)) return this.load(room);
+
+    const api = session.api;
+    if (!api) return this.load(room);
+
+    this.pending.delete(room);
+    this.inflight.add(room);
+    const prefix = this.keyPrefix();
+
+    try {
+      const cached = await idbGetMany([prefix + room]);
+      const v = cached.get(prefix + room);
+      if (v !== undefined) {
+        if (prefix === this.keyPrefix()) {
+          this.cache.set(room, v);
+          this.inflight.delete(room);
+          this.emit(room, v);
+        }
+        return v;
+      }
+
+      const res = await api.req<{ rooms: { room: string; terrain: string }[] }>(
+        'POST',
+        `game/rooms?encoded=true${session.shard ? `&shard=${session.shard}` : ''}`,
+        { rooms: [room] },
+      );
+      if (prefix !== this.keyPrefix()) return null;
+      const item = (res.rooms || []).find((x) => x && x.room === room && typeof x.terrain === 'string');
+      const t = item ? item.terrain : null;
+      this.cache.set(room, t);
+      this.inflight.delete(room);
+      this.emit(room, t);
+      idbSetMany([[prefix + room, t]]);
+      return t;
+    } catch (e) {
+      console.warn('[terrain] priority fetch failed', room, e);
+      this.inflight.delete(room);
+      return this.load(room);
+    }
+  }
+
   private emit(room: string, t: string | null) {
     this.listeners.forEach((fn) => fn(room, t));
   }

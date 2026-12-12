@@ -2,7 +2,7 @@
  * WorldView — the unified world map + multi-room live view.
  *
  * There is no separate "room view": the camera moves freely over the world map,
- * and up to `settings.maxDetailRooms` (≤9) rooms nearest to the viewport center
+ * and up to `settings.maxDetailRooms` (≤25) rooms nearest to the viewport center
  * are rendered with the official renderer in full detail. All other visible
  * rooms are drawn in simplified form (terrain + roomMap2 + ownership overlay).
  */
@@ -63,6 +63,8 @@ export class WorldView {
   private visualsRoot = new Container();
   private lastCameraVersion = -1;
   private lastDetailCheck = 0;
+  private lastCenterRoom = '';
+  private lastOuterCreateAt = 0;
   private lastMapKey = '';
   private lastGridKey = '';
   private lastCameraEmitAt = 0;
@@ -307,7 +309,7 @@ export class WorldView {
       if (!wasVisible && d.fullyVisible) detailSetChanged = true;
     }
 
-    // 2. Time-sliced initial object spawning for newly arrived rooms
+    // 2. Time-sliced initial object spawning for newly arrived rooms (detailArr is sorted center-out!)
     const tSpn0 = performance.now();
     for (let i = 0; i < count; i++) {
       const rem = FRAME_BUDGET_MS - (performance.now() - workStart);
@@ -315,42 +317,82 @@ export class WorldView {
       const d = detailArr[i];
       if (d.needsSpawn) {
         const wasVisible = d.fullyVisible;
-        d.stepSpawn(now, rem);
+        // Give the center room priority slice so it finishes spawning first
+        d.stepSpawn(now, i === 0 ? Math.max(rem, 4.5) : rem);
         if (!wasVisible && d.fullyVisible) detailSetChanged = true;
       }
     }
     p.spn = performance.now() - tSpn0;
 
-    // 3. Create at most 1 new detailed room per frame (safe during drag: GPU terrain is ~0.02ms)
+    // 3. Progressive center-out room creation:
+    //    - Always create the viewport center room immediately with priority=true.
+    //    - Wait until the center room is revealed (or 900ms timeout) before starting outer rings,
+    //      then expand outward ring-by-ring with <= 2 rooms loading concurrently so the center room
+    //      never competes for terrain, socket bandwidth, or spawn budget.
     const tCrt0 = performance.now();
     if (this.creationQueue.length && performance.now() - workStart < FRAME_BUDGET_MS) {
-      const name = this.creationQueue.shift()!;
-      if (!this.details.has(name)) this.createDetail(name);
+      const nextName = this.creationQueue[0];
+      const centerName = this.centerRoom;
+      const isCenterNext = nextName === centerName;
+      if (isCenterNext) {
+        this.creationQueue.shift();
+        if (!this.details.has(nextName)) this.createDetail(nextName, true);
+      } else {
+        const centerDetail = this.details.get(centerName);
+        const centerStillLoading = !!centerDetail && centerDetail.isLoadingInFlight(now, 900);
+        if (!centerStillLoading) {
+          let loadingCount = 0;
+          for (let i = 0; i < detailArr.length; i++) {
+            if (detailArr[i].isLoadingInFlight(now, 1500)) loadingCount++;
+          }
+          // Expand smoothly outward: max 2 concurrent outer loads + gentle 40ms stagger
+          if (loadingCount < 2 && now - this.lastOuterCreateAt >= 40) {
+            this.creationQueue.shift();
+            if (!this.details.has(nextName)) {
+              this.lastOuterCreateAt = now;
+              this.createDetail(nextName, false);
+            }
+          }
+        }
+      }
     }
     p.crt = performance.now() - tCrt0;
 
-    // 4. Round-robin live room state updates within remaining budget
+    // 4. Priority-first live room state updates:
+    //    Always apply the center room (index 0) FIRST with 0ms throttle for instant real-time updates,
+    //    then cooperatively round-robin inner and outer rings within remaining frame budget.
     const tApp0 = performance.now();
     if (count > 0) {
-      let checked = 0;
-      while (checked < count) {
-        const rem = FRAME_BUDGET_MS - (performance.now() - workStart);
-        if (rem <= 0.4) break;
-        const idx = this.applyCursor % count;
-        this.applyCursor = (idx + 1) % count;
-        checked++;
-        const d = detailArr[idx];
-        if (d.needsApply(now)) {
-          const wasVisible = d.fullyVisible;
-          p.appRoom = d.name;
-          d.stepApply(now, rem);
-          if (!wasVisible && d.fullyVisible) detailSetChanged = true;
+      const centerD = detailArr[0];
+      if (centerD.needsApply(now, 0)) {
+        const wasVisible = centerD.fullyVisible;
+        p.appRoom = centerD.name;
+        const rem = Math.max(2.0, FRAME_BUDGET_MS - (performance.now() - workStart));
+        centerD.stepApply(now, rem, 0);
+        if (!wasVisible && centerD.fullyVisible) detailSetChanged = true;
+      }
+      const restCount = count - 1;
+      if (restCount > 0) {
+        let checked = 0;
+        while (checked < restCount) {
+          const rem = FRAME_BUDGET_MS - (performance.now() - workStart);
+          if (rem <= 0.4) break;
+          const idx = 1 + (this.applyCursor % restCount);
+          this.applyCursor = (this.applyCursor + 1) % restCount;
+          checked++;
+          const d = detailArr[idx];
+          if (d.needsApply(now, idx)) {
+            const wasVisible = d.fullyVisible;
+            p.appRoom = d.name;
+            d.stepApply(now, rem, idx);
+            if (!wasVisible && d.fullyVisible) detailSetChanged = true;
+          }
         }
       }
     }
     p.app = performance.now() - tApp0;
 
-    // 5. At most 1 RoomVisual Canvas2D upload per frame if budget remains
+    // 5. Priority-first RoomVisual Canvas2D upload (center room first, then round-robin outer rooms)
     const tVis0 = performance.now();
     if (count > 0 && performance.now() - workStart < FRAME_BUDGET_MS) {
       const vp = this.visualViewport;
@@ -364,14 +406,21 @@ export class WorldView {
       vp.pxPerTile = cam.zoom * CELL_SIZE * dpr;
       const zoomSettled = now - this.lastCamChangeAt > 90;
 
-      for (let i = 0; i < count; i++) {
-        const idx = (this.visualCursor + i) % count;
-        const d = detailArr[idx];
-        if (d.needsVisualUpdate(vp, zoomSettled)) {
-          p.visRoom = d.name;
-          d.stepVisual(vp);
-          this.visualCursor = (idx + 1) % count;
-          break;
+      const centerD = detailArr[0];
+      if (centerD.needsVisualUpdate(vp, zoomSettled)) {
+        p.visRoom = centerD.name;
+        centerD.stepVisual(vp);
+      } else if (count > 1) {
+        const restCount = count - 1;
+        for (let i = 0; i < restCount; i++) {
+          const idx = 1 + ((this.visualCursor + i) % restCount);
+          const d = detailArr[idx];
+          if (d.needsVisualUpdate(vp, zoomSettled)) {
+            p.visRoom = d.name;
+            d.stepVisual(vp);
+            this.visualCursor = (idx) % restCount;
+            break;
+          }
         }
       }
     }
@@ -439,10 +488,22 @@ export class WorldView {
       this.lastGridKey = gridKey;
       this.drawRoomGrid(range);
     }
-    if (now - this.lastDetailCheck > 160) {
+    const centerNow = this.centerRoom;
+    const centerChanged = centerNow !== this.lastCenterRoom;
+    if (centerChanged) this.lastCenterRoom = centerNow;
+    // Immediately re-evaluate detail priorities when viewport enters a new center room (zero 160ms lag)
+    if (centerChanged || now - this.lastDetailCheck > 160) {
       this.lastDetailCheck = now;
       this.updateDetailSet(range);
     }
+  }
+
+  private effectiveMinRoomPx(): number {
+    const s = session.settings;
+    const max = Math.max(0, Math.min(25, s.maxDetailRooms | 0));
+    if (max >= 25) return Math.min(s.detailMinRoomPx, 105);
+    if (max >= 16) return Math.min(s.detailMinRoomPx, 145);
+    return s.detailMinRoomPx;
   }
 
   /** Crisp room-boundary divider lines across the visible viewport. */
@@ -455,7 +516,7 @@ export class WorldView {
     const xMax = (range.rx1 + 1) * ROOM_SIZE;
     const yMin = range.ry0 * ROOM_SIZE;
     const yMax = (range.ry1 + 1) * ROOM_SIZE;
-    const detailed = range.roomPx >= session.settings.detailMinRoomPx;
+    const detailed = range.roomPx >= this.effectiveMinRoomPx();
 
     const strokeAll = (width: number, color: number, alpha: number) => {
       g.lineStyle(width, color, alpha);
@@ -494,9 +555,11 @@ export class WorldView {
 
   private updateDetailSet(range: VisibleRange) {
     const s = session.settings;
-    const max = Math.max(0, Math.min(9, s.maxDetailRooms | 0));
+    const max = Math.max(0, Math.min(25, s.maxDetailRooms | 0));
+    const minRoomPx = this.effectiveMinRoomPx();
     const wanted = new Set<string>();
-    if (range.roomPx >= s.detailMinRoomPx && max > 0 && session.socket) {
+    const distByRoom = new Map<string, number>();
+    if (range.roomPx >= minRoomPx && max > 0 && session.socket) {
       const cands: { name: string; d: number }[] = [];
       for (let x = range.rx0; x <= range.rx1; x++) {
         for (let y = range.ry0; y <= range.ry1; y++) {
@@ -504,12 +567,16 @@ export class WorldView {
           if (terrainRepo.has(name) && terrainRepo.get(name) === null) continue; // room doesn't exist
           const cx = (x + 0.5) * ROOM_SIZE - range.centerWX;
           const cy = (y + 0.5) * ROOM_SIZE - range.centerWY;
-          cands.push({ name, d: Math.hypot(cx, cy) });
+          const d = Math.hypot(cx, cy);
+          cands.push({ name, d });
+          distByRoom.set(name, d);
         }
       }
       cands.sort((a, b) => a.d - b.d);
+      // Always guarantee the viewport center room (cands[0]) is wanted first
+      if (cands.length > 0) wanted.add(cands[0].name);
       // hysteresis: keep existing detail rooms that are still among the candidates
-      const keepLimit = cands.slice(0, max + 3).map((c) => c.name);
+      const keepLimit = cands.slice(0, max + Math.min(6, Math.max(3, Math.ceil(max * 0.25)))).map((c) => c.name);
       for (const c of cands) {
         if (wanted.size >= max) break;
         if (this.details.has(c.name) && keepLimit.includes(c.name) && !this.pendingRemoval.has(c.name)) wanted.add(c.name);
@@ -525,13 +592,13 @@ export class WorldView {
         let farthest: string | null = null;
         let fd = -1;
         for (const w of wanted) {
-          const cd = cands.find((c) => c.name === w)?.d ?? 0;
+          const cd = distByRoom.get(w) ?? Infinity;
           if (cd > fd) {
             fd = cd;
             farthest = w;
           }
         }
-        const nd = cands.find((c) => c.name === name)!.d;
+        const nd = distByRoom.get(name) ?? 0;
         if (farthest && nd < fd * 0.75) {
           wanted.delete(farthest);
           wanted.add(name);
@@ -552,9 +619,17 @@ export class WorldView {
         this.creationQueue.push(name);
       }
     }
-    // order creation queue by distance (closest first)
-    this.creationQueue = this.creationQueue.filter((n) => wanted.has(n));
-    const zoomedOut = range.roomPx < s.detailMinRoomPx;
+    // Strictly order creationQueue center-out (closest room to viewport center ALWAYS first)
+    const distOf = (name: string) => {
+      const hit = distByRoom.get(name);
+      if (hit !== undefined) return hit;
+      const [ox, oy] = roomOrigin(name);
+      return Math.hypot(ox + ROOM_SIZE * 0.5 - range.centerWX, oy + ROOM_SIZE * 0.5 - range.centerWY);
+    };
+    this.creationQueue = this.creationQueue.filter((n) => wanted.has(n)).sort((a, b) => distOf(a) - distOf(b));
+    // Re-sort active detailArr center-out so center room always leads spawn, applyState, and RoomVisuals
+    this.sortDetailsByCenter(range.centerWX, range.centerWY);
+    const zoomedOut = range.roomPx < minRoomPx;
     for (const [name, d] of this.details) {
       if (!wanted.has(name) && !this.pendingRemoval.has(name)) {
         // Seed simplified MapLayer from live RoomState before hiding/removing detail view (zero blank gap)
@@ -572,18 +647,31 @@ export class WorldView {
     if (changed) this.syncMapDetailSet();
   }
 
+  private sortDetailsByCenter(cx = this.camera.x, cy = this.camera.y) {
+    const arr = [...this.details.values()];
+    arr.sort((a, b) => {
+      const pa = this.pendingRemoval.has(a.name) ? 1 : 0;
+      const pb = this.pendingRemoval.has(b.name) ? 1 : 0;
+      if (pa !== pb) return pa - pb;
+      const da = Math.hypot(a.originX + ROOM_SIZE * 0.5 - cx, a.originY + ROOM_SIZE * 0.5 - cy);
+      const db = Math.hypot(b.originX + ROOM_SIZE * 0.5 - cx, b.originY + ROOM_SIZE * 0.5 - cy);
+      return da - db;
+    });
+    this.detailArr = arr;
+  }
+
   private isRoomVisible(name: string, r: VisibleRange) {
     const [x, y] = roomToXY(name);
     return x >= r.rx0 && x <= r.rx1 && y >= r.ry0 && y <= r.ry1;
   }
 
-  private createDetail(name: string) {
-    const d = new DetailRoom(name, this.renderer, this.visualsRoot, () => ({ gameData: this.gameData() }));
+  private createDetail(name: string, priority = false) {
+    const d = new DetailRoom(name, this.renderer, this.visualsRoot, () => ({ gameData: this.gameData() }), priority);
     d.onChange = (room) => {
       this.onRoomUpdate?.(room);
     };
     this.details.set(name, d);
-    this.detailArr = [...this.details.values()];
+    this.sortDetailsByCenter();
     d.start();
     this.onDetailsChanged?.();
   }
@@ -594,7 +682,7 @@ export class WorldView {
     // Refresh simplified map snapshot right before tearing down detail room
     this.map.seedFromRoomState(name, d.state);
     this.details.delete(name);
-    this.detailArr = [...this.details.values()];
+    this.sortDetailsByCenter();
     d.destroy();
     this.onDetailsChanged?.();
   }
@@ -614,7 +702,7 @@ export class WorldView {
 
   /** rooms rendered in detail, closest first */
   detailList(): DetailRoom[] {
-    return [...this.details.values()].filter((d) => !this.pendingRemoval.has(d.name));
+    return this.detailArr.filter((d) => !this.pendingRemoval.has(d.name));
   }
 
   getRoomState(room: string) {

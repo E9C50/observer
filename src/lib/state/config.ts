@@ -70,8 +70,17 @@ export function normalizeServerUrl(input: string): string {
   return url;
 }
 
+export interface ConsoleButtonConfig {
+  id: string;
+  label: string;
+  command: string;
+  color?: string;
+}
+
+export type PanelDock = 'bottom' | 'left' | 'right';
+
 export interface Settings {
-  /** max number of rooms rendered in full detail at the same time (1..9) */
+  /** max number of rooms rendered in full detail at the same time (1..25) */
   maxDetailRooms: number;
   /** minimum on-screen size (px) of a room before it is rendered in detail */
   detailMinRoomPx: number;
@@ -90,7 +99,18 @@ export interface Settings {
   resolutionScale: number;
   consoleMaxLines: number;
   uiScale: number;
+  /** User-configurable quick command buttons shown on the left of Console */
+  consoleButtons: ConsoleButtonConfig[];
+  /** Editor/Console panel docking position relative to map viewport */
+  panelDock: PanelDock;
+  /** Width fraction (0.18..0.75) of the center area when panelDock is 'left' or 'right' */
+  panelSideRatio: number;
 }
+
+export const DEFAULT_CONSOLE_BUTTONS: ConsoleButtonConfig[] = [
+  { id: 'btn-cpu', label: 'CPU', command: 'Game.cpu.bucket', color: '#3f51b5' },
+  { id: 'btn-time', label: 'Tick', command: 'Game.time', color: '#4db6ac' },
+];
 
 export const DEFAULT_SETTINGS: Settings = {
   maxDetailRooms: 9,
@@ -110,6 +130,9 @@ export const DEFAULT_SETTINGS: Settings = {
   resolutionScale: 1,
   consoleMaxLines: 500,
   uiScale: 1,
+  consoleButtons: DEFAULT_CONSOLE_BUTTONS.map((b) => ({ ...b })),
+  panelDock: 'bottom',
+  panelSideRatio: 0.36,
 };
 
 export function loadSettings(): Settings {
@@ -124,9 +147,27 @@ export function loadSettings(): Settings {
         localStorage.setItem(SETTINGS_KEY, JSON.stringify(raw));
       } catch {}
     }
-    return { ...DEFAULT_SETTINGS, ...raw };
+    const merged: Settings = { ...DEFAULT_SETTINGS, ...raw };
+    if (!Array.isArray(raw.consoleButtons)) {
+      merged.consoleButtons = DEFAULT_CONSOLE_BUTTONS.map((b) => ({ ...b }));
+    } else {
+      merged.consoleButtons = raw.consoleButtons
+        .filter((b: any) => b && typeof b === 'object')
+        .map((b: any, i: number) => ({
+          id: typeof b.id === 'string' && b.id ? b.id : `btn-${i}-${Date.now()}`,
+          label: typeof b.label === 'string' ? b.label : `Btn ${i + 1}`,
+          command: typeof b.command === 'string' ? b.command : '',
+          color: typeof b.color === 'string' ? b.color : undefined,
+        }));
+    }
+    if (merged.panelDock !== 'bottom' && merged.panelDock !== 'left' && merged.panelDock !== 'right') {
+      merged.panelDock = 'bottom';
+    }
+    const ratio = Number(merged.panelSideRatio);
+    merged.panelSideRatio = Number.isFinite(ratio) ? Math.min(0.75, Math.max(0.18, ratio)) : 0.36;
+    return merged;
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return { ...DEFAULT_SETTINGS, consoleButtons: DEFAULT_CONSOLE_BUTTONS.map((b) => ({ ...b })) };
   }
 }
 

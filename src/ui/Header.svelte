@@ -172,9 +172,11 @@
           </div>
 
           <div class="profile-options">
+            <button type="button" onclick={() => ((profileOpen = false), ui.openProfile())}>View profile</button>
             <button type="button" onclick={() => ((ui.page = 'overview'), (profileOpen = false))}>Overview</button>
+            <button type="button" onclick={() => ((ui.page = 'power'), (profileOpen = false))}>Power Creeps</button>
             <button type="button" onclick={() => ((ui.page = 'leaderboard'), (profileOpen = false))}>Leaderboard</button>
-            <button type="button" onclick={() => ((ui.page = 'settings'), (profileOpen = false))}>Manage account &amp; settings</button>
+            <button type="button" onclick={() => ((ui.page = 'settings'), (profileOpen = false))}>Manage account</button>
             <button type="button" onclick={() => ((profileOpen = false), session.disconnect())}>Change server</button>
             <button type="button" class="danger" onclick={() => ((profileOpen = false), session.logout())}>Sign out</button>
           </div>

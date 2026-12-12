@@ -262,6 +262,123 @@ export function fmtNum(n: number | undefined | null): string {
   return Math.round(n).toLocaleString('en-US');
 }
 
+/**
+ * Exact port of official Screeps Angular `round` filter (`build.min.js`):
+ *  - < 10,000 -> integer ("5000", "9999")
+ *  - 10K..99.9K -> 1 decimal ("10.0K", "50.5K")
+ *  - 100K..999K -> integer ("500K")
+ *  - 1.00M..9.99M -> 2 decimals ("1.25M")
+ *  - 10.0M..99.9M -> 1 decimal ("12.5M")
+ *  - 100M..999M -> integer ("300M")
+ */
+export function fmtRound(n: number | undefined | null): string {
+  if (n === undefined || n === null || !Number.isFinite(n)) return '—';
+  const v = Math.round(n);
+  const abs = Math.abs(v);
+  if (abs < 10000) return String(v);
+  const sign = v < 0 ? '-' : '';
+  const t = Math.floor(Math.log10(abs));
+  const o = Math.min(3, Math.floor(t / 3));
+  let r = 100;
+  if (t - 3 * o > 0) r = 10;
+  if (t - 3 * o > 1) r = 1;
+  let s = String(Math.floor((abs / Math.pow(10, 3 * o)) * r) / r);
+  if (s.length < 3 && !s.includes('.')) s += '.0';
+  const suffix = ['', 'K', 'M', 'B'][o] || '';
+  return sign + s + suffix;
+}
+
+export const RESOURCE_NAMES: Record<string, string> = {
+  energy: 'Energy',
+  power: 'Power',
+  ops: 'Ops',
+  token: 'Subscription token',
+  cpuUnlock: 'CPU Unlock',
+  pixel: 'Pixel',
+  accessKey: 'Access Key',
+  H: 'Hydrogen',
+  O: 'Oxygen',
+  U: 'Utrium',
+  L: 'Lemergium',
+  K: 'Keanium',
+  Z: 'Zynthium',
+  X: 'Catalyst',
+  G: 'Ghodium',
+  OH: 'Hydroxide',
+  ZK: 'Zynthium keanite',
+  UL: 'Utrium lemergite',
+  UH: 'Utrium hydride',
+  UO: 'Utrium oxide',
+  KH: 'Keanium hydride',
+  KO: 'Keanium oxide',
+  LH: 'Lemergium hydride',
+  LO: 'Lemergium oxide',
+  ZH: 'Zynthium hydride',
+  ZO: 'Zynthium oxide',
+  GH: 'Ghodium hydride',
+  GO: 'Ghodium oxide',
+  UH2O: 'Utrium acid',
+  UHO2: 'Utrium alkalide',
+  KH2O: 'Keanium acid',
+  KHO2: 'Keanium alkalide',
+  LH2O: 'Lemergium acid',
+  LHO2: 'Lemergium alkalide',
+  ZH2O: 'Zynthium acid',
+  ZHO2: 'Zynthium alkalide',
+  GH2O: 'Ghodium acid',
+  GHO2: 'Ghodium alkalide',
+  XUH2O: 'Catalyzed utrium acid',
+  XUHO2: 'Catalyzed utrium alkalide',
+  XKH2O: 'Catalyzed keanium acid',
+  XKHO2: 'Catalyzed keanium alkalide',
+  XLH2O: 'Catalyzed lemergium acid',
+  XLHO2: 'Catalyzed lemergium alkalide',
+  XZH2O: 'Catalyzed zynthium acid',
+  XZHO2: 'Catalyzed zynthium alkalide',
+  XGH2O: 'Catalyzed ghodium acid',
+  XGHO2: 'Catalyzed ghodium alkalide',
+  battery: 'Battery',
+  utrium_bar: 'Utrium bar',
+  lemergium_bar: 'Lemergium bar',
+  zynthium_bar: 'Zynthium bar',
+  keanium_bar: 'Keanium bar',
+  ghodium_melt: 'Ghodium melt',
+  oxidant: 'Oxidant',
+  reductant: 'Reductant',
+  purifier: 'Purifier',
+  composite: 'Composite',
+  crystal: 'Crystal',
+  liquid: 'Liquid',
+  silicon: 'Silicon',
+  metal: 'Metal',
+  biomass: 'Biomass',
+  mist: 'Mist',
+  wire: 'Wire',
+  switch: 'Switch',
+  transistor: 'Transistor',
+  microchip: 'Microchip',
+  circuit: 'Circuit',
+  device: 'Device',
+  alloy: 'Alloy',
+  tube: 'Tube',
+  fixtures: 'Fixtures',
+  frame: 'Frame',
+  hydraulics: 'Hydraulics',
+  machine: 'Machine',
+  cell: 'Cell',
+  phlegm: 'Phlegm',
+  tissue: 'Tissue',
+  muscle: 'Muscle',
+  organoid: 'Organoid',
+  organism: 'Organism',
+  condensate: 'Condensate',
+  concentrate: 'Concentrate',
+  extract: 'Extract',
+  spirit: 'Spirit',
+  emanation: 'Emanation',
+  essence: 'Essence',
+};
+
 export function fmtShort(n: number): string {
   const a = Math.abs(n);
   if (a >= 1e9) return (n / 1e9).toFixed(1) + 'B';

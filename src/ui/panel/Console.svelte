@@ -2,7 +2,13 @@
   import { onMount, tick } from 'svelte';
   import { session, type ConsoleLine } from '../../lib/state/session.svelte';
   import { ui } from '../../lib/state/ui.svelte';
+  import type { ConsoleButtonConfig } from '../../lib/state/config';
   import { sanitizeHtml } from './sanitize';
+  import {
+    getConsoleCompletions,
+    type ConsoleCompletionResult,
+    type ConsoleSuggestion,
+  } from './screepsAutocomplete';
 
   interface Props {
     active?: boolean;
@@ -10,7 +16,7 @@
   let { active = true }: Props = $props();
 
   const HISTORY_KEY = 'screeps-client.consoleHistory.v1';
-  const MAX_HISTORY = 50;
+  const MAX_HISTORY = 100;
 
   type KindFilter = 'all' | 'logs' | 'errors';
 
@@ -23,16 +29,41 @@
   let historyIdx = $state(-1);
   let draftBeforeHistory = '';
 
+  // Deduplicated history drawer state
+  let historyOpen = $state(false);
+  let historyFilter = $state('');
+
+  // Live autocomplete state
+  let acResult = $state<ConsoleCompletionResult | null>(null);
+  let acIdx = $state(0);
+  let acNavigated = $state(false);
+
   let listEl = $state<HTMLDivElement | null>(null);
   let inputBarEl = $state<HTMLDivElement | null>(null);
   let inputEl = $state<HTMLTextAreaElement | null>(null);
   let programmaticScroll = false;
 
+  /** Deduplicate command history keeping only the most recent occurrence of each unique command. */
+  function dedupeHistory(list: string[]): string[] {
+    const seen = new Set<string>();
+    const rev: string[] = [];
+    for (let i = list.length - 1; i >= 0; i--) {
+      const cmd = typeof list[i] === 'string' ? list[i].trim() : '';
+      if (!cmd || seen.has(cmd)) continue;
+      seen.add(cmd);
+      rev.push(cmd);
+      if (rev.length >= MAX_HISTORY) break;
+    }
+    return rev.reverse();
+  }
+
   function loadHistory(): string[] {
     try {
       const parsed = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
       if (Array.isArray(parsed)) {
-        return parsed.filter((x): x is string => typeof x === 'string').slice(-MAX_HISTORY);
+        const clean = dedupeHistory(parsed);
+        if (clean.length !== parsed.length) saveHistory(clean);
+        return clean;
       }
     } catch {
       /* ignore */
@@ -46,6 +77,151 @@
     } catch {
       /* ignore */
     }
+  }
+
+  function recordHistory(expr: string) {
+    const clean = expr.trim();
+    if (!clean) return;
+    const next = [...history.filter((h) => h !== clean), clean].slice(-MAX_HISTORY);
+    history = next;
+    saveHistory(next);
+  }
+
+  function removeHistoryEntry(cmd: string) {
+    history = history.filter((h) => h !== cmd);
+    saveHistory(history);
+    historyIdx = -1;
+  }
+
+  function clearHistory() {
+    history = [];
+    saveHistory([]);
+    historyIdx = -1;
+    historyFilter = '';
+  }
+
+  let historyNewestFirst = $derived.by(() => {
+    const q = historyFilter.trim().toLowerCase();
+    const rev = [...history].reverse();
+    return q ? rev.filter((c) => c.toLowerCase().includes(q)) : rev;
+  });
+
+  function collectLiveCompletionCtx() {
+    const rooms = new Set<string>();
+    const creeps = new Set<string>();
+    const flags = new Set<string>();
+    const powerCreeps = new Set<string>();
+    const w = ui.world;
+    if (w) {
+      for (const [roomName, detail] of w.details) {
+        rooms.add(roomName);
+        for (const obj of detail.state.objects.values()) {
+          if (!obj.name) continue;
+          if (obj.type === 'creep') creeps.add(String(obj.name));
+          else if (obj.type === 'powerCreep') powerCreeps.add(String(obj.name));
+        }
+        for (const f of detail.state.flags) {
+          if (f.name) flags.add(String(f.name));
+        }
+      }
+    }
+    return {
+      history,
+      rooms: [...rooms].sort(),
+      creeps: [...creeps].sort(),
+      flags: [...flags].sort(),
+      powerCreeps: [...powerCreeps].sort(),
+    };
+  }
+
+  function closeAutocomplete() {
+    acResult = null;
+    acIdx = 0;
+    acNavigated = false;
+  }
+
+  function updateAutocomplete(explicit = false) {
+    if (!inputEl) {
+      closeAutocomplete();
+      return;
+    }
+    const cursor = inputEl.selectionStart ?? inputText.length;
+    if (!explicit && inputEl.selectionStart !== inputEl.selectionEnd) {
+      closeAutocomplete();
+      return;
+    }
+    const res = getConsoleCompletions(inputText, cursor, collectLiveCompletionCtx(), explicit);
+    if (!res || res.items.length === 0) {
+      closeAutocomplete();
+      return;
+    }
+    acResult = res;
+    acIdx = 0;
+    acNavigated = false;
+  }
+
+  async function applySuggestion(item: ConsoleSuggestion) {
+    if (!acResult) return;
+    let nextText: string;
+    let nextPos: number;
+    if (item.kind === 'history') {
+      nextText = item.insertText;
+      nextPos = nextText.length;
+    } else {
+      nextText = inputText.slice(0, acResult.from) + item.insertText + inputText.slice(acResult.to);
+      nextPos = acResult.from + item.insertText.length;
+    }
+    inputText = nextText;
+    if (inputEl) inputEl.value = nextText;
+    closeAutocomplete();
+    historyOpen = false;
+    await tick();
+    resizeTextarea();
+    if (inputEl) {
+      inputEl.focus();
+      inputEl.setSelectionRange(nextPos, nextPos);
+    }
+  }
+
+  function onTextareaInput() {
+    resizeTextarea();
+    historyIdx = -1;
+    historyOpen = false;
+    updateAutocomplete(false);
+  }
+
+  async function fillFromHistory(cmd: string, runImmediately = false) {
+    historyOpen = false;
+    closeAutocomplete();
+    if (runImmediately) {
+      recordHistory(cmd);
+      autoScroll = true;
+      await session.execConsole(cmd);
+      return;
+    }
+    inputText = cmd;
+    if (inputEl) inputEl.value = cmd;
+    await tick();
+    resizeTextarea();
+    if (inputEl) {
+      inputEl.focus();
+      inputEl.setSelectionRange(cmd.length, cmd.length);
+    }
+  }
+
+  async function runCustomButton(btn: ConsoleButtonConfig, e: MouseEvent) {
+    const cmd = btn.command.trim();
+    if (!cmd) {
+      ui.openSettingsSection('consoleButtons');
+      return;
+    }
+    if (e.shiftKey) {
+      await fillFromHistory(cmd, false);
+      return;
+    }
+    recordHistory(cmd);
+    autoScroll = true;
+    await session.execConsole(cmd);
   }
 
   let filteredLines = $derived.by(() => {
@@ -115,14 +291,13 @@
   async function submitInput() {
     const expr = (inputEl?.value ?? inputText).trim();
     if (!expr) return;
-    if (history[history.length - 1] !== expr) {
-      history = [...history.slice(-(MAX_HISTORY - 1)), expr];
-      saveHistory(history);
-    }
+    recordHistory(expr);
     historyIdx = -1;
     draftBeforeHistory = '';
     inputText = '';
     if (inputEl) inputEl.value = '';
+    closeAutocomplete();
+    historyOpen = false;
     await tick();
     resizeTextarea();
     autoScroll = true;
@@ -130,6 +305,52 @@
   }
 
   function onInputKeydown(e: KeyboardEvent) {
+    // Ctrl+Space explicitly opens Screeps autocomplete
+    if (e.ctrlKey && e.code === 'Space') {
+      e.preventDefault();
+      historyOpen = false;
+      updateAutocomplete(true);
+      return;
+    }
+
+    if (e.key === 'Escape') {
+      if (acResult || historyOpen) {
+        e.preventDefault();
+        closeAutocomplete();
+        historyOpen = false;
+        return;
+      }
+    }
+
+    // Autocomplete navigation & acceptance
+    if (acResult && acResult.items.length > 0) {
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        applySuggestion(acResult.items[acIdx] ?? acResult.items[0]);
+        return;
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        acNavigated = true;
+        acIdx = (acIdx + 1) % acResult.items.length;
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        acNavigated = true;
+        acIdx = (acIdx - 1 + acResult.items.length) % acResult.items.length;
+        return;
+      }
+      if ((e.key === 'Enter' || e.keyCode === 13) && !e.shiftKey && acNavigated) {
+        const chosen = acResult.items[acIdx];
+        if (chosen && chosen.insertText !== inputText.trim()) {
+          e.preventDefault();
+          applySuggestion(chosen);
+          return;
+        }
+      }
+    }
+
     if ((e.key === 'Enter' || e.keyCode === 13) && !e.shiftKey) {
       e.preventDefault();
       submitInput();
@@ -140,6 +361,7 @@
       const before = inputText.slice(0, pos);
       if (!before.includes('\n') && history.length > 0) {
         e.preventDefault();
+        closeAutocomplete();
         if (historyIdx === -1) {
           draftBeforeHistory = inputText;
           historyIdx = history.length - 1;
@@ -159,6 +381,7 @@
       const after = inputText.slice(pos);
       if (!after.includes('\n') && historyIdx !== -1) {
         e.preventDefault();
+        closeAutocomplete();
         if (historyIdx < history.length - 1) {
           historyIdx++;
           inputText = history[historyIdx];
@@ -1217,7 +1440,12 @@
 </script>
 
 <section class="console">
-  <div class="tools console-controls" role="toolbar" aria-label="Console controls">
+  <div
+    class="tools console-controls"
+    class:has-custom={session.settings.consoleButtons.length > 0}
+    role="toolbar"
+    aria-label="Console controls"
+  >
     <button
       class="tool-btn"
       onclick={() => session.clearConsole()}
@@ -1284,6 +1512,36 @@
         {shardOnly ? (session.shard?.replace('shard', 'S') || 'SH') : 'ALL\nSH'}
       </button>
     {/if}
+
+    <div class="tool-sep"></div>
+
+    <!-- User-configurable Custom Command Buttons directly below the standard toolbar icons -->
+    {#each session.settings.consoleButtons as btn (btn.id)}
+      <button
+        type="button"
+        class="custom-cmd-btn"
+        style={btn.color ? `--btn-accent:${btn.color}` : ''}
+        class:tinted={!!btn.color}
+        class:unbound={!btn.command.trim()}
+        title={btn.command.trim()
+          ? `${btn.label || 'Command'}\nClick to run: ${btn.command}\nShift+Click to insert into input`
+          : `${btn.label || 'Button'} (no command bound — click to configure)`}
+        onclick={(e) => runCustomButton(btn, e)}
+      >
+        <span>{btn.label.trim() || 'Cmd'}</span>
+      </button>
+    {/each}
+
+    <button
+      class="tool-btn cfg-btn"
+      onclick={() => ui.openSettingsSection('consoleButtons')}
+      title="Configure custom console buttons in Settings"
+      aria-label="Configure custom console buttons"
+    >
+      <svg viewBox="0 0 16 16" class="ico" aria-hidden="true">
+        <path d="M9.4 1.5l.4 1.6c.4.1.8.3 1.2.6l1.5-.6 1 1.7-1.2 1.1c.1.4.1.8.1 1.1s0 .7-.1 1.1l1.2 1.1-1 1.7-1.5-.6c-.4.3-.8.5-1.2.6l-.4 1.6h-2l-.4-1.6c-.4-.1-.8-.3-1.2-.6l-1.5.6-1-1.7 1.2-1.1c-.1-.4-.1-.8-.1-1.1s0-.7.1-1.1L3.3 4.8l1-1.7 1.5.6c.4-.3.8-.5 1.2-.6l.4-1.6h2zM8.4 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z" />
+      </svg>
+    </button>
   </div>
 
   <div class="main">
@@ -1346,19 +1604,145 @@
       {/if}
     </div>
 
-    <div class="input-bar console-input ace-container ace_editor" bind:this={inputBarEl}>
-      <span class="prompt" aria-hidden="true">&gt;</span>
-      <textarea
-        class="ace_text-input"
-        bind:this={inputEl}
-        bind:value={inputText}
-        rows="1"
-        spellcheck="false"
-        autocomplete="off"
-        placeholder="Type console command... (Enter to run, Shift+Enter for newline, ↑/↓ history)"
-        oninput={resizeTextarea}
-        onkeydown={onInputKeydown}
-      ></textarea>
+    <div class="input-wrap">
+      <!-- Live Screeps Console Autocomplete Popup -->
+      {#if acResult && acResult.items.length > 0}
+        <div class="ac-popup" role="listbox" aria-label="Console suggestions">
+          <div class="ac-head">
+            <span>Suggestions</span>
+            <span class="ac-keys">Tab accept · ↑↓ select · Esc close</span>
+          </div>
+          <div class="ac-list">
+            {#each acResult.items as item, i (`${item.kind}:${item.label}`)}
+              <button
+                type="button"
+                class="ac-item"
+                class:active={i === acIdx}
+                role="option"
+                aria-selected={i === acIdx}
+                onmousedown={(e) => {
+                  e.preventDefault();
+                  applySuggestion(item);
+                }}
+                onmouseenter={() => (acIdx = i)}
+              >
+                <span class="ac-kind kind-{item.kind}">
+                  {item.kind === 'history'
+                    ? 'HIS'
+                    : item.kind === 'method'
+                      ? 'FN'
+                      : item.kind === 'property'
+                        ? 'PR'
+                        : item.kind === 'constant'
+                          ? 'CN'
+                          : item.kind === 'live'
+                            ? 'ID'
+                            : item.kind === 'class'
+                              ? 'CL'
+                              : 'GL'}
+                </span>
+                <span class="ac-label">{item.label}</span>
+                {#if item.detail}
+                  <span class="ac-detail">{item.detail}</span>
+                {/if}
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/if}
+
+      <!-- Deduplicated Command History List Popover -->
+      {#if historyOpen}
+        <div class="hist-popup" role="dialog" aria-label="Command history">
+          <div class="hist-head">
+            <span class="hist-title">History ({history.length})</span>
+            {#if history.length > 5}
+              <input
+                type="search"
+                class="hist-search"
+                placeholder="Filter…"
+                bind:value={historyFilter}
+              />
+            {/if}
+            <div class="hist-head-acts">
+              {#if history.length > 0}
+                <button type="button" class="hist-clear" onclick={clearHistory}>Clear</button>
+              {/if}
+              <button type="button" class="hist-close" onclick={() => (historyOpen = false)}>✕</button>
+            </div>
+          </div>
+          <div class="hist-list">
+            {#if historyNewestFirst.length === 0}
+              <div class="hist-empty">
+                {history.length === 0 ? 'No commands executed yet.' : 'No matching history entries.'}
+              </div>
+            {:else}
+              {#each historyNewestFirst as cmd (cmd)}
+                <div class="hist-row">
+                  <button
+                    type="button"
+                    class="hist-cmd"
+                    title="Click to insert into input: {cmd}"
+                    onclick={() => fillFromHistory(cmd, false)}
+                  >
+                    {cmd}
+                  </button>
+                  <button
+                    type="button"
+                    class="hist-run"
+                    title="Run immediately"
+                    onclick={() => fillFromHistory(cmd, true)}
+                  >
+                    ▶
+                  </button>
+                  <button
+                    type="button"
+                    class="hist-del"
+                    title="Remove from history"
+                    onclick={() => removeHistoryEntry(cmd)}
+                  >
+                    ×
+                  </button>
+                </div>
+              {/each}
+            {/if}
+          </div>
+        </div>
+      {/if}
+
+      <div class="input-bar console-input ace-container ace_editor" bind:this={inputBarEl}>
+        <span class="prompt" aria-hidden="true">&gt;</span>
+        <textarea
+          class="ace_text-input"
+          bind:this={inputEl}
+          bind:value={inputText}
+          rows="1"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="Type console command... (Enter run, Tab complete, Ctrl+Space tips, ↑/↓ history)"
+          oninput={onTextareaInput}
+          onkeydown={onInputKeydown}
+          onblur={() => setTimeout(closeAutocomplete, 120)}
+        ></textarea>
+        <button
+          type="button"
+          class="hist-toggle"
+          class:active={historyOpen}
+          title="Deduplicated command history ({history.length})"
+          aria-label="Toggle command history"
+          onclick={() => {
+            closeAutocomplete();
+            historyOpen = !historyOpen;
+          }}
+        >
+          <svg viewBox="0 0 16 16" class="h-ico" aria-hidden="true">
+            <path d="M8 2a6 6 0 1 1-4.88 2.52l1.15.84A4.6 4.6 0 1 0 8 3.4V5L5.2 2.8 8 .6V2zm-.6 3.5h1.2v2.9l2.1 1.2-.6 1L7.4 9.1V5.5z" />
+          </svg>
+          {#if history.length > 0}
+            <span class="h-cnt">{history.length}</span>
+          {/if}
+        </button>
+      </div>
     </div>
   </div>
 </section>
@@ -1384,10 +1768,17 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding: 2px 0;
+    padding: 3px 0;
     gap: 2px;
     overflow-y: auto;
     overflow-x: hidden;
+  }
+  .tools.has-custom {
+    width: 44px;
+    flex: 0 0 44px;
+  }
+  .tools::-webkit-scrollbar {
+    width: 3px;
   }
 
   .tool-btn {
@@ -1583,6 +1974,312 @@
   }
   .kind-system {
     color: #78a178;
+  }
+
+  .input-wrap {
+    position: relative;
+    flex: 0 0 auto;
+  }
+
+  /* Custom Command Buttons stacked inside left .tools column below standard icons */
+  .custom-cmd-btn {
+    width: calc(100% - 6px);
+    min-height: 22px;
+    padding: 2px 3px;
+    border: 1px solid #4c4f53;
+    border-left: 2.5px solid var(--btn-accent, #686d75);
+    border-radius: 2px;
+    background: #313437;
+    color: #dcdcdc;
+    font-family: var(--font);
+    font-size: 9.5px;
+    font-weight: 600;
+    line-height: 1.15;
+    text-align: center;
+    cursor: pointer;
+    overflow: hidden;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.12s, border-color 0.12s, color 0.12s;
+  }
+  .custom-cmd-btn span {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    word-break: break-all;
+  }
+  .custom-cmd-btn:hover {
+    background: #484d52;
+    border-color: var(--btn-accent, #7986cb);
+    color: #fff;
+  }
+  .custom-cmd-btn.tinted {
+    background: color-mix(in srgb, var(--btn-accent) 22%, #313437);
+  }
+  .custom-cmd-btn.tinted:hover {
+    background: color-mix(in srgb, var(--btn-accent) 38%, #3c4044);
+  }
+  .custom-cmd-btn.unbound {
+    opacity: 0.55;
+    font-style: italic;
+  }
+  .cfg-btn {
+    margin-top: 2px;
+    opacity: 0.7;
+  }
+  .cfg-btn:hover {
+    opacity: 1;
+  }
+
+  /* Autocomplete & Deduplicated History Popovers */
+  .ac-popup,
+  .hist-popup {
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    bottom: calc(100% + 2px);
+    max-height: 215px;
+    display: flex;
+    flex-direction: column;
+    background: #25272b;
+    border: 1px solid #4a4e58;
+    border-radius: 3px;
+    box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.55);
+    z-index: 45;
+    overflow: hidden;
+  }
+  .ac-head,
+  .hist-head {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 8px;
+    background: #31343a;
+    border-bottom: 1px solid #3f434b;
+    font-family: var(--font);
+    font-size: 10.5px;
+    color: #aaa;
+  }
+  .ac-keys {
+    color: #777;
+    font-size: 10px;
+  }
+  .ac-list,
+  .hist-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .ac-item {
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: #ddd;
+    padding: 4px 8px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    text-align: left;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  .ac-item.active {
+    background: #3f51b5;
+    color: #fff;
+  }
+  .ac-item.active .ac-detail {
+    color: rgba(255, 255, 255, 0.78);
+  }
+  .ac-kind {
+    width: 24px;
+    flex-shrink: 0;
+    text-align: center;
+    font-family: var(--font);
+    font-size: 8.5px;
+    font-weight: 700;
+    padding: 1px 0;
+    border-radius: 2px;
+    background: #3b3e45;
+    color: #bbb;
+  }
+  .ac-kind.kind-history {
+    background: rgba(255, 209, 128, 0.2);
+    color: #ffd180;
+  }
+  .ac-kind.kind-method,
+  .ac-kind.kind-function {
+    background: rgba(121, 134, 203, 0.28);
+    color: #b4c0ff;
+  }
+  .ac-kind.kind-live {
+    background: rgba(77, 182, 172, 0.25);
+    color: #a7ffeb;
+  }
+  .ac-kind.kind-constant {
+    background: rgba(152, 118, 170, 0.26);
+    color: #cfa9e6;
+  }
+  .ac-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ac-detail {
+    flex-shrink: 0;
+    max-width: 42%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font);
+    font-size: 10.5px;
+    color: #888;
+  }
+
+  .hist-title {
+    font-weight: 600;
+    color: #ffd180;
+    white-space: nowrap;
+  }
+  .hist-search {
+    flex: 1;
+    min-width: 80px;
+    max-width: 220px;
+    height: 20px;
+    background: #1d1f23;
+    border: 1px solid #454952;
+    border-radius: 2px;
+    padding: 0 6px;
+    color: #ddd;
+    font-size: 11px;
+  }
+  .hist-search:focus {
+    outline: none;
+    border-color: #5973ff;
+  }
+  .hist-head-acts {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .hist-clear,
+  .hist-close {
+    border: none;
+    background: transparent;
+    color: #999;
+    font-size: 11px;
+    cursor: pointer;
+    padding: 1px 5px;
+    border-radius: 2px;
+  }
+  .hist-clear:hover {
+    background: rgba(197, 68, 68, 0.22);
+    color: #ff9a9a;
+  }
+  .hist-close:hover {
+    background: #444;
+    color: #fff;
+  }
+  .hist-empty {
+    padding: 14px 10px;
+    text-align: center;
+    color: #777;
+    font-family: var(--font);
+    font-size: 11.5px;
+  }
+  .hist-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    border-bottom: 1px solid #2e3137;
+    padding: 1px 4px;
+  }
+  .hist-row:hover {
+    background: #30343c;
+  }
+  .hist-cmd {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    background: transparent;
+    color: #d6dae4;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    text-align: left;
+    padding: 4px 5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .hist-cmd:hover {
+    color: #fff;
+  }
+  .hist-run,
+  .hist-del {
+    width: 22px;
+    height: 22px;
+    border: none;
+    border-radius: 2px;
+    background: transparent;
+    color: #888;
+    font-size: 11px;
+    cursor: pointer;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+  .hist-run:hover {
+    background: rgba(77, 182, 172, 0.22);
+    color: #a7ffeb;
+  }
+  .hist-del:hover {
+    background: rgba(197, 68, 68, 0.22);
+    color: #ff9a9a;
+  }
+
+  .hist-toggle {
+    flex: 0 0 auto;
+    height: 20px;
+    padding: 0 6px;
+    border: 1px solid #4a4a4a;
+    border-radius: 2px;
+    background: #2b2b2b;
+    color: #999;
+    font-family: var(--font);
+    font-size: 10px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .hist-toggle:hover {
+    background: #424242;
+    color: #eee;
+  }
+  .hist-toggle.active {
+    background: #3f51b5;
+    border-color: #5973ff;
+    color: #fff;
+  }
+  .h-ico {
+    width: 12px;
+    height: 12px;
+    fill: currentColor;
+  }
+  .h-cnt {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
   }
 
   .input-bar {

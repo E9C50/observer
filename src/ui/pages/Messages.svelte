@@ -297,6 +297,7 @@
   <PageBar
     title="Messages"
     subtitle={session.unreadMessages > 0 ? `${session.unreadMessages} unread` : 'Private player messaging'}
+    maxWidth="960px"
   >
     {#snippet actions()}
       <button
@@ -311,6 +312,7 @@
     {/snippet}
   </PageBar>
 
+  <div class="split-shell">
   <div class="split">
     <!-- Left Pane: New Message + Conversation Index -->
     <aside class="sidebar">
@@ -463,6 +465,7 @@
       {/if}
     </main>
   </div>
+  </div>
 </div>
 
 <style>
@@ -473,10 +476,24 @@
     min-height: 0;
   }
 
+  .split-shell {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    max-width: 960px;
+    margin: 16px auto 24px auto;
+    padding: 0 24px;
+    display: flex;
+  }
+
   .split {
     flex: 1;
     min-height: 0;
     display: flex;
+    background: #222;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+    border: 1px solid #2e2e2e;
+    overflow: hidden;
   }
 
   .sidebar {

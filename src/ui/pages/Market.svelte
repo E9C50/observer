@@ -1,6 +1,7 @@
 <script lang="ts">
   import { session } from '../../lib/state/session.svelte';
-  import { resourceColor, resourceTier, fmtNum, fmtShort, fmtDate } from '../../lib/game/format';
+  import { resourceTier, fmtNum, fmtRound, fmtDate } from '../../lib/game/format';
+  import ResourceBadge from '../aside/ResourceBadge.svelte';
   import PageBar from './PageBar.svelte';
   import { fmtPrice, fmtCredits, jumpToRoom, RESOURCE_LABELS, resourceSortRank } from './helpers';
 
@@ -326,7 +327,7 @@
 </script>
 
 <div class="page">
-  <PageBar title="Market" subtitle="Credits: {fmtCredits(session.user?.money ?? 0)}">
+  <PageBar title="Market" subtitle="Credits: {fmtCredits(session.user?.money ?? 0)}" maxWidth="1160px">
     {#snippet actions()}
       {#if session.shards.length > 0 && tab === 'orders'}
         <select class="ui-select" bind:value={activeShard} aria-label="Shard">
@@ -339,6 +340,7 @@
     {/snippet}
   </PageBar>
 
+  <div class="market-shell">
   <div class="subtabs">
     <button class:active={tab === 'orders'} onclick={() => (tab = 'orders')}>Orders</button>
     <button class:active={tab === 'my'} onclick={() => (tab = 'my')}>
@@ -366,20 +368,13 @@
             </div>
           {:else}
             {#each filteredIndex as item (item._id)}
-              {@const tier = resourceTier(item._id)}
               <button
                 class="res-item"
                 class:active={selectedResource === item._id}
                 onclick={() => (selectedResource = item._id)}
               >
-                <span class="res-dot" style="background: {resourceColor(item._id)}"></span>
+                <ResourceBadge resource={item._id} showTier />
                 <span class="res-text">
-                  <span class="res-code">
-                    {item._id}
-                    {#if tier}
-                      <span class="res-tier tier-{tier.toLowerCase()}">{tier}</span>
-                    {/if}
-                  </span>
                   {#if RESOURCE_LABELS[item._id]}
                     <span class="res-name">{RESOURCE_LABELS[item._id]}</span>
                   {/if}
@@ -418,7 +413,7 @@
         {:else}
           <div class="res-header">
             <div class="res-title-wrap">
-              <span class="res-dot lg" style="background: {resourceColor(selectedResource)}"></span>
+              <ResourceBadge resource={selectedResource} showTier />
               <div>
                 <div class="res-heading">
                   <span class="mono">{selectedResource}</span>
@@ -448,7 +443,7 @@
               </div>
               <div class="kpi">
                 <span class="kpi-lbl">14d Volume</span>
-                <span class="kpi-val amber">{recentVolume > 0 ? fmtShort(recentVolume) : '—'}</span>
+                <span class="kpi-val amber">{recentVolume > 0 ? fmtRound(recentVolume) : '—'}</span>
               </div>
             </div>
           </div>
@@ -728,10 +723,7 @@
                         </span>
                       </td>
                       <td>
-                        <span class="res-cell">
-                          <span class="res-dot" style="background: {resourceColor(o.resourceType)}"></span>
-                          <span class="mono bright">{o.resourceType}</span>
-                        </span>
+                        <ResourceBadge resource={o.resourceType} />
                       </td>
                       <td class="num mono">{fmtPrice(o.price)}</td>
                       <td class="num mono">
@@ -822,10 +814,7 @@
                       <td class="num mono bright">{fmtCredits(row.balance)}</td>
                       <td class="details-cell">
                         {#if row.market?.resourceType}
-                          <span class="res-cell inline">
-                            <span class="res-dot" style="background: {resourceColor(row.market.resourceType)}"></span>
-                            <span class="mono bright">{row.market.resourceType}</span>
-                          </span>
+                          <ResourceBadge resource={row.market.resourceType} />
                           {#if row.market.amount !== undefined}
                             <span class="dim">× {fmtNum(row.market.amount)}</span>
                           {/if}
@@ -850,10 +839,7 @@
                           {@const mo = row.market.order}
                           <span class="dim">Order {mo.type ?? ''}</span>
                           {#if mo.resourceType}
-                            <span class="res-cell inline">
-                              <span class="res-dot" style="background: {resourceColor(mo.resourceType)}"></span>
-                              <span class="mono bright">{mo.resourceType}</span>
-                            </span>
+                            <ResourceBadge resource={mo.resourceType} />
                           {/if}
                           {#if mo.price !== undefined}<span class="dim">@ {fmtPrice(mo.price)}</span>{/if}
                           {#if mo.roomName}
@@ -880,6 +866,7 @@
       </div>
     </div>
   {/if}
+  </div>
 </div>
 
 <style>
@@ -890,13 +877,25 @@
     min-height: 0;
   }
 
+  .market-shell {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    max-width: 1160px;
+    margin: 16px auto 24px auto;
+    padding: 0 24px;
+    display: flex;
+    flex-direction: column;
+  }
+
   .subtabs {
     flex: 0 0 auto;
     display: flex;
     gap: 4px;
-    padding: 0 24px;
-    background: rgba(19, 20, 22, 0.7);
-    border-bottom: 1px solid rgba(236, 239, 255, 0.08);
+    padding: 0 14px;
+    background: #222;
+    border: 1px solid #2e2e2e;
+    border-bottom: 1px solid #333;
   }
   .subtabs button {
     background: none;
@@ -931,6 +930,10 @@
     flex: 1;
     min-height: 0;
     display: flex;
+    background: #222;
+    border: 1px solid #2e2e2e;
+    border-top: none;
+    overflow: hidden;
   }
   .res-sidebar {
     width: 248px;
@@ -998,50 +1001,11 @@
     border-color: rgba(89, 115, 255, 0.45);
     color: var(--ui-text);
   }
-  .res-dot {
-    width: 9px;
-    height: 9px;
-    border-radius: 50%;
-    flex-shrink: 0;
-    box-shadow: 0 0 6px rgba(0, 0, 0, 0.5);
-  }
-  .res-dot.lg {
-    width: 14px;
-    height: 14px;
-  }
   .res-text {
     flex: 1;
     min-width: 0;
     display: flex;
     flex-direction: column;
-  }
-  .res-code {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-weight: 600;
-  }
-  .res-tier {
-    font-family: var(--font);
-    font-size: 9px;
-    font-weight: 700;
-    line-height: 1;
-    padding: 1px 4px;
-    border-radius: 2px;
-  }
-  .res-tier.tier-t3 {
-    background: rgba(255, 123, 123, 0.2);
-    color: #ff9e9e;
-  }
-  .res-tier.tier-t2 {
-    background: rgba(121, 134, 203, 0.22);
-    color: #9fa8da;
-  }
-  .res-tier.tier-t1 {
-    background: rgba(255, 255, 255, 0.08);
-    color: #999;
   }
   .res-name {
     font-size: 10px;
@@ -1312,14 +1276,6 @@
   .room-link:hover {
     background: rgba(89, 115, 255, 0.3);
     border-color: var(--ui-accent);
-  }
-  .res-cell {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .res-cell.inline {
-    margin-right: 4px;
   }
   .details-cell {
     display: flex;

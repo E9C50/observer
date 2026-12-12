@@ -6,11 +6,10 @@
     CONTROLLER_LEVELS,
     FLAG_COLORS,
     FLAG_COLOR_NAMES,
-    MINERAL_COLORS,
     STRUCTURE_NAMES,
     fmtDate,
     fmtNum,
-    resourceColor,
+    fmtRound,
   } from '../../lib/game/format';
   import {
     activateSafeMode,
@@ -26,12 +25,15 @@
     unclaimController,
   } from '../actions';
   import { isRoomName } from '../../lib/game/rooms';
+  import { POWER_MAP, fmtPowerEffect, powerOrEffectName, powerSpecsLine } from '../../lib/game/powers';
   import type { RoomObject } from '../../lib/game/RoomState';
   import AsideBlock from './AsideBlock.svelte';
   import CreepBody from './CreepBody.svelte';
+  import CreepMovePad from './CreepMovePad.svelte';
   import OwnerRow from './OwnerRow.svelte';
   import SignBox from './SignBox.svelte';
   import StoreView from './StoreView.svelte';
+  import ResourceBadge from './ResourceBadge.svelte';
   import {
     DENSITY_COLORS,
     DENSITY_NAMES,
@@ -285,9 +287,9 @@
           <div class="prop-line"><span class="label">Status:</span><span class="amber">Spawning</span></div>
         {/if}
         {#if typeof obj.hits === 'number' && typeof obj.hitsMax === 'number' && obj.hitsMax > 0}
-          <div class="prop-line">
+          <div class="prop-line" title="{fmtNum(obj.hits)} / {fmtNum(obj.hitsMax)}">
             <span class="label">Hits:</span>
-            <span class:damaged={obj.hits < obj.hitsMax * 0.3}>{fmtNum(obj.hits)} / {fmtNum(obj.hitsMax)}</span>
+            <span class:damaged={obj.hits < obj.hitsMax * 0.3}>{fmtRound(obj.hits)} / {fmtRound(obj.hitsMax)}</span>
           </div>
         {/if}
         {#if obj.type === 'creep'}
@@ -310,23 +312,71 @@
           <CreepBody body={obj.body} />
         {/if}
         {#if obj.type === 'powerCreep' && obj.powers && typeof obj.powers === 'object'}
-          {@const powerEntries = Object.entries(obj.powers as Record<string, any>)}
+          {@const powerEntries = Object.entries(obj.powers as Record<string, any>)
+            .filter(([, pval]) => (Number(pval?.level) || 0) > 0)
+            .sort((a, b) => (Number(b[1]?.level) || 0) - (Number(a[1]?.level) || 0) || Number(a[0]) - Number(b[0]))}
           {#if powerEntries.length > 0}
-            <div class="body">
-              <div class="body-header"><span class="label">Powers</span><span class="pull-right">{powerEntries.length}</span></div>
-              {#each powerEntries as [pid, pval]}
-                {@const cd = ticksLeft(pval?.cooldownTime, gameTime)}
-                <div class="sub-row">
-                  <span>#{pid} (Lv {pval?.level ?? 1})</span>
-                  {#if cd && cd > 0}
-                    <span class="warn">{fmtNum(cd)}</span>
-                  {:else}
-                    <span class="upgraded">Ready</span>
-                  {/if}
-                </div>
-              {/each}
+            <div class="body pc-powers-block">
+              <div class="body-header">
+                <span class="label">Powers</span>
+                <span class="pull-right">{powerEntries.length}</span>
+              </div>
+              <div class="pc-powers-list">
+                {#each powerEntries as [pid, pval] (pid)}
+                  {@const meta = POWER_MAP.get(Number(pid))}
+                  {@const lvl = Math.max(1, Math.min(5, Number(pval?.level) || 1))}
+                  {@const cd = ticksLeft(pval?.cooldownTime, gameTime)}
+                  {@const effText = meta ? `${fmtPowerEffect(meta, lvl - 1)} ${meta.effectLabel}` : ''}
+                  <div
+                    class="pc-power-item"
+                    class:cooling={!!(cd && cd > 0)}
+                    title={meta
+                      ? `${meta.name} (Lv ${lvl}/5) — ${meta.desc}\nEffect: ${effText}\n${powerSpecsLine(meta)}`
+                      : `Power #${pid} (Lv ${lvl})`}
+                  >
+                    <div class="pc-power-icon">
+                      {#if meta?.icon}
+                        <img src={meta.icon} alt="" />
+                      {:else}
+                        <svg viewBox="0 0 32 32" aria-hidden="true">
+                          <circle cx="16" cy="16" r="11.5" fill="none" stroke="#cc3d3e" stroke-width="1.4" stroke-dasharray="56 16" />
+                          <path d="M16 9l2.2 2.2 3-.6.6 3L24 16l-2.2 2.2-.6 3-3-.6L16 23l-2.2-2.2-3 .6-.6-3L8 16l2.2-2.2.6-3 3 .6z" fill="#cc3d3e" />
+                          <circle cx="16" cy="16" r="3.2" fill="#f4e383" />
+                        </svg>
+                      {/if}
+                    </div>
+                    <div class="pc-power-mid">
+                      <div class="pc-power-name">{meta?.name ?? `#${pid}`}</div>
+                      <div class="pc-power-pips">
+                        {#each [1, 2, 3, 4, 5] as n}
+                          <span class="pc-pip" class:on={n <= lvl}></span>
+                        {/each}
+                        <span class="pc-power-lv">Lv {lvl}</span>
+                      </div>
+                    </div>
+                    <div class="pc-power-cd">
+                      {#if cd && cd > 0}
+                        <span class="cd-val">{fmtNum(cd)}</span>
+                      {:else}
+                        <span class="cd-ready">Ready</span>
+                      {/if}
+                    </div>
+                  </div>
+                {/each}
+              </div>
             </div>
           {/if}
+        {/if}
+        {#if isOwn && !obj.spawning}
+          <CreepMovePad
+            id={obj._id}
+            name={obj.name}
+            {room}
+            x={obj.x}
+            y={obj.y}
+            {gameTime}
+            fatigue={obj.fatigue ?? 0}
+          />
         {/if}
         {#if isOwn}
           <label class="notify-check">
@@ -369,7 +419,7 @@
         {/if}
         <StoreView {store} title="Energy" />
         {#if typeof obj.hits === 'number' && obj.hitsMax > 0}
-          <div class="prop-line"><span class="label">Hits:</span>{fmtNum(obj.hits)} / {fmtNum(obj.hitsMax)}</div>
+          <div class="prop-line" title="{fmtNum(obj.hits)} / {fmtNum(obj.hitsMax)}"><span class="label">Hits:</span>{fmtRound(obj.hits)} / {fmtRound(obj.hitsMax)}</div>
         {/if}
         {#if obj.spawning}
           {@const sp = obj.spawning}
@@ -494,17 +544,11 @@
 
       <!-- MINERAL -->
       {:else if obj.type === 'mineral'}
-        {@const mc = MINERAL_COLORS[obj.mineralType]}
         {@const regen = ticksLeft(obj.nextRegenerationTime, gameTime)}
         <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
         <div class="prop-line">
           <span class="label">Type:</span>
-          <span
-            class="mineral-pill"
-            style="color:{mc?.text || '#ccc'};background:{mc?.fill || '#444'};border-color:{mc?.text || '#666'}"
-          >
-            {obj.mineralType}
-          </span>
+          <ResourceBadge resource={obj.mineralType} />
         </div>
         {#if obj.density && DENSITY_NAMES[obj.density]}
           <div class="prop-line">
@@ -524,8 +568,7 @@
         <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
         <div class="prop-line">
           <span class="label">Type:</span>
-          <span class="res-dot" style="background:{resourceColor(obj.depositType || '')}"></span>
-          {obj.depositType}
+          <ResourceBadge resource={obj.depositType || ''} />
         </div>
         <div class="prop-line"><span class="label">Harvested:</span>{fmtNum(obj.harvested ?? 0)}</div>
         <div class="prop-line"><span class="label">Last cooldown:</span>{fmtNum(obj.lastCooldown ?? 0)}</div>
@@ -567,7 +610,7 @@
         {/if}
         <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
         {#if typeof obj.hits === 'number' && typeof obj.hitsMax === 'number' && obj.hitsMax > 0}
-          <div class="prop-line"><span class="label">Hits:</span>{fmtNum(obj.hits)} / {fmtNum(obj.hitsMax)}</div>
+          <div class="prop-line" title="{fmtNum(obj.hits)} / {fmtNum(obj.hitsMax)}"><span class="label">Hits:</span>{fmtRound(obj.hits)} / {fmtRound(obj.hitsMax)}</div>
         {:else if obj.type === 'constructedWall'}
           <div class="prop-line"><span class="label">Hits:</span>Indestructible</div>
         {/if}
@@ -750,11 +793,11 @@
         {@const decay = ticksLeft(obj.decayTime, gameTime)}
         <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
         {#if typeof obj.hits === 'number' && obj.hitsMax > 0}
-          <div class="prop-line"><span class="label">Hits:</span>{fmtNum(obj.hits)} / {fmtNum(obj.hitsMax)}</div>
+          <div class="prop-line" title="{fmtNum(obj.hits)} / {fmtNum(obj.hitsMax)}"><span class="label">Hits:</span>{fmtRound(obj.hits)} / {fmtRound(obj.hitsMax)}</div>
         {/if}
         <div class="prop-line">
           <span class="label">Power:</span>
-          <span class="res-dot" style="background:{resourceColor('power')}"></span>
+          <ResourceBadge resource="power" />
           {fmtNum(obj.power ?? 0)}
         </div>
         {#if decay !== null}
@@ -780,7 +823,7 @@
           <div class="prop-line"><span class="label">Level:</span>{obj.level}</div>
         {/if}
         {#if typeof obj.hits === 'number' && obj.hitsMax > 0}
-          <div class="prop-line"><span class="label">Hits:</span>{fmtNum(obj.hits)} / {fmtNum(obj.hitsMax)}</div>
+          <div class="prop-line" title="{fmtNum(obj.hits)} / {fmtNum(obj.hitsMax)}"><span class="label">Hits:</span>{fmtRound(obj.hits)} / {fmtRound(obj.hitsMax)}</div>
         {/if}
         {#if deployIn && deployIn > 0}
           <div class="prop-line"><span class="label">Deploys in:</span><span class="warn">{fmtNum(deployIn)}</span></div>
@@ -820,8 +863,7 @@
         <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
         <div class="prop-line">
           <span class="label">Resource:</span>
-          <span class="res-dot" style="background:{resourceColor(resType)}"></span>
-          {resType}
+          <ResourceBadge resource={resType} />
         </div>
         <div class="prop-line"><span class="label">Amount:</span>{fmtNum(amt)}</div>
 
@@ -841,7 +883,7 @@
           <div class="prop-line warn">Disabled (RCL too low)</div>
         {/if}
         {#if typeof obj.hits === 'number' && typeof obj.hitsMax === 'number' && obj.hitsMax > 0}
-          <div class="prop-line"><span class="label">Hits:</span>{fmtNum(obj.hits)} / {fmtNum(obj.hitsMax)}</div>
+          <div class="prop-line" title="{fmtNum(obj.hits)} / {fmtNum(obj.hitsMax)}"><span class="label">Hits:</span>{fmtRound(obj.hits)} / {fmtRound(obj.hitsMax)}</div>
         {/if}
         {#if obj.type === 'factory' && typeof obj.level === 'number'}
           <div class="prop-line"><span class="label">Level:</span>{obj.level}</div>
@@ -849,8 +891,7 @@
         {#if obj.type === 'lab' && obj.mineralType}
           <div class="prop-line">
             <span class="label">Mineral:</span>
-            <span class="res-dot" style="background:{resourceColor(obj.mineralType)}"></span>
-            {obj.mineralType}
+            <ResourceBadge resource={obj.mineralType} />
           </div>
         {/if}
         {#if obj.type === 'observer' && obj.observeRoom}
@@ -893,7 +934,7 @@
           {#each effects as eff}
             {@const left = ticksLeft(eff.endTime, gameTime)}
             <div class="sub-row">
-              <span>#{eff.id}{#if eff.level !== undefined} Lv {eff.level}{/if}</span>
+              <span>{powerOrEffectName(eff.id)}{#if eff.level !== undefined} Lv {eff.level}{/if}</span>
               {#if left !== null}
                 <span class="amber">{fmtNum(left)}</span>
               {/if}
@@ -972,23 +1013,6 @@
   .prop-line {
     line-height: 1.55;
     word-break: break-word;
-  }
-  .res-dot {
-    display: inline-block;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    vertical-align: middle;
-    margin-right: 3px;
-  }
-  .mineral-pill {
-    display: inline-block;
-    padding: 0 5px;
-    border-radius: 8px;
-    border: 1px solid;
-    font-size: 10px;
-    font-weight: 700;
-    line-height: 15px;
   }
   .say-box {
     background: #242424;
@@ -1102,13 +1126,16 @@
   }
   .swatches {
     display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
+    flex-wrap: nowrap;
+    gap: 3px;
+    padding: 3px 2px;
     align-items: center;
+    justify-content: space-between;
   }
   .swatch {
-    width: 15px;
-    height: 15px;
+    width: 14px;
+    height: 14px;
+    flex: 0 0 14px;
     border-radius: 50%;
     border: 1px solid rgba(0, 0, 0, 0.45);
     padding: 0;
@@ -1116,11 +1143,100 @@
     transition: transform 0.12s, box-shadow 0.12s;
   }
   .swatch:hover {
-    transform: scale(1.2);
+    transform: scale(1.18);
   }
   .swatch.active {
-    transform: scale(1.22);
-    box-shadow: 0 0 0 1px #111, 0 0 0 3px #fff;
+    transform: scale(1.2);
+    box-shadow: 0 0 0 1px #111, 0 0 0 2.5px #fff;
+  }
+
+  /* Official-style Power Creep powers list in right aside */
+  .pc-powers-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .pc-power-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 6px;
+    background: #1a1a1a;
+    border: 1px solid rgba(197, 68, 68, 0.3);
+    border-radius: 3px;
+  }
+  .pc-power-item.cooling {
+    border-color: #353535;
+    opacity: 0.85;
+  }
+  .pc-power-icon {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: #121212;
+    border: 1px solid rgba(197, 68, 68, 0.4);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .pc-power-icon img,
+  .pc-power-icon svg {
+    width: 20px;
+    height: 20px;
+    display: block;
+  }
+  .pc-power-mid {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .pc-power-name {
+    font-size: 11px;
+    font-weight: 500;
+    color: #e4e4e4;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.15;
+  }
+  .pc-power-pips {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .pc-pip {
+    width: 9px;
+    height: 3.5px;
+    border-radius: 1px;
+    background: #333;
+  }
+  .pc-pip.on {
+    background: #cc3d3e;
+    box-shadow: 0 0 3px rgba(204, 61, 62, 0.55);
+  }
+  .pc-power-lv {
+    margin-left: 4px;
+    font-size: 9.5px;
+    color: #ff9a9a;
+    font-weight: 600;
+    line-height: 1;
+  }
+  .pc-power-cd {
+    flex-shrink: 0;
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+  .cd-val {
+    color: #ffd180;
+    font-weight: 600;
+  }
+  .cd-ready {
+    color: #78c882;
+    font-weight: 500;
   }
   .notify-check {
     display: flex;

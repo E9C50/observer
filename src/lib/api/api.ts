@@ -305,7 +305,25 @@ export class ScreepsApi {
 
   // ---------------------------------------------------------------- power creeps
   powerCreepsList() {
-    return this.get('game/power-creeps/list');
+    return this.get<{ list: any[] }>('game/power-creeps/list');
+  }
+  powerCreepsCreate(name: string, className = 'operator') {
+    return this.post('game/power-creeps/create', { name, className });
+  }
+  powerCreepsUpgrade(id: string, powers: Record<string | number, number>) {
+    return this.post('game/power-creeps/upgrade', { id, powers });
+  }
+  powerCreepsRename(id: string, name: string) {
+    return this.post('game/power-creeps/rename', { id, name });
+  }
+  powerCreepsDelete(id: string) {
+    return this.post('game/power-creeps/delete', { id });
+  }
+  powerCreepsCancelDelete(id: string) {
+    return this.post('game/power-creeps/cancel-delete', { id });
+  }
+  powerCreepsExperimentation() {
+    return this.post('game/power-creeps/experimentation', {});
   }
 
   // ---------------------------------------------------------------- history

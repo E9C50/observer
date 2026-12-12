@@ -11,6 +11,9 @@
   import Toast from './Toast.svelte';
   import { clearSelection } from './actions';
 
+  let bodyEl = $state<HTMLDivElement | null>(null);
+  let dock = $derived(session.settings.panelDock);
+
   // pause the WebGL loop while a full page covers the world (saves CPU/GPU)
   $effect(() => {
     const w = ui.world;
@@ -67,22 +70,22 @@
 
 <div class="game" class:menu-open={ui.menuOpen}>
   <Header />
-  <div class="body">
-    <div class="center">
-      <div class="viewport">
-        <WorldCanvas />
-        {#if ui.page === 'world'}
-          <WorldOverlay />
-        {:else}
-          <PageHost />
-        {/if}
-      </div>
+  <div class="body" class:world-grid={ui.page === 'world'} class:dock-bottom={dock === 'bottom'} class:dock-left={dock === 'left'} class:dock-right={dock === 'right'} bind:this={bodyEl}>
+    <div class="viewport">
+      <WorldCanvas />
       {#if ui.page === 'world'}
-        <BottomPanel />
+        <WorldOverlay />
+      {:else}
+        <PageHost />
       {/if}
     </div>
     {#if ui.page === 'world'}
-      <Aside />
+      <div class="panel-slot">
+        <BottomPanel centerEl={bodyEl} />
+      </div>
+      <div class="aside-slot">
+        <Aside />
+      </div>
     {/if}
   </div>
   <SideMenu />
@@ -101,7 +104,9 @@
   }
   .body {
     flex: 1;
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     min-height: 0;
     position: relative;
     transition: transform 0.3s, filter 0.3s;
@@ -110,17 +115,72 @@
     filter: grayscale(0.75) blur(3px);
     transform: translateX(44px);
   }
-  .center {
-    flex: 1;
+  /* Bottom dock: [ Map / Console ] | Aside */
+  .body.world-grid.dock-bottom {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .body.world-grid.dock-bottom .viewport {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .body.world-grid.dock-bottom .panel-slot {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .body.world-grid.dock-bottom .aside-slot {
+    grid-column: 2;
+    grid-row: 1 / 3;
+  }
+  /* Left dock: Console | Map | Aside */
+  .body.world-grid.dock-left {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .body.world-grid.dock-left .panel-slot {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .body.world-grid.dock-left .viewport {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .body.world-grid.dock-left .aside-slot {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  /* Right dock: Map | Aside | Console (Aside stays directly to the left of right-docked Console) */
+  .body.world-grid.dock-right {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .body.world-grid.dock-right .viewport {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .body.world-grid.dock-right .aside-slot {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .body.world-grid.dock-right .panel-slot {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .panel-slot,
+  .aside-slot {
     min-width: 0;
+    min-height: 0;
     display: flex;
-    flex-direction: column;
+  }
+  .body.world-grid.dock-bottom .panel-slot {
+    display: block;
   }
   .viewport {
-    flex: 1;
     position: relative;
+    min-width: 0;
     min-height: 0;
     overflow: hidden;
+    container-type: inline-size;
   }
   .conn-banner {
     position: fixed;

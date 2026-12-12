@@ -1,6 +1,8 @@
 <script lang="ts">
   import { ui } from '../../lib/state/ui.svelte';
   import Overview from './Overview.svelte';
+  import Profile from './Profile.svelte';
+  import PowerCreeps from './PowerCreeps.svelte';
   import Market from './Market.svelte';
   import Leaderboard from './Leaderboard.svelte';
   import Messages from './Messages.svelte';
@@ -8,10 +10,14 @@
 </script>
 
 <div class="page-host">
-  {#key ui.page}
+  {#key `${ui.page}:${ui.profileUsername ?? ''}`}
     <div class="page-frame fade-in">
-      {#if ui.page === 'overview' || ui.page === 'profile'}
+      {#if ui.page === 'overview'}
         <Overview />
+      {:else if ui.page === 'profile'}
+        <Profile />
+      {:else if ui.page === 'power'}
+        <PowerCreeps />
       {:else if ui.page === 'market'}
         <Market />
       {:else if ui.page === 'leaderboard'}
@@ -32,9 +38,9 @@
     position: absolute;
     inset: 0;
     z-index: 50;
-    background: radial-gradient(50% 35% at 15% 0%, rgba(89, 115, 255, 0.09), transparent),
-      linear-gradient(180deg, var(--ui-bg) 0%, var(--ui-bg2) 100%);
-    color: var(--ui-text-80);
+    background: #1b1b1b;
+    color: #ccc;
+    font-family: Roboto, sans-serif;
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -44,5 +50,6 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+    overflow: hidden;
   }
 </style>

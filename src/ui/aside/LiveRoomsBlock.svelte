@@ -5,14 +5,19 @@
   import AsideBlock from './AsideBlock.svelte';
 
   let centerRoom = $derived(ui.selectedRoom || ui.cameraRoom || '');
+  let gridHalf = $derived(session.settings.maxDetailRooms > 9 ? 2 : 1);
+  let gridCols = $derived(gridHalf * 2 + 1);
+
+  let liveCount = $derived(ui.detailRooms.filter((r) => r.status === 'live').length);
+  let throttledCount = $derived(ui.detailRooms.filter((r) => r.status === 'throttled').length);
 
   let neighbors = $derived.by(() => {
     if (!centerRoom) return [];
     const [cx, cy] = roomToXY(centerRoom);
     const out: { name: string; isCenter: boolean; status: string }[] = [];
     const statusMap = new Map(ui.detailRooms.map((r) => [r.name, r.status]));
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -gridHalf; dy <= gridHalf; dy++) {
+      for (let dx = -gridHalf; dx <= gridHalf; dx++) {
         const name = xyToRoom(cx + dx, cy + dy);
         out.push({ name, isCenter: dx === 0 && dy === 0, status: statusMap.get(name) || '' });
       }
@@ -28,10 +33,10 @@
 <AsideBlock
   id="worldMap"
   title="World Map"
-  badge="{ui.detailRooms.length}/{session.settings.maxDetailRooms}"
+  badge="{liveCount}/{session.settings.maxDetailRooms}"
   defaultOpen={false}
 >
-  <div class="minimap-grid">
+  <div class="minimap-grid" class:grid-5={gridCols === 5} style="grid-template-columns: repeat({gridCols}, 1fr)">
     {#each neighbors as n (n.name)}
       <button
         type="button"
@@ -44,14 +49,18 @@
       </button>
     {/each}
   </div>
+  {#if throttledCount > 0}
+    <div class="throttle-note" title="Server rejected extra room subscriptions beyond its per-user limit">
+      {throttledCount} throttled by server limit
+    </div>
+  {/if}
 </AsideBlock>
 
 <style>
   .minimap-grid {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
     gap: 2px;
-    width: 156px;
+    width: 178px;
     margin: 0 auto;
     background: #1a1a1a;
     padding: 2px;
@@ -69,7 +78,13 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    overflow: hidden;
     transition: background 0.12s, color 0.12s;
+  }
+  .grid-5 .mm-cell {
+    height: 28px;
+    font-size: 8px;
+    letter-spacing: -0.3px;
   }
   .mm-cell:hover {
     background: #363636;
@@ -89,5 +104,11 @@
     border-color: #5973ff;
     color: #fff;
     font-weight: 700;
+  }
+  .throttle-note {
+    margin-top: 6px;
+    font-size: 10px;
+    color: #ffd180;
+    text-align: center;
   }
 </style>

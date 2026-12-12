@@ -235,3 +235,24 @@ export async function setRampartPublic(room: string, id: string, isPublic: boole
 export async function setNotifyWhenAttacked(id: string, enabled: boolean) {
   await run('Notify', () => session.api!.setNotifyWhenAttacked(id, enabled, session.shard ?? undefined));
 }
+
+const DIR_LABELS: Record<number, string> = {
+  1: 'TOP',
+  2: 'TOP_RIGHT',
+  3: 'RIGHT',
+  4: 'BOTTOM_RIGHT',
+  5: 'BOTTOM',
+  6: 'BOTTOM_LEFT',
+  7: 'LEFT',
+  8: 'TOP_LEFT',
+};
+
+/** Queue a manual one-tick creep / powerCreep move via console command (runs after loop(), overriding AI move). */
+export async function moveCreep(id: string, direction: number, name?: string) {
+  if (!session.api || direction < 1 || direction > 8) return;
+  const expr = `(function(c){return c?c.move(${direction}):ERR_NOT_FOUND})(Game.getObjectById(${JSON.stringify(id)}))`;
+  const r = await run('Move', () => session.api!.console(expr, session.shard ?? undefined));
+  if (r !== undefined) {
+    ui.showToast(`${name || 'Creep'} → ${DIR_LABELS[direction] ?? direction} (next tick)`);
+  }
+}

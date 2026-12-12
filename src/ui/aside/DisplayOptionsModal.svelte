@@ -91,12 +91,12 @@
 
         <label class="field">
           <span>Max detailed rooms: <b>{session.settings.maxDetailRooms}</b></span>
-          <input type="range" min="1" max="9" step="1" bind:value={session.settings.maxDetailRooms} onchange={save} />
+          <input type="range" min="1" max="25" step="1" bind:value={session.settings.maxDetailRooms} onchange={save} />
         </label>
 
         <label class="field">
           <span>Detail threshold: <b>{session.settings.detailMinRoomPx} px</b></span>
-          <input type="range" min="120" max="600" step="10" bind:value={session.settings.detailMinRoomPx} onchange={save} />
+          <input type="range" min="90" max="600" step="10" bind:value={session.settings.detailMinRoomPx} onchange={save} />
         </label>
       </div>
     </div>
