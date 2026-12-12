@@ -1,22 +1,42 @@
 /**
- * RoomVisual rendering — 100% faithful port of the official client's
- * `appRoomVisual` Canvas 2D renderer, composited into the WebGL scene as a
- * single PIXI.Sprite quad per room.
+ * RoomVisual rendering — faithful port of the official client's `appRoomVisual`
+ * Canvas 2D renderer, enhanced with zoom-adaptive, viewport-clipped rasterization
+ * so shapes and text remain razor-sharp at ANY zoom level (even 5x–10x close-ups)
+ * while staying within a single fast GPU Sprite quad per room.
  *
- * Benefits over per-shape PIXI Graphics/Text:
- *  - Exact Z-order interleaving of shapes and text
- *  - Exact Canvas 2D font parsing, alphabetic/middle baseline, strokeText,
- *    backgroundPadding, open polylines, CSS color strings & dash patterns
- *  - 1 GPU draw call per room (instead of hundreds of PIXI.Text textures/tick)
- *  - Lazily allocates the backing canvas only for rooms that actually emit visuals
+ * How zoom-adaptive rasterization works:
+ *  - Normal / zoomed-out view (`roomPx * dpr <= 1536`): renders the full 50x50 room
+ *    into a 1024..1536 px canvas (always >= 1:1 display pixels).
+ *  - Zoomed-in view (`roomPx * dpr > 1536`): clips to the visible sub-rectangle of
+ *    the room (padded by 3 tiles for smooth panning) and rasterizes at exact 1:1
+ *    physical screen pixel density (capped to 2048px per side), positioning the
+ *    Sprite over that exact tile sub-region.
+ *  - Parsed visual ops are cached across zoom/pan resamples so camera changes never
+ *    re-run JSON.parse().
  */
 import { BaseTexture, Container, MIPMAP_MODES, SCALE_MODES, Sprite, Texture } from 'pixi.js';
-import { ROOM_SIZE } from '../game/rooms';
+import { CELL_SIZE, ROOM_SIZE } from '../game/rooms';
 
-const LOGICAL_SIZE = 1024; // power-of-two 1024x1024 texture for hardware mipmaps & fast GPU upload
-const BACKING_SCALE = 1;
-const CANVAS_PX = LOGICAL_SIZE * BACKING_SCALE;
-const CELL = LOGICAL_SIZE / 50; // 20.48 px per tile
+export interface VisualViewport {
+  /** World-space visible camera rectangle */
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  /** Physical screen pixels per 1 Screeps tile (= camera.zoom * CELL_SIZE * dpr) */
+  pxPerTile: number;
+}
+
+/** Logical tile coordinate unit used when drawing to Canvas 2D (avoids tiny-font browser clamping). */
+const CELL = 100;
+const MIN_WHOLE_PX = 1024;
+const MAX_WHOLE_PX = 1536;
+const MAX_CANVAS_PX = 2048;
+const CLIP_PAD_TILES = 3;
+
+function ceilTo128(n: number): number {
+  return Math.ceil(n / 128) * 128;
+}
 
 function fillStroke(ctx: CanvasRenderingContext2D, s: Record<string, any>) {
   ctx.globalAlpha = s.opacity;
@@ -51,54 +71,205 @@ export class RoomVisualLayer {
   private base: BaseTexture | null = null;
   private sprite: Sprite | null = null;
   private lastRaw = '';
+  private ops: any[] = [];
 
-  private ensureCanvas(): CanvasRenderingContext2D {
+  /** Last rendered tile bounds [tx0..tx1, ty0..ty1] & pixel density */
+  private renderedTx0 = 0;
+  private renderedTy0 = 0;
+  private renderedTx1 = 50;
+  private renderedTy1 = 50;
+  private renderedPxPerTile = 0;
+  private hasRendered = false;
+
+  get hasVisuals(): boolean {
+    return this.ops.length > 0;
+  }
+
+  private ensureCanvas(cw: number, ch: number): CanvasRenderingContext2D {
     if (!this.canvas) {
       const canvas = document.createElement('canvas');
-      canvas.width = CANVAS_PX;
-      canvas.height = CANVAS_PX;
+      canvas.width = cw;
+      canvas.height = ch;
       const ctx = canvas.getContext('2d')!;
       const base = BaseTexture.from(canvas, {
         scaleMode: SCALE_MODES.LINEAR,
         mipmap: MIPMAP_MODES.OFF,
       });
       const sprite = new Sprite(new Texture(base));
-      sprite.width = ROOM_SIZE;
-      sprite.height = ROOM_SIZE;
       this.root.addChild(sprite);
       this.canvas = canvas;
       this.ctx = ctx;
       this.base = base;
       this.sprite = sprite;
+    } else if (this.canvas.width !== cw || this.canvas.height !== ch) {
+      this.canvas.width = cw;
+      this.canvas.height = ch;
+      if (this.base && !this.base.destroyed) {
+        this.base.setRealSize(cw, ch, 1);
+      }
     }
     return this.ctx!;
   }
 
-  set(raw: string) {
-    if (raw === this.lastRaw) return;
+  /**
+   * Store new raw visual payload (from server tick) and parse once.
+   * Returns true if visual data changed and needs rasterization.
+   */
+  updateRaw(raw: string): boolean {
+    if (raw === this.lastRaw) return false;
     this.lastRaw = raw;
+    this.ops = [];
     if (!raw) {
+      this.hasRendered = false;
       if (this.sprite) this.sprite.visible = false;
-      return;
+      return false;
     }
-
-    const ctx = this.ensureCanvas();
-    this.sprite!.visible = true;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, CANVAS_PX, CANVAS_PX);
-    ctx.setTransform(BACKING_SCALE, 0, 0, BACKING_SCALE, 0, 0);
-
     const lines = raw.split('\n');
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       if (!line) continue;
-      let e: any;
       try {
-        e = JSON.parse(line);
+        const e = JSON.parse(line);
+        if (e && e.t) this.ops.push(e);
       } catch {
-        continue;
+        /* ignore malformed line */
       }
-      if (!e || !e.t) continue;
+    }
+    if (this.ops.length === 0) {
+      this.hasRendered = false;
+      if (this.sprite) this.sprite.visible = false;
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Check whether the current camera viewport/zoom requires re-rasterizing
+   * existing visual ops at higher resolution or a shifted clipped sub-rect.
+   */
+  needsResample(vp: VisualViewport, roomOx: number, roomOy: number, zoomSettled: boolean): boolean {
+    if (this.ops.length === 0) return false;
+    const vx0 = (vp.minX - roomOx) / CELL_SIZE;
+    const vx1 = (vp.maxX - roomOx) / CELL_SIZE;
+    const vy0 = (vp.minY - roomOy) / CELL_SIZE;
+    const vy1 = (vp.maxY - roomOy) / CELL_SIZE;
+    // Room completely off-screen -> skip
+    if (vx1 <= 0 || vx0 >= 50 || vy1 <= 0 || vy0 >= 50) return false;
+    if (!this.hasRendered) return true;
+
+    // Clipped coverage check: if user panned outside the currently cached tile rect, redraw immediately!
+    const visTx0 = Math.max(0, vx0);
+    const visTy0 = Math.max(0, vy0);
+    const visTx1 = Math.min(50, vx1);
+    const visTy1 = Math.min(50, vy1);
+    if (
+      visTx0 < this.renderedTx0 - 0.05 ||
+      visTy0 < this.renderedTy0 - 0.05 ||
+      visTx1 > this.renderedTx1 + 0.05 ||
+      visTy1 > this.renderedTy1 + 0.05
+    ) {
+      return true;
+    }
+
+    // Desired effective px/tile for current zoom
+    const desired = this.computeTargetLayout(vp, vx0, vy0, vx1, vy1);
+    if (!desired) return false;
+    const ratio =
+      this.renderedPxPerTile > 0
+        ? Math.max(desired.effPxPerTile / this.renderedPxPerTile, this.renderedPxPerTile / desired.effPxPerTile)
+        : 99;
+    // During active zoom only trigger on very large density jumps; once zoom settles (~90ms), sharpen on >1.18x mismatch
+    if (ratio > 1.75) return true;
+    if (zoomSettled && ratio > 1.18) return true;
+    // Also reclaim whole-room coverage cleanly once zoomed back out
+    const isClipped = this.renderedTx0 > 0 || this.renderedTy0 > 0 || this.renderedTx1 < 50 || this.renderedTy1 < 50;
+    const wantClipped = desired.tx0 > 0 || desired.ty0 > 0 || desired.tx1 < 50 || desired.ty1 < 50;
+    if (zoomSettled && isClipped && !wantClipped) return true;
+    return false;
+  }
+
+  private computeTargetLayout(vp: VisualViewport, vx0: number, vy0: number, vx1: number, vy1: number) {
+    if (vx1 <= 0 || vx0 >= 50 || vy1 <= 0 || vy0 >= 50) return null;
+    const pxPerTile = Math.max(10, vp.pxPerTile);
+    const wholePx = pxPerTile * 50;
+
+    if (wholePx <= MAX_WHOLE_PX) {
+      const size = Math.max(MIN_WHOLE_PX, Math.min(MAX_WHOLE_PX, ceilTo128(wholePx)));
+      return {
+        tx0: 0,
+        ty0: 0,
+        tx1: 50,
+        ty1: 50,
+        cw: size,
+        ch: size,
+        effPxPerTile: size / 50,
+      };
+    }
+
+    // Zoomed in closely: render only the visible sub-region (+3 tile padding) at native 1:1 physical pixels,
+    // quantized to 128px buckets to prevent reallocating GPU textures on tiny pan/zoom steps.
+    const tx0 = Math.max(0, Math.floor(vx0 - CLIP_PAD_TILES));
+    const ty0 = Math.max(0, Math.floor(vy0 - CLIP_PAD_TILES));
+    const tx1 = Math.min(50, Math.ceil(vx1 + CLIP_PAD_TILES));
+    const ty1 = Math.min(50, Math.ceil(vy1 + CLIP_PAD_TILES));
+    const tw = Math.max(1, tx1 - tx0);
+    const th = Math.max(1, ty1 - ty0);
+    const effPxPerTile = Math.min(pxPerTile, MAX_CANVAS_PX / Math.max(tw, th));
+    const cw = Math.max(128, Math.min(MAX_CANVAS_PX, ceilTo128(tw * effPxPerTile)));
+    const ch = Math.max(128, Math.min(MAX_CANVAS_PX, ceilTo128(th * effPxPerTile)));
+    return { tx0, ty0, tx1, ty1, cw, ch, effPxPerTile: Math.min(cw / tw, ch / th) };
+  }
+
+  /** Rasterize cached visual ops for the given viewport (or whole 1024px room fallback). */
+  render(vp?: VisualViewport, roomOx = 0, roomOy = 0) {
+    if (this.ops.length === 0) {
+      if (this.sprite) this.sprite.visible = false;
+      this.hasRendered = false;
+      return;
+    }
+
+    let layout = {
+      tx0: 0,
+      ty0: 0,
+      tx1: 50,
+      ty1: 50,
+      cw: MIN_WHOLE_PX,
+      ch: MIN_WHOLE_PX,
+      effPxPerTile: MIN_WHOLE_PX / 50,
+    };
+
+    if (vp) {
+      const vx0 = (vp.minX - roomOx) / CELL_SIZE;
+      const vx1 = (vp.maxX - roomOx) / CELL_SIZE;
+      const vy0 = (vp.minY - roomOy) / CELL_SIZE;
+      const vy1 = (vp.maxY - roomOy) / CELL_SIZE;
+      const computed = this.computeTargetLayout(vp, vx0, vy0, vx1, vy1);
+      if (!computed) return; // off-screen: defer until room enters viewport
+      layout = computed;
+    }
+
+    const { tx0, ty0, tx1, ty1, cw, ch, effPxPerTile } = layout;
+    const tw = tx1 - tx0;
+    const th = ty1 - ty0;
+    const ctx = this.ensureCanvas(cw, ch);
+    const sprite = this.sprite!;
+    sprite.visible = true;
+    sprite.position.set(tx0 * CELL_SIZE, ty0 * CELL_SIZE);
+    sprite.width = tw * CELL_SIZE;
+    sprite.height = th * CELL_SIZE;
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cw, ch);
+
+    const scaleX = cw / (tw * CELL);
+    const scaleY = ch / (th * CELL);
+    ctx.setTransform(scaleX, 0, 0, scaleY, -tx0 * CELL * scaleX, -ty0 * CELL * scaleY);
+
+    const isClipped = tx0 > 0 || ty0 > 0 || tx1 < 50 || ty1 < 50;
+    const ops = this.ops;
+    for (let i = 0; i < ops.length; i++) {
+      const e = ops[i];
+      if (isClipped && this.isOutsideClip(e, tx0, ty0, tx1, ty1)) continue;
       ctx.save();
       try {
         this.drawOne(ctx, e);
@@ -110,6 +281,58 @@ export class RoomVisualLayer {
 
     if (this.base && !this.base.destroyed) {
       this.base.update();
+    }
+
+    this.renderedTx0 = tx0;
+    this.renderedTy0 = ty0;
+    this.renderedTx1 = tx1;
+    this.renderedTy1 = ty1;
+    this.renderedPxPerTile = effPxPerTile;
+    this.hasRendered = true;
+  }
+
+  /** Backward-compatible entry point (updates raw payload and renders immediately). */
+  set(raw: string, vp?: VisualViewport, roomOx = 0, roomOy = 0) {
+    const changed = this.updateRaw(raw);
+    if (changed || (this.ops.length > 0 && !this.hasRendered)) {
+      this.render(vp, roomOx, roomOy);
+    }
+  }
+
+  /** Fast conservative bounding-box reject for zoomed-in clipped sub-regions. */
+  private isOutsideClip(e: any, tx0: number, ty0: number, tx1: number, ty1: number): boolean {
+    switch (e.t) {
+      case 'c': {
+        const r = (e.s?.radius ?? 0.15) + (e.s?.strokeWidth ?? 0.1) + 1;
+        const cx = 0.5 + e.x;
+        const cy = 0.5 + e.y;
+        return cx + r < tx0 || cx - r > tx1 || cy + r < ty0 || cy - r > ty1;
+      }
+      case 'r': {
+        const x0 = 0.5 + e.x;
+        const y0 = 0.5 + e.y;
+        const pad = (e.s?.strokeWidth ?? 0.1) + 1;
+        const minX = Math.min(x0, x0 + e.w);
+        const maxX = Math.max(x0, x0 + e.w);
+        const minY = Math.min(y0, y0 + e.h);
+        const maxY = Math.max(y0, y0 + e.h);
+        return maxX + pad < tx0 || minX - pad > tx1 || maxY + pad < ty0 || minY - pad > ty1;
+      }
+      case 'l': {
+        const pad = (e.s?.width ?? 0.1) + 1;
+        const minX = 0.5 + Math.min(e.x1, e.x2);
+        const maxX = 0.5 + Math.max(e.x1, e.x2);
+        const minY = 0.5 + Math.min(e.y1, e.y2);
+        const maxY = 0.5 + Math.max(e.y1, e.y2);
+        return maxX + pad < tx0 || minX - pad > tx1 || maxY + pad < ty0 || minY - pad > ty1;
+      }
+      case 't': {
+        // Text strings can extend far horizontally; only cull vertically with generous margin
+        const ty = 0.5 + e.y;
+        return ty + 4 < ty0 || ty - 4 > ty1;
+      }
+      default:
+        return false;
     }
   }
 
@@ -123,8 +346,8 @@ export class RoomVisualLayer {
         ctx.strokeStyle = s.color;
         ctx.lineWidth = s.width * CELL;
         ctx.globalAlpha = s.opacity;
-        if (s.lineStyle === 'dotted') ctx.setLineDash([1, 2]);
-        else if (s.lineStyle === 'dashed') ctx.setLineDash([6, 5]);
+        if (s.lineStyle === 'dotted') ctx.setLineDash([0.1 * CELL, 0.2 * CELL]);
+        else if (s.lineStyle === 'dashed') ctx.setLineDash([0.3 * CELL, 0.25 * CELL]);
         ctx.stroke();
         break;
       }
@@ -223,6 +446,7 @@ export class RoomVisualLayer {
       this.canvas = null;
       this.ctx = null;
     }
+    this.ops = [];
     this.root.destroy({ children: true });
   }
 }

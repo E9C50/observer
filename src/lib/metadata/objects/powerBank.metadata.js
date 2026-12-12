@@ -72,7 +72,7 @@ export default {
                                             params: [
                                                 { $rel: 'scale.x', koef: 0.6 },
                                                 { $rel: 'scale.y', koef: 0.6 },
-                                                { $processorParam: 'tickDuration', koef: 0.66 },
+                                                ({ tickDuration }) => Math.max(tickDuration || 2.4, 2.2) * 0.66,
                                             ],
                                         },
                                         {
@@ -80,7 +80,7 @@ export default {
                                             params: [
                                                 { $rel: 'scale.x' },
                                                 { $rel: 'scale.y' },
-                                                { $processorParam: 'tickDuration', koef: 0.34 },
+                                                ({ tickDuration }) => Math.max(tickDuration || 2.4, 2.2) * 0.34,
                                             ],
                                         },
                                     ]],
@@ -92,21 +92,21 @@ export default {
                                             action: 'TintTo',
                                             params: [
                                                 0xd31022,
-                                                { $processorParam: 'tickDuration', koef: 0.33 },
+                                                ({ tickDuration }) => Math.max(tickDuration || 2.4, 2.2) * 0.33,
                                             ],
                                         },
                                         {
                                             action: 'TintTo',
                                             params: [
                                                 0x8d000d,
-                                                { $processorParam: 'tickDuration', koef: 0.33 },
+                                                ({ tickDuration }) => Math.max(tickDuration || 2.4, 2.2) * 0.33,
                                             ],
                                         },
                                         {
                                             action: 'TintTo',
                                             params: [
                                                 0xf41f33,
-                                                { $processorParam: 'tickDuration', koef: 0.34 },
+                                                ({ tickDuration }) => Math.max(tickDuration || 2.4, 2.2) * 0.34,
                                             ],
                                         },
                                     ]],

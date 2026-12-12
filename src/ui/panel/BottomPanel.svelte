@@ -27,6 +27,9 @@
 
   // Resize & maximize state
   let dragging = $state(false);
+  let dragPending = false;
+  let dragWasCollapsed = false;
+  let suppressNextClick = false;
   let maximized = $state(false);
   let heightBeforeMax = 260;
   let dragStartY = 0;
@@ -66,6 +69,10 @@
   }
 
   function onTabClick(id: TabId) {
+    if (suppressNextClick) {
+      suppressNextClick = false;
+      return;
+    }
     if (!ui.bottomOpen) {
       ui.bottomTab = id;
       ui.bottomOpen = true;
@@ -80,11 +87,19 @@
   }
 
   function toggleOpen() {
+    if (suppressNextClick) {
+      suppressNextClick = false;
+      return;
+    }
     ui.bottomOpen = !ui.bottomOpen;
     if (!ui.bottomOpen) maximized = false;
   }
 
   function toggleMaximize() {
+    if (suppressNextClick) {
+      suppressNextClick = false;
+      return;
+    }
     if (!ui.bottomOpen) {
       heightBeforeMax = ui.bottomHeight;
       ui.bottomOpen = true;
@@ -103,33 +118,97 @@
     }
   }
 
-  function onDragStart(e: PointerEvent) {
-    if (!ui.bottomOpen || e.button !== 0) return;
-    e.preventDefault();
-    dragging = true;
-    maximized = false;
-    dragStartY = e.clientY;
-    dragStartH = ui.bottomHeight;
-    document.body.style.cursor = 'ns-resize';
+  function attachDragListeners() {
     window.addEventListener('pointermove', onDragMove);
     window.addEventListener('pointerup', onDragEnd);
     window.addEventListener('pointercancel', onDragEnd);
+    window.addEventListener('blur', onDragEnd);
   }
 
-  function onDragMove(e: PointerEvent) {
-    if (!dragging) return;
-    const dy = dragStartY - e.clientY;
-    ui.bottomHeight = clampHeight(dragStartH + dy);
-  }
-
-  function onDragEnd() {
-    if (!dragging) return;
-    dragging = false;
-    document.body.style.cursor = '';
-    saveHeight(ui.bottomHeight);
+  function detachDragListeners() {
     window.removeEventListener('pointermove', onDragMove);
     window.removeEventListener('pointerup', onDragEnd);
     window.removeEventListener('pointercancel', onDragEnd);
+    window.removeEventListener('blur', onDragEnd);
+  }
+
+  function beginDragSession(clientY: number, immediate: boolean) {
+    dragStartY = clientY;
+    dragWasCollapsed = !ui.bottomOpen;
+    dragStartH = ui.bottomOpen ? ui.bottomHeight : TAB_BAR_HEIGHT;
+    if (immediate) {
+      dragging = true;
+      dragPending = false;
+      maximized = false;
+      document.body.style.cursor = 'ns-resize';
+    } else {
+      dragPending = true;
+    }
+    attachDragListeners();
+  }
+
+  function onDragStart(e: PointerEvent) {
+    if (!ui.bottomOpen || e.button !== 0) return;
+    e.preventDefault();
+    beginDragSession(e.clientY, true);
+  }
+
+  function onTabBarPointerDown(e: PointerEvent) {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    const onButton = !!target?.closest('button');
+    if (!onButton && ui.bottomOpen) {
+      e.preventDefault();
+      beginDragSession(e.clientY, true);
+    } else {
+      // Allow dragging vertically from anywhere on the title bar (including tabs or while collapsed)
+      // while preserving normal clicks when pointer moves < 4px.
+      beginDragSession(e.clientY, false);
+    }
+  }
+
+  function onDragMove(e: PointerEvent) {
+    if (e.pointerType === 'mouse' && e.buttons === 0) {
+      onDragEnd();
+      return;
+    }
+    const dy = dragStartY - e.clientY;
+    if (dragPending) {
+      if (Math.abs(dy) < 4) return;
+      if (dragWasCollapsed && dy <= 0) return;
+      dragPending = false;
+      dragging = true;
+      maximized = false;
+      suppressNextClick = true;
+      if (dragWasCollapsed) {
+        ui.bottomOpen = true;
+      }
+      document.body.style.cursor = 'ns-resize';
+    }
+    if (!dragging) return;
+    const rawH = dragStartH + dy;
+    if (rawH < MIN_HEIGHT * 0.55) {
+      ui.bottomOpen = false;
+      return;
+    }
+    if (!ui.bottomOpen) ui.bottomOpen = true;
+    ui.bottomHeight = clampHeight(rawH);
+  }
+
+  function onDragEnd() {
+    if (!dragging && !dragPending) return;
+    const wasDragging = dragging;
+    dragging = false;
+    dragPending = false;
+    document.body.style.cursor = '';
+    detachDragListeners();
+    if (wasDragging) {
+      if (ui.bottomOpen) saveHeight(ui.bottomHeight);
+      // Clear click suppression after the current event tick if no click fired
+      setTimeout(() => {
+        suppressNextClick = false;
+      }, 0);
+    }
   }
 
   function onWindowResize() {
@@ -154,7 +233,7 @@
   });
 
   onDestroy(() => {
-    if (dragging) onDragEnd();
+    if (dragging || dragPending) onDragEnd();
     window.removeEventListener('resize', onWindowResize);
   });
 
@@ -212,7 +291,8 @@
     ></div>
   {/if}
 
-  <div class="tab-bar" role="tablist" aria-label="Editor panel tabs">
+  <!-- svelte-ignore a11y_interactive_supports_focus -->
+  <div class="tab-bar" role="tablist" aria-label="Editor panel tabs" onpointerdown={onTabBarPointerDown}>
     <div class="tabs">
       {#each tabs as tab (tab.id)}
         {@const isActive = ui.bottomOpen && ui.bottomTab === tab.id}
@@ -316,6 +396,7 @@
     align-items: stretch;
     justify-content: space-between;
     user-select: none;
+    cursor: ns-resize;
   }
 
   .tabs {

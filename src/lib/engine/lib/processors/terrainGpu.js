@@ -619,15 +619,6 @@ export function applyGpuTerrain(params) {
     }
 }
 
-// Precomputed 12-gon unit circle for smooth, low-vertex batched road joints
-const ROAD_RING_X = [];
-const ROAD_RING_Y = [];
-for (let i = 0; i < 12; i += 1) {
-    const a = (i * Math.PI * 2) / 12;
-    ROAD_RING_X.push(Math.cos(a));
-    ROAD_RING_Y.push(Math.sin(a));
-}
-
 /**
  * Batches ALL `road` objects of a room into ONE single `PIXI.Graphics` on the
  * `objects` layer at `zIndex = -1`. Eliminates 150-300 individual GameObjects /
@@ -694,7 +685,6 @@ export function applyBatchedRoads(world, objects) {
     const r = 0.15 * CELL_SIZE;
     const rbDiag = r * SIN_45;
     const l = CELL_SIZE;
-    const poly = new Array(24);
 
     graphics.beginFill(color);
     for (let y = 0; y < 50; y += 1) {
@@ -703,11 +693,8 @@ export function applyBatchedRoads(world, objects) {
         for (let x = 0; x < 50; x += 1) {
             if (!grid[row + x]) continue;
             const mx = x * CELL_SIZE;
-            for (let k = 0; k < 12; k += 1) {
-                poly[k * 2] = mx + ROAD_RING_X[k] * r;
-                poly[k * 2 + 1] = my + ROAD_RING_Y[k] * r;
-            }
-            graphics.drawPolygon(poly);
+            // Draw an independent round joint cap at every road node (matching official road.js `drawCircle`)
+            graphics.drawCircle(mx, my, r);
 
             if (x > 0 && y > 0 && grid[row - 50 + x - 1]) {
                 graphics.moveTo(mx + rbDiag, my - rbDiag);

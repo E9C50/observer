@@ -15,6 +15,7 @@ import { Camera } from './Camera';
 import { MapLayer, type VisibleRange } from './MapLayer';
 import { MapVisualLayer } from './MapVisuals';
 import { DetailRoom } from './DetailRoom';
+import type { VisualViewport } from './RoomVisuals';
 import { ROOM_SIZE, CELL_SIZE, roomOrigin, roomToXY, xyToRoom, worldToRoomPos, terrainAt } from '../game/rooms';
 import { terrainRepo } from '../game/terrain';
 import { session } from '../state/session.svelte';
@@ -73,6 +74,8 @@ export class WorldView {
   private pendingRemoval = new Map<string, number>();
   private applyCursor = 0;
   private visualCursor = 0;
+  private lastCamChangeAt = 0;
+  private visualViewport: VisualViewport = { minX: 0, maxX: 0, minY: 0, maxY: 0, pxPerTile: 20 };
   private perfEnabled = false;
   private perfPhase = { cam: 0, spn: 0, crt: 0, app: 0, vis: 0, del: 0, ovl: 0, visRoom: '', delRoom: '', appRoom: '' };
   private perfSummaryAt = 0;
@@ -273,6 +276,7 @@ export class WorldView {
     const tCam0 = now;
     if (cam.version !== this.lastCameraVersion) {
       this.lastCameraVersion = cam.version;
+      this.lastCamChangeAt = now;
       this.updateVisible(now, false);
       const room = this.centerRoom;
       const rpx = Math.round(this.roomPx);
@@ -349,12 +353,23 @@ export class WorldView {
     // 5. At most 1 RoomVisual Canvas2D upload per frame if budget remains
     const tVis0 = performance.now();
     if (count > 0 && performance.now() - workStart < FRAME_BUDGET_MS) {
+      const vp = this.visualViewport;
+      const halfW = cam.width / (2 * cam.zoom);
+      const halfH = cam.height / (2 * cam.zoom);
+      vp.minX = cam.x - halfW;
+      vp.maxX = cam.x + halfW;
+      vp.minY = cam.y - halfH;
+      vp.maxY = cam.y + halfH;
+      const dpr = Math.min(2, this.renderer.app?.renderer?.resolution || window.devicePixelRatio || 1);
+      vp.pxPerTile = cam.zoom * CELL_SIZE * dpr;
+      const zoomSettled = now - this.lastCamChangeAt > 90;
+
       for (let i = 0; i < count; i++) {
         const idx = (this.visualCursor + i) % count;
         const d = detailArr[idx];
-        if (d.needsVisual) {
+        if (d.needsVisualUpdate(vp, zoomSettled)) {
           p.visRoom = d.name;
-          d.stepVisual();
+          d.stepVisual(vp);
           this.visualCursor = (idx + 1) % count;
           break;
         }
@@ -362,9 +377,9 @@ export class WorldView {
     }
     p.vis = performance.now() - tVis0;
 
-    // 5.5 Cooperative MapLayer terrain painting & roomMap2 redraws within remaining budget
-    const mapRem = FRAME_BUDGET_MS - (performance.now() - workStart);
-    if (mapRem > 0.4) {
+    // 5.5 Cooperative MapLayer terrain painting & roomMap2 sprite uploads (always reserve >= 1.5ms so map never starves)
+    if (this.map.hasPendingWork()) {
+      const mapRem = Math.max(1.5, FRAME_BUDGET_MS - (performance.now() - workStart));
       this.map.stepWork(mapRem);
     }
 
@@ -542,6 +557,8 @@ export class WorldView {
     const zoomedOut = range.roomPx < s.detailMinRoomPx;
     for (const [name, d] of this.details) {
       if (!wanted.has(name) && !this.pendingRemoval.has(name)) {
+        // Seed simplified MapLayer from live RoomState before hiding/removing detail view (zero blank gap)
+        this.map.seedFromRoomState(name, d.state);
         // when zoomed out keep briefly (fast zoom back), when panned away remove sooner
         const grace = zoomedOut ? 4000 : 600;
         this.pendingRemoval.set(name, performance.now() + grace);
@@ -574,6 +591,8 @@ export class WorldView {
   private destroyDetail(name: string) {
     const d = this.details.get(name);
     if (!d) return;
+    // Refresh simplified map snapshot right before tearing down detail room
+    this.map.seedFromRoomState(name, d.state);
     this.details.delete(name);
     this.detailArr = [...this.details.values()];
     d.destroy();
@@ -587,6 +606,7 @@ export class WorldView {
       else if (d.fullyVisible && d.world?.stage.visible) set.add(name);
     });
     this.map.detailRooms = set;
+    this.map.syncDetailVisibility();
     this.lastMapKey = '';
     this.lastCameraVersion = -1; // force map refresh
     this.onDetailsChanged?.();
@@ -624,6 +644,22 @@ export class WorldView {
         if (this.ghost.kind) {
           const color = this.ghost.color ?? 0x3f51b5;
           g.beginFill(color, 0.25).lineStyle(2 * px, color, 0.9).drawRect(x, y, CELL_SIZE, CELL_SIZE).endFill();
+          if (this.ghost.kind === 'flag') {
+            // Crisp flag pole + pennant silhouette inside hovered tile
+            const fx = x + CELL_SIZE * 0.34;
+            const fyTop = y + CELL_SIZE * 0.16;
+            const fyBot = y + CELL_SIZE * 0.84;
+            g.lineStyle(Math.max(2 * px, 6), 0xffffff, 0.95);
+            g.moveTo(fx, fyBot);
+            g.lineTo(fx, fyTop);
+            g.lineStyle(0);
+            g.beginFill(color, 0.9);
+            g.moveTo(fx, fyTop);
+            g.lineTo(x + CELL_SIZE * 0.82, y + CELL_SIZE * 0.33);
+            g.lineTo(fx, y + CELL_SIZE * 0.50);
+            g.closePath();
+            g.endFill();
+          }
           g.lineStyle(0);
         } else {
           g.beginFill(0xffffff, 0.1).drawRect(x, y, CELL_SIZE, CELL_SIZE).endFill();
@@ -669,15 +705,32 @@ export class WorldView {
     canvas.style.touchAction = 'none';
     const rect = () => this.cachedRect || (this.cachedRect = el.getBoundingClientRect());
 
+    const resetPointers = () => {
+      this.pointers.clear();
+      this.pinchDist = 0;
+      this.drag = null;
+      canvas.style.cursor = '';
+    };
+
     const onDown = (e: PointerEvent) => {
-      canvas.setPointerCapture(e.pointerId);
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        /* ignore synthetic / unsupported pointer capture */
+      }
       const r = (this.cachedRect = el.getBoundingClientRect());
-      this.pointers.set(e.pointerId, { x: e.clientX - r.left, y: e.clientY - r.top });
-      if (this.pointers.size === 2) {
-        const [a, b] = [...this.pointers.values()];
-        this.pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
-        this.drag = null;
-        return;
+      if (e.pointerType === 'touch') {
+        this.pointers.set(e.pointerId, { x: e.clientX - r.left, y: e.clientY - r.top });
+        if (this.pointers.size >= 2) {
+          const [a, b] = [...this.pointers.values()];
+          this.pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+          this.drag = null;
+          return;
+        }
+      } else {
+        // Mouse / pen: never let stale pointer IDs trigger pinch-zoom lock
+        this.pointers.clear();
+        this.pinchDist = 0;
       }
       this.camera.vx = this.camera.vy = 0;
       this.drag = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false, t: performance.now(), button: e.button };
@@ -687,15 +740,24 @@ export class WorldView {
       const r = rect();
       const sx = e.clientX - r.left;
       const sy = e.clientY - r.top;
-      if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, { x: sx, y: sy });
-      if (this.pointers.size === 2) {
-        const [a, b] = [...this.pointers.values()];
-        const dist = Math.hypot(a.x - b.x, a.y - b.y);
-        if (this.pinchDist > 0) this.camera.zoomAt(dist / this.pinchDist, (a.x + b.x) / 2, (a.y + b.y) / 2, false);
-        this.pinchDist = dist;
-        return;
+      if (e.pointerType === 'touch' && this.pointers.has(e.pointerId)) {
+        this.pointers.set(e.pointerId, { x: sx, y: sy });
+        if (this.pointers.size >= 2) {
+          const [a, b] = [...this.pointers.values()];
+          const dist = Math.hypot(a.x - b.x, a.y - b.y);
+          if (this.pinchDist > 0) this.camera.zoomAt(dist / this.pinchDist, (a.x + b.x) / 2, (a.y + b.y) / 2, false);
+          this.pinchDist = dist;
+          return;
+        }
       }
       if (this.drag) {
+        // Recover automatically if a mouseup/pointerup was lost outside the window
+        if (e.pointerType === 'mouse' && e.buttons === 0) {
+          this.drag = null;
+          canvas.style.cursor = '';
+          this.updateHover(sx, sy);
+          return;
+        }
         const dx = e.clientX - this.drag.x;
         const dy = e.clientY - this.drag.y;
         if (!this.drag.moved && Math.hypot(e.clientX - this.drag.sx, e.clientY - this.drag.sy) > 4) {
@@ -722,6 +784,11 @@ export class WorldView {
       this.updateHover(sx, sy);
     };
     const onUp = (e: PointerEvent) => {
+      try {
+        if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+      } catch {
+        /* ignore */
+      }
       this.pointers.delete(e.pointerId);
       if (this.pointers.size < 2) this.pinchDist = 0;
       const d = this.drag;
@@ -757,6 +824,14 @@ export class WorldView {
         screenY: e.clientY,
       });
     };
+    const onLostCapture = (e: PointerEvent) => {
+      this.pointers.delete(e.pointerId);
+      if (this.pointers.size < 2) this.pinchDist = 0;
+      if (this.drag) {
+        this.drag = null;
+        canvas.style.cursor = '';
+      }
+    };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const r = rect();
@@ -788,19 +863,23 @@ export class WorldView {
     canvas.addEventListener('pointermove', onMove);
     canvas.addEventListener('pointerup', onUp);
     canvas.addEventListener('pointercancel', onUp);
+    canvas.addEventListener('lostpointercapture', onLostCapture);
     canvas.addEventListener('pointerleave', onLeave);
     canvas.addEventListener('wheel', onWheel, { passive: false });
     canvas.addEventListener('dblclick', onDbl);
     canvas.addEventListener('contextmenu', onCtx);
+    window.addEventListener('blur', resetPointers);
     this.disposers.push(() => {
       canvas.removeEventListener('pointerdown', onDown);
       canvas.removeEventListener('pointermove', onMove);
       canvas.removeEventListener('pointerup', onUp);
       canvas.removeEventListener('pointercancel', onUp);
+      canvas.removeEventListener('lostpointercapture', onLostCapture);
       canvas.removeEventListener('pointerleave', onLeave);
       canvas.removeEventListener('wheel', onWheel);
       canvas.removeEventListener('dblclick', onDbl);
       canvas.removeEventListener('contextmenu', onCtx);
+      window.removeEventListener('blur', resetPointers);
     });
   }
 

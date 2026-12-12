@@ -207,13 +207,21 @@ export default class MultiRoomRenderer {
         app.ticker.add(this._onTick);
     }
 
+    _computeLightingResolution(width, height) {
+        const base = Math.min(this.app ? this.app.renderer.resolution : 1, 1);
+        const area = Math.max(1, width * height);
+        // Full 1x up to ~1080p; gently cap FBO pixel budget (~1.6M px) on 2K/4K maximized viewports to keep 60 FPS
+        const maxPixels = 1600000;
+        if (area <= maxPixels) return base;
+        return Math.max(0.55, Math.min(base, Math.sqrt(maxPixels / area)));
+    }
+
     _setupLightingLayer(layer, lighting) {
         const { app } = this;
         if (lighting !== 'disabled' && app.renderer instanceof Renderer) {
             const filter = new PassThroughFilter();
             filter.blendMode = BLEND_MODES.MULTIPLY;
-            // Full 1x resolution lighting pass preserves official crisp 3D wall bevel rims and glow halos
-            filter.resolution = Math.min(app.renderer.resolution, 1);
+            filter.resolution = this._computeLightingResolution(app.renderer.screen.width, app.renderer.screen.height);
             layer.filters = [filter];
             layer.filterArea = app.renderer.screen;
             if (lighting === 'low') {
@@ -357,6 +365,7 @@ export default class MultiRoomRenderer {
         const lighting = this.layers && this.layers.lighting;
         if (lighting && lighting.filters && lighting.filters.length) {
             lighting.filterArea = this.app.renderer.screen;
+            lighting.filters[0].resolution = this._computeLightingResolution(w, h);
         }
     }
 

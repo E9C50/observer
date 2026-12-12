@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { fmtNum, resourceColor } from '../../lib/game/format';
+  import { fmtNum, resourceColor, resourceTier } from '../../lib/game/format';
   import type { StoreInfo } from './helpers';
 
   interface Props {
@@ -41,6 +41,7 @@
           <tbody>
             {#each store.entries as entry (entry.resource)}
               {@const color = resourceColor(entry.resource)}
+              {@const tier = resourceTier(entry.resource)}
               <tr>
                 <td class="amt">
                   {#if entry.capacity !== undefined && entry.capacity > 0}
@@ -53,6 +54,9 @@
                 <td class="res">
                   <span class="res-dot" style="background:{color}"></span>
                   <span class="res-name">{entry.resource}</span>
+                  {#if tier}
+                    <span class="res-tier tier-{tier.toLowerCase()}">{tier}</span>
+                  {/if}
                 </td>
               </tr>
             {/each}
@@ -121,5 +125,25 @@
   .res-name {
     font-size: 11px;
     color: #bbb;
+  }
+  .res-tier {
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 1;
+    padding: 1px 3px;
+    border-radius: 2px;
+    letter-spacing: 0.2px;
+  }
+  .res-tier.tier-t3 {
+    background: rgba(255, 123, 123, 0.2);
+    color: #ff9e9e;
+  }
+  .res-tier.tier-t2 {
+    background: rgba(121, 134, 203, 0.22);
+    color: #9fa8da;
+  }
+  .res-tier.tier-t1 {
+    background: rgba(255, 255, 255, 0.08);
+    color: #999;
   }
 </style>

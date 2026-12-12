@@ -49,16 +49,28 @@ jobs:
             }
 
             if (!release) {
+              let notes = '';
+              try {
+                const changelog = fs.readFileSync('CHANGELOG.md', 'utf8');
+                const sec = changelog
+                  .split(/^## /m)
+                  .find((p) => p.startsWith(`${tagName}\n`) || p.startsWith(`${tagName}\r\n`));
+                if (sec) notes = sec.slice(sec.indexOf('\n') + 1).trim();
+              } catch {
+                /* fallback to default highlights */
+              }
               const body = [
                 `## Screeps Observer ${tagName}`,
                 '',
-                'Cross-platform Screeps desktop client (Windows / macOS / Linux) built with Tauri 2 + Svelte 5 + PixiJS 7.',
-                '',
-                '### Highlights',
-                '- Unified world/room WebGL viewport rendering up to 9 live detailed rooms simultaneously at 60 FPS',
-                '- Analytical GPU terrain & 3-stage official lighting pipeline (3D embossed wall bevels, animated swamps, batched roads)',
-                '- Official & custom private server switching with built-in CORS-free Rust `sproxy://` proxy and local cache',
-                '- Official top bar, left navigation/controls, 210px right inspector sidebar, Display Options modal, and Script / Console / Memory bottom panel',
+                notes || [
+                  'Cross-platform Screeps desktop client (Windows / macOS / Linux) built with Tauri 2 + Svelte 5 + PixiJS 7.',
+                  '',
+                  '### Highlights',
+                  '- Unified world/room WebGL viewport rendering up to 9 live detailed rooms simultaneously at 60 FPS',
+                  '- Analytical GPU terrain & 3-stage official lighting pipeline (3D embossed wall bevels, animated swamps, batched roads)',
+                  '- Official & custom private server switching with built-in CORS-free Rust `sproxy://` proxy and local cache',
+                  '- Official top bar, left navigation/controls, 210px right inspector sidebar, Display Options modal, and Script / Console / Memory bottom panel',
+                ].join('\n'),
                 '',
                 '### Downloads',
                 '- **Windows**: `.msi` or `-setup.exe`',

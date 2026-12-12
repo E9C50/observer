@@ -2,6 +2,9 @@
 import { session } from '../../lib/state/session.svelte';
 import { ui } from '../../lib/state/ui.svelte';
 import { proxify } from '../../lib/api/http';
+import { resourceSortRank } from '../../lib/game/format';
+
+export { resourceSortRank };
 
 /** Proxied URL for a player's badge SVG, or empty string if unavailable. */
 export function badgeUrl(username: string | undefined | null, border = true): string {
@@ -113,34 +116,35 @@ export const RESOURCE_LABELS: Record<string, string> = {
   oxidant: 'Oxidant',
   reductant: 'Reductant',
   purifier: 'Purifier',
+  composite: 'Composite',
+  crystal: 'Crystal',
+  liquid: 'Liquid',
   metal: 'Metal',
+  alloy: 'Alloy',
+  tube: 'Tube',
+  fixtures: 'Fixtures',
+  frame: 'Frame',
+  hydraulics: 'Hydraulics',
+  machine: 'Machine',
   biomass: 'Biomass',
+  cell: 'Cell',
+  phlegm: 'Phlegm',
+  tissue: 'Tissue',
+  muscle: 'Muscle',
+  organoid: 'Organoid',
+  organism: 'Organism',
   silicon: 'Silicon',
+  wire: 'Wire',
+  switch: 'Switch',
+  transistor: 'Transistor',
+  microchip: 'Microchip',
+  circuit: 'Circuit',
+  device: 'Device',
   mist: 'Mist',
+  condensate: 'Condensate',
+  concentrate: 'Concentrate',
+  extract: 'Extract',
+  spirit: 'Spirit',
+  emanation: 'Emanation',
+  essence: 'Essence',
 };
-
-const RESOURCE_PRIORITY = [
-  'energy',
-  'power',
-  'ops',
-  'token',
-  'pixel',
-  'cpuUnlock',
-  'accessKey',
-  'H',
-  'O',
-  'U',
-  'L',
-  'K',
-  'Z',
-  'X',
-  'G',
-  'OH',
-  'ZK',
-  'UL',
-];
-
-export function resourceSortRank(r: string): number {
-  const idx = RESOURCE_PRIORITY.indexOf(r);
-  return idx >= 0 ? idx : 1000;
-}

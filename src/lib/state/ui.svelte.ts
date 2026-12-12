@@ -2,7 +2,7 @@
 import type { WorldView, HoverInfo } from '../world/WorldView';
 import type { RoomObject } from '../game/RoomState';
 
-export type ToolMode = 'view' | 'construct' | 'flag' | 'spawn';
+export type ToolMode = 'view' | 'construct' | 'flag' | 'moveFlag' | 'spawn';
 export type Page = 'world' | 'overview' | 'market' | 'leaderboard' | 'messages' | 'settings' | 'profile';
 
 class UiState {
@@ -17,6 +17,7 @@ class UiState {
   constructType = $state<string>('road');
   flagColor = $state(1);
   flagSecondary = $state(1);
+  movingFlag = $state<{ room: string; name: string; color: number; secondaryColor: number } | null>(null);
 
   hover = $state<HoverInfo | null>(null);
   /** clicked tile */

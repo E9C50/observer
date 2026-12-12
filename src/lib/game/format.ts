@@ -117,14 +117,61 @@ export const RESOURCE_COLORS: Record<string, string> = {
   energy: '#FFE56D',
   power: '#FF1930',
   ops: '#FF6D6D',
+  token: '#FFD180',
+  cpuUnlock: '#47B165',
+  pixel: '#FF7378',
+  accessKey: '#CCBC30',
   H: '#CCCCCC',
   O: '#CCCCCC',
+  OH: '#CCCCCC',
   U: '#50D7F9',
   L: '#00F4A2',
   K: '#A071FF',
   Z: '#FDD388',
   X: '#FF7B7B',
   G: '#FFFFFF',
+  ZK: '#D0B4C8',
+  UL: '#4AE6CA',
+  battery: '#FFE56D',
+  reductant: '#CCCCCC',
+  oxidant: '#CCCCCC',
+  utrium_bar: '#50D7F9',
+  lemergium_bar: '#00F4A2',
+  keanium_bar: '#A071FF',
+  zynthium_bar: '#FDD388',
+  purifier: '#FF7B7B',
+  ghodium_melt: '#FFFFFF',
+  composite: '#E6E6E6',
+  crystal: '#E6E6E6',
+  liquid: '#E6E6E6',
+  silicon: '#4FB3FF',
+  wire: '#4FB3FF',
+  switch: '#4FB3FF',
+  transistor: '#4FB3FF',
+  microchip: '#4FB3FF',
+  circuit: '#4FB3FF',
+  device: '#4FB3FF',
+  metal: '#B5895A',
+  alloy: '#B5895A',
+  tube: '#B5895A',
+  fixtures: '#B5895A',
+  frame: '#B5895A',
+  hydraulics: '#B5895A',
+  machine: '#B5895A',
+  biomass: '#84B012',
+  cell: '#84B012',
+  phlegm: '#84B012',
+  tissue: '#84B012',
+  muscle: '#84B012',
+  organoid: '#84B012',
+  organism: '#84B012',
+  mist: '#DA6BF5',
+  condensate: '#DA6BF5',
+  concentrate: '#DA6BF5',
+  extract: '#DA6BF5',
+  spirit: '#DA6BF5',
+  emanation: '#DA6BF5',
+  essence: '#DA6BF5',
 };
 
 export function resourceColor(r: string): string {
@@ -135,6 +182,79 @@ export function resourceColor(r: string): string {
   if (/Z/.test(r)) return '#FDD388';
   if (/G/.test(r)) return '#FFFFFF';
   return '#aaa';
+}
+
+/**
+ * Canonical resource ordering shared by Storage/Terminal/Carry views and Market:
+ *  1. Core resources (energy, power, ops) & intershard account resources
+ *  2. Boost compounds sorted strictly T3 -> T2 -> T1 (grouped by U/K/L/Z/G families)
+ *  3. Lab synthesis intermediates (OH, ZK, UL)
+ *  4. Raw minerals & Ghodium (H, O, U, K, L, Z, X, G)
+ *  5. Compressed bars & common factory intermediates
+ *  6. Deposit commodity chains grouped by family (Silicon, Metal, Biomass, Mist)
+ */
+export const RESOURCE_SORT_LIST: readonly string[] = [
+  // Core
+  'energy', 'power', 'ops',
+  // Intershard / Account
+  'token', 'cpuUnlock', 'pixel', 'accessKey',
+  // T3 Boosts
+  'XUH2O', 'XUHO2',
+  'XKH2O', 'XKHO2',
+  'XLH2O', 'XLHO2',
+  'XZH2O', 'XZHO2',
+  'XGH2O', 'XGHO2',
+  // T2 Boosts
+  'UH2O', 'UHO2',
+  'KH2O', 'KHO2',
+  'LH2O', 'LHO2',
+  'ZH2O', 'ZHO2',
+  'GH2O', 'GHO2',
+  // T1 Boosts
+  'UH', 'UO',
+  'KH', 'KO',
+  'LH', 'LO',
+  'ZH', 'ZO',
+  'GH', 'GO',
+  // Lab synthesis base compounds
+  'OH', 'ZK', 'UL',
+  // Raw minerals
+  'H', 'O', 'U', 'K', 'L', 'Z', 'X', 'G',
+  // Compressed bars & common factory intermediates
+  'battery',
+  'reductant', 'oxidant',
+  'utrium_bar', 'keanium_bar', 'lemergium_bar', 'zynthium_bar', 'purifier', 'ghodium_melt',
+  'composite', 'crystal', 'liquid',
+  // Commodity chains (grouped by deposit chain)
+  'silicon', 'wire', 'switch', 'transistor', 'microchip', 'circuit', 'device',
+  'metal', 'alloy', 'tube', 'fixtures', 'frame', 'hydraulics', 'machine',
+  'biomass', 'cell', 'phlegm', 'tissue', 'muscle', 'organoid', 'organism',
+  'mist', 'condensate', 'concentrate', 'extract', 'spirit', 'emanation', 'essence',
+];
+
+const RESOURCE_RANK_MAP = new Map<string, number>(RESOURCE_SORT_LIST.map((r, i) => [r, i]));
+
+const T3_SET = new Set(['XUH2O', 'XUHO2', 'XKH2O', 'XKHO2', 'XLH2O', 'XLHO2', 'XZH2O', 'XZHO2', 'XGH2O', 'XGHO2']);
+const T2_SET = new Set(['UH2O', 'UHO2', 'KH2O', 'KHO2', 'LH2O', 'LHO2', 'ZH2O', 'ZHO2', 'GH2O', 'GHO2']);
+const T1_SET = new Set(['UH', 'UO', 'KH', 'KO', 'LH', 'LO', 'ZH', 'ZO', 'GH', 'GO']);
+
+export function resourceTier(r: string): 'T3' | 'T2' | 'T1' | null {
+  if (T3_SET.has(r)) return 'T3';
+  if (T2_SET.has(r)) return 'T2';
+  if (T1_SET.has(r)) return 'T1';
+  return null;
+}
+
+export function resourceSortRank(r: string): number {
+  const rank = RESOURCE_RANK_MAP.get(r);
+  return rank !== undefined ? rank : 10000;
+}
+
+export function compareResources(a: string, b: string): number {
+  const ra = resourceSortRank(a);
+  const rb = resourceSortRank(b);
+  if (ra !== rb) return ra - rb;
+  return a.localeCompare(b);
 }
 
 export function fmtNum(n: number | undefined | null): string {

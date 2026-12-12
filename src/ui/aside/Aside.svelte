@@ -3,7 +3,6 @@
   import RoomBlock from './RoomBlock.svelte';
   import LiveRoomsBlock from './LiveRoomsBlock.svelte';
   import CursorBlock from './CursorBlock.svelte';
-  import ObjectsBlock from './ObjectsBlock.svelte';
   import ObjectView from './ObjectView.svelte';
   import ConstructBlock from './ConstructBlock.svelte';
   import DisplayOptionsModal from './DisplayOptionsModal.svelte';
@@ -43,7 +42,6 @@
       <RoomBlock />
       <LiveRoomsBlock />
       <CursorBlock />
-      <ObjectsBlock />
       <ObjectView />
       {#if ui.mode === 'construct'}
         <ConstructBlock />

@@ -201,25 +201,30 @@ export class MapVisualLayer {
       case 't': {
         if (!v.n) break;
         const [x, y] = worldXY(v.x, v.y, v.n);
-        const fontSize = (s.fontSize ?? 10) * C;
+        const worldFontSize = (s.fontSize ?? 10) * C;
+        // Rasterize at a crisp, GPU-friendly font size (64..200px) and scale cleanly to world units
+        const rasterSize = Math.max(64, Math.min(200, worldFontSize));
+        const fontScale = worldFontSize / rasterSize;
         const color = parseColor(s.color ?? '#fff')!;
         const stroke = parseColor(s.stroke);
-        const pad = (s.backgroundPadding ?? 2) * C;
+        const pad = ((s.backgroundPadding ?? 2) * C) / fontScale;
         const t = new Text(
           String(v.text ?? ''),
           new TextStyle({
             fontFamily: s.fontFamily || 'sans-serif',
-            fontSize,
+            fontSize: rasterSize,
             fontStyle: s.fontStyle || 'normal',
             fontVariant: s.fontVariant || 'normal',
             fill: color.color,
             align: s.align || 'center',
             stroke: stroke ? stroke.color : undefined,
-            strokeThickness: stroke ? (s.strokeWidth ?? 0.15) * C : 0,
+            strokeThickness: stroke ? ((s.strokeWidth ?? 0.15) * C) / fontScale : 0,
             padding: pad,
             lineJoin: 'round',
           }),
         );
+        t.resolution = Math.min(2, window.devicePixelRatio || 1);
+        t.scale.set(fontScale);
         t.texture.baseTexture.mipmap = MIPMAP_MODES.ON;
         const align = s.align || 'center';
         const op = s.opacity ?? 0.5;

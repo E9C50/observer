@@ -7,14 +7,24 @@
     id: string;
     title: string;
     defaultOpen?: boolean;
+    persist?: boolean;
     badge?: string | number;
     highlight?: boolean;
     children: Snippet;
   }
 
-  let { id, title, defaultOpen = true, badge, highlight = false, children }: Props = $props();
+  let { id, title, defaultOpen = true, persist = true, badge, highlight = false, children }: Props = $props();
 
-  let open = $derived(asideBlocks.isOpen(id, defaultOpen));
+  let localOpen = $state<boolean | null>(null);
+  let open = $derived(persist ? asideBlocks.isOpen(id, defaultOpen) : (localOpen ?? defaultOpen));
+
+  function handleToggle() {
+    if (persist) {
+      asideBlocks.toggle(id, defaultOpen);
+    } else {
+      localOpen = !open;
+    }
+  }
 </script>
 
 <section class="aside-block" class:active={open} class:highlighted={highlight}>
@@ -23,7 +33,7 @@
     class="aside-block-header"
     class:highlight
     aria-expanded={open}
-    onclick={() => asideBlocks.toggle(id, defaultOpen)}
+    onclick={handleToggle}
   >
     <span class="title">{title}</span>
     <span class="right">

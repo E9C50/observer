@@ -5,6 +5,7 @@
   import { FLAG_COLORS, MINERAL_COLORS } from '../lib/game/format';
   import { isRoomName } from '../lib/game/rooms';
   import { RoomHistory } from '../lib/world/RoomHistory';
+  import { cancelMoveFlag } from './actions';
 
   // Floating official world-map search & shard selector
   let search = $state('');
@@ -153,6 +154,7 @@
   });
 
   function setMode(m: ToolMode) {
+    if (m !== 'moveFlag') ui.movingFlag = null;
     ui.mode = ui.mode === m && m !== 'view' ? 'view' : m;
     if (ui.mode === 'construct') ui.asideOpen = true;
     syncGhost();
@@ -163,7 +165,10 @@
     if (!w) return;
     if (ui.mode === 'construct') w.ghost = { kind: 'construct', color: 0x78a178, label: ui.constructType };
     else if (ui.mode === 'flag') w.ghost = { kind: 'flag', color: parseInt(FLAG_COLORS[ui.flagColor].slice(1), 16) };
-    else if (ui.mode === 'spawn') w.ghost = { kind: 'spawn', color: 0x65fd62 };
+    else if (ui.mode === 'moveFlag' && ui.movingFlag) {
+      const hex = FLAG_COLORS[ui.movingFlag.color] || '#FFFFFF';
+      w.ghost = { kind: 'flag', color: parseInt(hex.slice(1), 16), label: ui.movingFlag.name };
+    } else if (ui.mode === 'spawn') w.ghost = { kind: 'spawn', color: 0x65fd62 };
     else w.ghost = { kind: null };
   }
 
@@ -171,8 +176,16 @@
     void ui.mode;
     void ui.constructType;
     void ui.flagColor;
+    void ui.movingFlag;
     syncGhost();
   });
+
+  function onWindowKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && ui.mode !== 'view') {
+      ui.movingFlag = null;
+      ui.mode = 'view';
+    }
+  }
 
   function zoom(f: number) {
     ui.world?.zoomBy(f);
@@ -198,7 +211,7 @@
   }
 </script>
 
-<svelte:window onclick={() => (shardOpen = false)} />
+<svelte:window onclick={() => (shardOpen = false)} onkeydown={onWindowKeydown} />
 
 <!-- Official top-left world-map search & shard bar (floating clear of .left-controls) -->
 <div class="map-search-bar">
@@ -329,6 +342,12 @@
       {/each}
     </div>
     <div class="hint">Click a tile in a detailed room to place a flag</div>
+  </div>
+{:else if ui.mode === 'moveFlag' && ui.movingFlag}
+  <div class="tool-popup fade-in">
+    <div class="popup-title">Move flag: <span class="amber">{ui.movingFlag.name}</span></div>
+    <div class="hint">Click any tile (even in another room) to move this flag. Right-click or Esc to cancel.</div>
+    <button type="button" class="btn small block" style="margin-top:6px" onclick={cancelMoveFlag}>Cancel</button>
   </div>
 {:else if ui.mode === 'spawn'}
   <div class="tool-popup fade-in">

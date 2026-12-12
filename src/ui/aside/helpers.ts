@@ -2,7 +2,7 @@
 import { proxify } from '../../lib/api/http';
 import { session } from '../../lib/state/session.svelte';
 import { ui } from '../../lib/state/ui.svelte';
-import { STRUCTURE_NAMES } from '../../lib/game/format';
+import { STRUCTURE_NAMES, compareResources } from '../../lib/game/format';
 import type { RoomObject, RoomState } from '../../lib/game/RoomState';
 
 export interface BodyPart {
@@ -104,17 +104,8 @@ export function normalizeBody(body: unknown): BodyPart[] {
   return [];
 }
 
-const RESOURCE_ORDER: Record<string, number> = {
-  energy: 0,
-  power: 1,
-  ops: 2,
-};
-
 function sortResources(a: StoreEntry, b: StoreEntry): number {
-  const oa = RESOURCE_ORDER[a.resource] ?? 100;
-  const ob = RESOURCE_ORDER[b.resource] ?? 100;
-  if (oa !== ob) return oa - ob;
-  return a.resource.localeCompare(b.resource);
+  return compareResources(a.resource, b.resource);
 }
 
 const LEGACY_NON_RESOURCE_KEYS = new Set([

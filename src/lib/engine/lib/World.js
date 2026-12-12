@@ -182,6 +182,7 @@ export default class World {
         if (isInitialPopulate && entityObjects.length > 2) {
             this._spawnQueue = entityObjects.slice();
             this._spawnState = state;
+            this._spawnTickDuration = tickDuration > 0 ? tickDuration : 1;
             this.processSpawnQueue(Math.max(0.5, spawnBudgetMs));
             return;
         }
@@ -248,6 +249,7 @@ export default class World {
             options: { logger },
         } = this;
         const state = this._spawnState;
+        const spawnTick = this._spawnTickDuration > 0 ? this._spawnTickDuration : 1;
         const queue = this._spawnQueue;
         const t0 = performance.now();
         while (queue.length > 0) {
@@ -261,13 +263,13 @@ export default class World {
                 if (objectMetadata) {
                     gameObject = new GameObject(id, objectMetadata, this);
                     gameObjects[id] = gameObject;
-                    gameObject.applyState(objectState, 0, state);
+                    gameObject.applyState(objectState, spawnTick, state);
                     this._prewarmNode(gameObject.rootContainer, renderer);
                 } else if (objectMetadata === undefined) {
                     logger.warn(`Unsupported object type: ${type}`);
                 }
             } else {
-                gameObject.applyState(objectState, 0, state);
+                gameObject.applyState(objectState, spawnTick, state);
             }
             if (performance.now() - t0 >= budgetMs) {
                 break;

@@ -63,17 +63,23 @@ export async function handleCellClick(c: CellClick) {
   const detailed = world.details.get(c.room)?.world;
   if (c.button === 2) {
     // right click: cancel tool / clear selection
-    if (ui.mode !== 'view') ui.mode = 'view';
-    else clearSelection();
+    if (ui.mode !== 'view') {
+      ui.movingFlag = null;
+      ui.mode = 'view';
+    } else {
+      clearSelection();
+    }
     return;
   }
   if (!detailed) {
-    // simplified room: zoom into it
+    // simplified room: zoom into it (keep moveFlag active so user can relocate flags across rooms!)
     world.goToRoom(c.room, { roomPx: Math.min(world.camera.width, world.camera.height) * 0.9 });
-    ui.selectedRoom = c.room;
-    ui.selectedX = ui.selectedY = -1;
-    ui.selectedId = null;
-    ui.tileObjects = [];
+    if (ui.mode !== 'moveFlag') {
+      ui.selectedRoom = c.room;
+      ui.selectedX = ui.selectedY = -1;
+      ui.selectedId = null;
+      ui.tileObjects = [];
+    }
     return;
   }
   const api = session.api!;
@@ -104,6 +110,17 @@ export async function handleCellClick(c: CellClick) {
       if (!c.shift) ui.mode = 'view';
       break;
     }
+    case 'moveFlag': {
+      const mf = ui.movingFlag;
+      if (!mf) {
+        ui.mode = 'view';
+        break;
+      }
+      await moveFlag(c.room, c.x, c.y, mf.name, mf.color, mf.secondaryColor);
+      ui.movingFlag = null;
+      ui.mode = 'view';
+      break;
+    }
     case 'spawn': {
       const name = window.prompt('Spawn name', 'Spawn1');
       if (!name) return;
@@ -119,6 +136,48 @@ export async function handleCellClick(c: CellClick) {
 }
 
 // ------------------------------------------------------------------ object actions
+export function startMoveFlag(room: string, obj: { name: string; color?: number; secondaryColor?: number }) {
+  if (ui.mode === 'moveFlag' && ui.movingFlag?.name === obj.name) {
+    ui.movingFlag = null;
+    ui.mode = 'view';
+    return;
+  }
+  const color = obj.color ?? 10;
+  const secondaryColor = obj.secondaryColor ?? color;
+  ui.movingFlag = { room, name: obj.name, color, secondaryColor };
+  ui.mode = 'moveFlag';
+}
+
+export function cancelMoveFlag() {
+  ui.movingFlag = null;
+  if (ui.mode === 'moveFlag') ui.mode = 'view';
+}
+
+export async function moveFlag(
+  room: string,
+  x: number,
+  y: number,
+  name: string,
+  color: number,
+  secondaryColor: number,
+) {
+  const rx = Math.max(0, Math.min(49, Math.floor(x)));
+  const ry = Math.max(0, Math.min(49, Math.floor(y)));
+  const targetRoom = room.trim().toUpperCase();
+  const r = await run('Move flag', () =>
+    session.api!.createFlag(targetRoom, rx, ry, name, color, secondaryColor, session.shard ?? undefined),
+  );
+  if (r) {
+    ui.selectedRoom = targetRoom;
+    ui.selectedX = rx;
+    ui.selectedY = ry;
+    ui.selectedId = `flag:${name}`;
+    ui.world?.select(targetRoom, `flag:${name}`);
+    ui.showToast(`Flag "${name}" moved to ${targetRoom} (${rx}, ${ry})`);
+  }
+  return r;
+}
+
 export async function removeFlag(room: string, name: string) {
   const r = await run('Remove flag', () => session.api!.removeFlag(room, name, session.shard ?? undefined));
   if (r) ui.showToast(`Flag "${name}" removed`);

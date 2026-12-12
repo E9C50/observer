@@ -1,19 +1,22 @@
 /**
- * World-map layer: terrain tiles (per-room and 4x4 "zoom2" tiles), simplified room
- * contents (`roomMap2` socket channel), ownership overlay (map-stats) and labels.
- * Rooms that are rendered in full detail are skipped here.
+ * World-map layer: terrain tiles (8x8 room sectors), simplified room contents
+ * (`roomMap2` socket channel rendered as official-parity 50x50 pixel sprites),
+ * ownership/mineral overlay (map-stats) and room labels.
+ * Rooms that are rendered in full detail are hidden here and seamlessly seeded
+ * into simplified mode when leaving detail view.
  */
 import { Container, Sprite, Texture, Graphics, BitmapText, BitmapFont, BaseTexture, MIPMAP_MODES, SCALE_MODES } from 'pixi.js';
 import { terrainRepo } from '../game/terrain';
+import type { RoomState } from '../game/RoomState';
 import { loadBadgeTexture } from './badges';
-import { ROOM_SIZE, CELL_SIZE, roomToXY, xyToRoom, isHighway } from '../game/rooms';
+import { ROOM_SIZE, roomToXY, xyToRoom, isHighway } from '../game/rooms';
 import { MINERAL_COLORS } from '../game/format';
+import { proxify } from '../api/http';
+import { session } from '../state/session.svelte';
 
 function isHighwayOrCenter(name: string) {
   return isHighway(name) || /^[WE]\d*5[NS]\d*5$/.test(name);
 }
-import { proxify } from '../api/http';
-import { session } from '../state/session.svelte';
 
 export interface VisibleRange {
   rx0: number;
@@ -25,12 +28,15 @@ export interface VisibleRange {
   centerWY: number;
 }
 
-
 interface MapRoomEntry {
-  g: Graphics;
+  name: string;
+  pixels: Uint8Array;
+  base: BaseTexture;
+  sprite: Sprite;
   unsub: (() => void) | null;
   lastWanted: number;
   data: any;
+  drawn: boolean;
 }
 
 interface StatsEntry {
@@ -38,7 +44,7 @@ interface StatsEntry {
   data: any;
 }
 
-// Colors of simplified room contents (roomMap2), same as the official map.
+// Colors of simplified room contents (roomMap2), matching official @screeps/map.
 export const MAP_COLORS = {
   wall: 0x000000,
   road: 0x3c3c3c,
@@ -52,6 +58,8 @@ export const MAP_COLORS = {
   my: 0x00ff00,
   npc: 0xff9600,
 };
+
+const RESERVED_MAP_KEYS = new Set(['w', 'r', 'pb', 'p', 's', 'c', 'm', 'k', 'd']);
 
 /** distinct reddish color per hostile user id (official: random HSL around red) */
 const userColors = new Map<string, number>();
@@ -87,9 +95,20 @@ function ensureFont() {
   );
 }
 
+function isNonEmptyMapData(data: any): boolean {
+  if (!data || typeof data !== 'object') return false;
+  for (const k in data) {
+    if (Array.isArray(data[k]) && data[k].length > 0) return true;
+  }
+  return false;
+}
+
 const SECTOR_ROOMS = 8;
 const MAX_SECTORS = 120;
-const MAX_MAP_SUBS = 150;
+const MAX_MAP_SUBS = 256;
+const MAX_MAP_CACHE = 600;
+const STATS_TTL_MS = 120000;
+const STATS_RETRY_MS = 5000;
 
 export class MapLayer {
   root = new Container();
@@ -103,6 +122,9 @@ export class MapLayer {
   private offTerrain: (() => void) | null = null;
   private nearest = true;
   private mapRooms = new Map<string, MapRoomEntry>();
+  /** LRU cache of last known roomMap2 snapshots so rooms re-entering map view render immediately. */
+  private roomMapCache = new Map<string, any>();
+  private lastSocket: any = null;
   private stats = new Map<string, StatsEntry>();
   private statsUsers: Record<string, any> = {};
   private statsSprites = new Map<string, Container>();
@@ -112,7 +134,6 @@ export class MapLayer {
   private frame = 0;
   /** rooms rendered in detail (hidden here) */
   detailRooms = new Set<string>();
-  /** rooms known not to exist (tile 404) */
   private worldBounds: { x0: number; y0: number; x1: number; y1: number } | null = null;
   onStatsUpdated: (() => void) | null = null;
 
@@ -124,7 +145,11 @@ export class MapLayer {
     ensureFont();
   }
 
-  /** Cooperative per-frame work for terrain sector painting & roomMap2 redraws. */
+  hasPendingWork(): boolean {
+    return this.paintQueue.length > 0 || this.dirtyMapRooms.size > 0;
+  }
+
+  /** Cooperative per-frame work for terrain sector painting & roomMap2 sprite uploads. */
   stepWork(budgetMs: number) {
     if (this.paintQueue.length === 0 && this.dirtyMapRooms.size === 0) return;
     const t0 = performance.now();
@@ -135,13 +160,100 @@ export class MapLayer {
     }
     for (const entry of this.dirtyMapRooms) {
       this.dirtyMapRooms.delete(entry);
-      if (!entry.g.destroyed) this.drawMapRoom(entry);
+      if (!entry.sprite.destroyed) this.drawMapRoom(entry);
       if (performance.now() - t0 >= budgetMs) return;
     }
   }
 
   setWorldBounds(b: { x0: number; y0: number; x1: number; y1: number } | null) {
     this.worldBounds = b;
+  }
+
+  /** Immediately updates visibility of map contents & stats overlays when detailRooms changes. */
+  syncDetailVisibility() {
+    this.mapRooms.forEach((e, name) => {
+      if (this.detailRooms.has(name)) {
+        e.sprite.visible = false;
+      } else if (e.drawn) {
+        e.sprite.visible = true;
+      }
+    });
+    this.statsSprites.forEach((c, name) => {
+      c.visible = !this.detailRooms.has(name);
+    });
+  }
+
+  /**
+   * Synthesizes a simplified `roomMap2` snapshot directly from a live `DetailRoom`'s RoomState
+   * (matching official @screeps/engine `processor.js`) so transitioning a room out of detail mode
+   * shows complete simplified info on the very first frame with zero blank gap.
+   */
+  seedFromRoomState(roomName: string, state: RoomState) {
+    if (!state.initialized) return;
+    const mapView: Record<string, number[][]> = {
+      w: [],
+      r: [],
+      pb: [],
+      p: [],
+      s: [],
+      c: [],
+      m: [],
+      k: [],
+      d: [],
+    };
+    state.objects.forEach((o) => {
+      if (!o || o.x === undefined || o.y === undefined) return;
+      const pt = [o.x, o.y];
+      if (o.user) {
+        if (
+          o.type !== 'constructionSite' &&
+          !o.newbieWall &&
+          o.type !== 'ruin' &&
+          o.type !== 'tombstone' &&
+          (o.type !== 'rampart' || !o.isPublic)
+        ) {
+          (mapView[o.user] ||= []).push(pt);
+        }
+      } else if (o.type === 'constructedWall') {
+        mapView.w.push(pt);
+      } else if (o.type === 'road') {
+        mapView.r.push(pt);
+      } else if (o.type === 'powerBank' || (o.type === 'energy' && o.resourceType === 'power')) {
+        mapView.pb.push(pt);
+      } else if (o.type === 'portal') {
+        mapView.p.push(pt);
+      } else if (o.type === 'source') {
+        mapView.s.push(pt);
+      } else if (o.type === 'mineral') {
+        mapView.m.push(pt);
+      } else if (o.type === 'deposit') {
+        mapView.d.push(pt);
+      } else if (o.type === 'controller') {
+        mapView.c.push(pt);
+      } else if (o.type === 'keeperLair') {
+        mapView.k.push(pt);
+      }
+    });
+    this.cacheMapData(roomName, mapView);
+    const now = performance.now();
+    let entry = this.mapRooms.get(roomName);
+    if (!entry) {
+      entry = this.createMapRoomEntry(roomName, now);
+      this.mapRooms.set(roomName, entry);
+    } else if (!entry.sprite.destroyed) {
+      entry.data = mapView;
+      entry.lastWanted = now;
+      this.drawMapRoom(entry);
+    }
+  }
+
+  private cacheMapData(name: string, data: any) {
+    this.roomMapCache.delete(name);
+    this.roomMapCache.set(name, data);
+    if (this.roomMapCache.size > MAX_MAP_CACHE) {
+      const oldest = this.roomMapCache.keys().next().value;
+      if (oldest !== undefined) this.roomMapCache.delete(oldest);
+    }
   }
 
   // ------------------------------------------------------------- terrain sectors
@@ -216,7 +328,8 @@ export class MapLayer {
       }
     }
     if (need.length && roomPx >= 3) {
-      const cx = range.centerWX / ROOM_SIZE, cy = range.centerWY / ROOM_SIZE;
+      const cx = range.centerWX / ROOM_SIZE,
+        cy = range.centerWY / ROOM_SIZE;
       need.sort((a, b) => {
         const [ax, ay] = roomToXY(a);
         const [bx, by] = roomToXY(b);
@@ -234,17 +347,64 @@ export class MapLayer {
 
     // simplified contents via roomMap2
     this.updateMapRooms(range, bx0, by0, bx1, by1);
-    // ownership overlay
+    // ownership / mineral overlay
     this.updateStats(range, bx0, by0, bx1, by1);
     // labels
     this.updateLabels(range, bx0, by0, bx1, by1);
   }
 
   // ------------------------------------------------------------- roomMap2
+  private createMapRoomEntry(name: string, now: number): MapRoomEntry {
+    const pixels = new Uint8Array(50 * 50 * 4);
+    const base = BaseTexture.fromBuffer(pixels, 50, 50, {
+      scaleMode: SCALE_MODES.NEAREST,
+      mipmap: MIPMAP_MODES.OFF,
+    });
+    const sprite = new Sprite(new Texture(base));
+    const [rx, ry] = roomToXY(name);
+    sprite.position.set(rx * ROOM_SIZE, ry * ROOM_SIZE);
+    sprite.scale.set(ROOM_SIZE / 50);
+    sprite.visible = false;
+    this.contentRoot.addChild(sprite);
+    const cached = this.roomMapCache.get(name) ?? null;
+    const entry: MapRoomEntry = {
+      name,
+      pixels,
+      base,
+      sprite,
+      unsub: null,
+      lastWanted: now,
+      data: cached,
+      drawn: false,
+    };
+    if (cached) {
+      this.drawMapRoom(entry);
+    }
+    return entry;
+  }
+
+  private subscribeMapRoom(entry: MapRoomEntry, socket: any) {
+    entry.unsub?.();
+    entry.unsub = socket.subscribe(session.roomMapChannel(entry.name), (data: any) => {
+      if (!data) return;
+      // Preserve seeded/cached snapshot if server replies with an empty `{}` before next tick populates MAP_VIEW
+      if (isNonEmptyMapData(data) || !entry.data) {
+        entry.data = data;
+        if (isNonEmptyMapData(data)) this.cacheMapData(entry.name, data);
+        this.dirtyMapRooms.add(entry);
+      }
+    });
+  }
+
   private updateMapRooms(range: VisibleRange, bx0: number, by0: number, bx1: number, by1: number) {
     const now = performance.now();
     const socket = session.socket;
-    const wantContents = range.roomPx >= 36 && !!socket;
+    // If socket instance changed (e.g., reconnect / server change), rebind active subscriptions
+    if (socket && socket !== this.lastSocket) {
+      this.lastSocket = socket;
+      this.mapRooms.forEach((entry) => this.subscribeMapRoom(entry, socket));
+    }
+    const wantContents = range.roomPx >= 8 && !!socket;
     this.contentRoot.visible = wantContents;
     if (wantContents) {
       const cands: { name: string; d: number }[] = [];
@@ -252,6 +412,8 @@ export class MapLayer {
         for (let y = by0; y <= by1; y++) {
           const name = xyToRoom(x, y);
           if (this.detailRooms.has(name)) continue;
+          // Skip confirmed out-of-world rooms so MAX_MAP_SUBS goes exclusively to real rooms
+          if (terrainRepo.has(name) && terrainRepo.get(name) === null) continue;
           const cx = (x + 0.5) * ROOM_SIZE - range.centerWX;
           const cy = (y + 0.5) * ROOM_SIZE - range.centerWY;
           cands.push({ name, d: cx * cx + cy * cy });
@@ -261,67 +423,80 @@ export class MapLayer {
       for (const { name } of cands.slice(0, MAX_MAP_SUBS)) {
         let e = this.mapRooms.get(name);
         if (!e) {
-          const g = new Graphics();
-          const [rx, ry] = roomToXY(name);
-          g.position.set(rx * ROOM_SIZE, ry * ROOM_SIZE);
-          this.contentRoot.addChild(g);
-          e = { g, unsub: null, lastWanted: now, data: null };
-          const entry = e;
-          e.unsub = socket!.subscribe(session.roomMapChannel(name), (data) => {
-            entry.data = data;
-            this.dirtyMapRooms.add(entry);
-          });
+          e = this.createMapRoomEntry(name, now);
+          this.subscribeMapRoom(e, socket!);
           this.mapRooms.set(name, e);
+        } else if (!e.unsub) {
+          this.subscribeMapRoom(e, socket!);
         }
         e.lastWanted = now;
-        e.g.visible = true;
+        e.sprite.visible = e.drawn && !this.detailRooms.has(name);
       }
     }
     this.mapRooms.forEach((e, name) => {
       const wanted = e.lastWanted === now;
-      if (!wanted) e.g.visible = false;
-      if (this.detailRooms.has(name)) e.g.visible = false;
-      if (!wanted && now - e.lastWanted > 4000) {
+      if (!wanted || this.detailRooms.has(name)) {
+        e.sprite.visible = false;
+      }
+      if (!wanted && now - e.lastWanted > 6000) {
         this.dirtyMapRooms.delete(e);
         e.unsub?.();
-        e.g.destroy();
+        e.sprite.destroy({ texture: true, baseTexture: true });
         this.mapRooms.delete(name);
       }
     });
   }
 
   private drawMapRoom(e: MapRoomEntry) {
-    const g = e.g;
-    if (g.destroyed) return;
-    g.clear();
+    if (e.sprite.destroyed) return;
+    const pixels = e.pixels;
+    pixels.fill(0);
     const data = e.data || {};
     const me = session.userId;
-    const C = CELL_SIZE;
-    const blocks = (pts: number[][] | undefined, color: number) => {
-      if (!pts || !pts.length) return;
-      g.beginFill(color, 1);
-      for (const p of pts) g.drawRect(p[0] * C, p[1] * C, C, C);
-      g.endFill();
+    let hasPixels = false;
+
+    const stamp = (pts: number[][] | undefined, hex: number) => {
+      if (!Array.isArray(pts) || pts.length === 0) return;
+      const r = (hex >> 16) & 0xff;
+      const g = (hex >> 8) & 0xff;
+      const b = hex & 0xff;
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const x = p[0] | 0;
+        const y = p[1] | 0;
+        if (x < 0 || x >= 50 || y < 0 || y >= 50) continue;
+        const off = (y * 50 + x) * 4;
+        pixels[off] = r;
+        pixels[off + 1] = g;
+        pixels[off + 2] = b;
+        pixels[off + 3] = 255;
+        hasPixels = true;
+      }
     };
-    blocks(data.r, MAP_COLORS.road);
-    blocks(data.w, MAP_COLORS.wall);
-    blocks(data.pb, MAP_COLORS.powerBank);
-    blocks(data.p, MAP_COLORS.portal);
-    blocks(data.s, MAP_COLORS.source);
-    blocks(data.c, MAP_COLORS.controller);
-    blocks(data.m, MAP_COLORS.mineral);
-    blocks(data.k, MAP_COLORS.keeperLair);
-    blocks(data.d, MAP_COLORS.deposit);
+
+    stamp(data.r, MAP_COLORS.road);
+    stamp(data.w, MAP_COLORS.wall);
+    stamp(data.k, MAP_COLORS.keeperLair);
+    stamp(data.c, MAP_COLORS.controller);
+    stamp(data.m, MAP_COLORS.mineral);
+    stamp(data.d, MAP_COLORS.deposit);
+    stamp(data.s, MAP_COLORS.source);
+    stamp(data.p, MAP_COLORS.portal);
+    stamp(data.pb, MAP_COLORS.powerBank);
     for (const key in data) {
-      if (key.length <= 2 && key !== '2' && key !== '3') continue;
+      if (RESERVED_MAP_KEYS.has(key)) continue;
       const color = key === me ? MAP_COLORS.my : key === '2' || key === '3' ? MAP_COLORS.npc : hostileColor(key);
-      blocks(data[key], color);
+      stamp(data[key], color);
     }
+
+    e.base.update();
+    e.drawn = hasPixels;
+    e.sprite.visible = hasPixels && !this.detailRooms.has(e.name);
   }
 
   // ------------------------------------------------------------- stats
   private updateStats(range: VisibleRange, bx0: number, by0: number, bx1: number, by1: number) {
-    const show = range.roomPx >= 6;
+    const show = range.roomPx >= 4;
     this.statsRoot.visible = show && session.settings.mapOverlay !== 'none';
     if (!show || !session.api) return;
     const now = Date.now();
@@ -329,16 +504,26 @@ export class MapLayer {
     for (let x = bx0; x <= bx1; x++) {
       for (let y = by0; y <= by1; y++) {
         const name = xyToRoom(x, y);
-        const st = this.stats.get(name);
-        if ((!st || now - st.fetchedAt > 120000) && !this.pendingStats.has(name)) need.push(name);
+        const isVoid = terrainRepo.has(name) && terrainRepo.get(name) === null;
         const c = this.statsSprites.get(name);
+        if (isVoid) {
+          if (c) c.visible = false;
+          continue;
+        }
+        const st = this.stats.get(name);
+        if ((!st || now - st.fetchedAt > STATS_TTL_MS) && !this.pendingStats.has(name)) need.push(name);
         if (c) c.visible = !this.detailRooms.has(name);
       }
     }
     if (need.length) {
       need.forEach((n) => this.pendingStats.add(n));
-      clearTimeout(this.statsTimer);
-      this.statsTimer = setTimeout(() => this.flushStats(), 150);
+      // Do not clearTimeout on continuous panning — let batches flush steadily every 120ms
+      if (!this.statsTimer) {
+        this.statsTimer = setTimeout(() => {
+          this.statsTimer = null;
+          this.flushStats();
+        }, 120);
+      }
     }
   }
 
@@ -364,8 +549,12 @@ export class MapLayer {
         this.onStatsUpdated?.();
       } catch (e) {
         console.warn('[map] map-stats failed', e);
-        const now = Date.now();
-        for (const name of chunk) this.stats.set(name, { fetchedAt: now, data: null });
+        // Short retry backoff (5s) without clobbering existing cached stats or darkening rooms
+        const retryMark = Date.now() - (STATS_TTL_MS - STATS_RETRY_MS);
+        for (const name of chunk) {
+          const prev = this.stats.get(name);
+          this.stats.set(name, { fetchedAt: retryMark, data: prev ? prev.data : undefined });
+        }
       }
     }
   }
@@ -384,7 +573,9 @@ export class MapLayer {
       if (mode === 'minerals' && entry.data && entry.data.minerals0 === undefined) {
         entry.fetchedAt = 0;
       }
-      this.drawStats(name, entry.data);
+      if (entry.data !== undefined) {
+        this.drawStats(name, entry.data);
+      }
     });
   }
 
@@ -406,6 +597,8 @@ export class MapLayer {
       old.destroy({ children: true });
       this.statsSprites.delete(name);
     }
+    if (data === undefined) return;
+    if (terrainRepo.has(name) && terrainRepo.get(name) === null) return;
     const [rx, ry] = roomToXY(name);
     const c = new Container();
     c.position.set(rx * ROOM_SIZE, ry * ROOM_SIZE);
@@ -470,7 +663,7 @@ export class MapLayer {
               })
               .catch(() => {});
             s.position.set(R / 2, R / 2);
-            s.alpha = level ? 1 : 0.5;
+            s.alpha = level ? 0.85 : 0.45;
             c.addChild(s);
           }
         }
@@ -485,7 +678,7 @@ export class MapLayer {
   private lastLabelFont = 0;
 
   private updateLabels(range: VisibleRange, bx0: number, by0: number, bx1: number, by1: number) {
-    const show = range.roomPx >= 90 && session.settings.showRoomNames;
+    const show = range.roomPx >= 55 && session.settings.showRoomNames;
     this.labelRoot.visible = show;
     if (!show) return;
     const fontSize = Math.max(11, Math.min(15, range.roomPx / 14)) / (range.roomPx / ROOM_SIZE);
@@ -496,6 +689,7 @@ export class MapLayer {
     for (let x = bx0; x <= bx1; x++) {
       for (let y = by0; y <= by1; y++) {
         const name = xyToRoom(x, y);
+        if (terrainRepo.has(name) && terrainRepo.get(name) === null) continue;
         seen.add(name);
         let t = this.labels.get(name);
         if (!t) {
@@ -521,13 +715,18 @@ export class MapLayer {
 
   /** clears everything (e.g. on shard switch) */
   reset() {
+    clearTimeout(this.statsTimer);
+    this.statsTimer = null;
+    this.pendingStats.clear();
     this.paintQueue = [];
     this.dirtyMapRooms.clear();
+    this.roomMapCache.clear();
+    this.lastSocket = null;
     this.sectors.forEach((sec) => sec.destroy());
     this.sectors.clear();
     this.mapRooms.forEach((e) => {
       e.unsub?.();
-      e.g.destroy();
+      e.sprite.destroy({ texture: true, baseTexture: true });
     });
     this.mapRooms.clear();
     this.statsSprites.forEach((c) => c.destroy({ children: true }));

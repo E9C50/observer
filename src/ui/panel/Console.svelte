@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { session, type ConsoleLine } from '../../lib/state/session.svelte';
   import { ui } from '../../lib/state/ui.svelte';
   import { sanitizeHtml } from './sanitize';
@@ -24,6 +24,7 @@
   let draftBeforeHistory = '';
 
   let listEl = $state<HTMLDivElement | null>(null);
+  let inputBarEl = $state<HTMLDivElement | null>(null);
   let inputEl = $state<HTMLTextAreaElement | null>(null);
   let programmaticScroll = false;
 
@@ -112,7 +113,7 @@
   }
 
   async function submitInput() {
-    const expr = inputText.trim();
+    const expr = (inputEl?.value ?? inputText).trim();
     if (!expr) return;
     if (history[history.length - 1] !== expr) {
       history = [...history.slice(-(MAX_HISTORY - 1)), expr];
@@ -121,6 +122,7 @@
     historyIdx = -1;
     draftBeforeHistory = '';
     inputText = '';
+    if (inputEl) inputEl.value = '';
     await tick();
     resizeTextarea();
     autoScroll = true;
@@ -128,7 +130,7 @@
   }
 
   function onInputKeydown(e: KeyboardEvent) {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if ((e.key === 'Enter' || e.keyCode === 13) && !e.shiftKey) {
       e.preventDefault();
       submitInput();
       return;
@@ -183,32 +185,1029 @@
     return cached;
   }
 
+  function navigateRoomHref(href: string): boolean {
+    const match = href.match(/^#!?\/(?:room|map2?)\/(?:([^/]+)\/)?([WE]\d+[NS]\d+)/i);
+    if (!match) return false;
+    const [, linkShard, roomName] = match;
+    if (linkShard && session.shards.some((s) => s.name === linkShard) && session.shard !== linkShard) {
+      session.setShard(linkShard);
+    }
+    ui.page = 'world';
+    ui.world?.goToRoom(roomName.toUpperCase(), { roomPx: 800 });
+    return true;
+  }
+
+  function isOwnProxyUrl(url: string): boolean {
+    return (
+      url.startsWith('sproxy://') ||
+      url.includes('sproxy.localhost') ||
+      url.startsWith('/__proxy/') ||
+      url.includes('/__proxy/')
+    );
+  }
+
+  function isConsoleApiUrl(url: string): boolean {
+    if (!url || isOwnProxyUrl(url)) return false;
+    return /(?:^|\/)api\/user\/console(?:\?|$)/i.test(url) || /(?:^|\/)user\/console(?:\?|$)/i.test(url);
+  }
+
+  function extractConsolePayload(body: any): { expression: string; shard?: string } | null {
+    if (!body) return null;
+    if (typeof body === 'string') {
+      const trimmed = body.trim();
+      if (!trimmed) return null;
+      if (trimmed.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(trimmed);
+          if (parsed && typeof parsed.expression === 'string') {
+            return {
+              expression: parsed.expression,
+              shard: typeof parsed.shard === 'string' && parsed.shard ? parsed.shard : undefined,
+            };
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      if (trimmed.includes('expression=')) {
+        try {
+          const params = new URLSearchParams(trimmed);
+          const expr = params.get('expression');
+          const shard = params.get('shard') || undefined;
+          if (expr) return { expression: expr, shard };
+        } catch {
+          /* ignore */
+        }
+      }
+      return null;
+    }
+    if (body instanceof URLSearchParams) {
+      const expr = body.get('expression');
+      const shard = body.get('shard') || undefined;
+      return expr ? { expression: expr, shard } : null;
+    }
+    if (typeof FormData !== 'undefined' && body instanceof FormData) {
+      const expr = body.get('expression');
+      const shard = body.get('shard');
+      return typeof expr === 'string' && expr
+        ? { expression: expr, shard: typeof shard === 'string' && shard ? shard : undefined }
+        : null;
+    }
+    if (typeof body === 'object' && typeof body.expression === 'string') {
+      return {
+        expression: body.expression,
+        shard: typeof body.shard === 'string' && body.shard ? body.shard : undefined,
+      };
+    }
+    return null;
+  }
+
+  function makeAngularPromise<T>(p: Promise<T>): Promise<T> & { success: (fn: (d: any) => void) => any; error: (fn: (e: any) => void) => any } {
+    const wrapped = p as any;
+    wrapped.success = (fn: (d: any) => void) => {
+      p.then((res: any) => fn(res?.data ?? res));
+      return wrapped;
+    };
+    wrapped.error = (fn: (e: any) => void) => {
+      p.catch((err) => fn(err));
+      return wrapped;
+    };
+    return wrapped;
+  }
+
+  function stripApiPrefix(path: string): string {
+    return path.replace(/^https?:\/\/[^/]+/i, '').replace(/^\/?api\//i, '').replace(/^\//, '');
+  }
+
+  /**
+   * Persistent official-Screeps-compatible Angular / jQuery / Ace / Console runtime bridge
+   * for interactive console HTML dashboards, preset buttons, forms, and selects.
+   */
+  function createAngularBridge() {
+    let commandVal = '';
+
+    const aceEditor = {
+      setValue(v: string) {
+        consoleState.command = String(v ?? '');
+      },
+      getValue() {
+        return commandVal || inputEl?.value || inputText;
+      },
+      focus() {
+        inputEl?.focus();
+      },
+      navigateLineEnd() {},
+      session: {
+        setValue(v: string) {
+          consoleState.command = String(v ?? '');
+        },
+        getValue() {
+          return commandVal || inputEl?.value || inputText;
+        },
+      },
+    };
+
+    const consoleState = {
+      get command() {
+        return commandVal || inputEl?.value || inputText;
+      },
+      set command(v: string) {
+        commandVal = String(v ?? '');
+        inputText = commandVal;
+        if (inputEl) inputEl.value = commandVal;
+        tick().then(() => {
+          resizeTextarea();
+        });
+      },
+      sendCommand(expr?: string, shardOrUserId?: string) {
+        const cmd = expr !== undefined ? String(expr) : commandVal || inputEl?.value || inputText;
+        if (cmd && cmd.trim()) {
+          // Official Console.sendCommand(expr, userId) passes userId as 2nd arg; only forward explicit shard names
+          const explicitShard =
+            shardOrUserId && session.shards.some((s) => s.name === shardOrUserId)
+              ? shardOrUserId
+              : undefined;
+          autoScroll = true;
+          void session.execConsole(cmd, explicitShard);
+          commandVal = '';
+          if (expr === undefined) {
+            inputText = '';
+            if (inputEl) inputEl.value = '';
+            tick().then(() => resizeTextarea());
+          }
+        }
+      },
+      keydown(t: any) {
+        if (t && (t.keyCode === 13 || t.key === 'Enter')) {
+          consoleState.sendCommand();
+          if (t.editor?.setValue) t.editor.setValue('');
+        }
+      },
+      getMessages() {
+        return session.consoleLines;
+      },
+      clear() {
+        session.clearConsole();
+      },
+      isEnabled() {
+        return true;
+      },
+      ace: aceEditor,
+    };
+
+    const gameService = {
+      get player() {
+        return session.userId;
+      },
+      get shard() {
+        return session.shard;
+      },
+      get room() {
+        return ui.selectedRoom || ui.cameraRoom;
+      },
+    };
+
+    const authService = {
+      get Me() {
+        return session.user ?? (session.userId ? { _id: session.userId, username: '' } : null);
+      },
+      get token() {
+        return session.api?.token ?? '';
+      },
+    };
+
+    const scopeObj: Record<string, any> = {
+      Console: consoleState,
+      sendCommand: (expr?: string, shard?: string) => consoleState.sendCommand(expr, shard),
+      Game: gameService,
+      Auth: authService,
+      Room: {
+        get roomName() {
+          return ui.selectedRoom || ui.cameraRoom;
+        },
+      },
+      $apply(fn?: () => void) {
+        if (typeof fn === 'function') fn();
+      },
+      $evalAsync(fn?: () => void) {
+        if (typeof fn === 'function') fn();
+      },
+      $digest() {},
+      $broadcast() {},
+      $watch() {
+        return () => {};
+      },
+    };
+
+    const apiPost = (path: string, body?: any) => {
+      const urlStr = String(path || '');
+      const payload = extractConsolePayload(body);
+      if (urlStr.includes('console') && payload) {
+        autoScroll = true;
+        void session.execConsole(payload.expression, payload.shard);
+        return makeAngularPromise(Promise.resolve({ ok: 1, status: 200, data: { ok: 1 } }));
+      }
+      const cleanPath = stripApiPrefix(urlStr);
+      return makeAngularPromise(session.api?.post(cleanPath, body) ?? Promise.resolve({}));
+    };
+
+    const apiGet = (path: string, query?: any) => {
+      const cleanPath = stripApiPrefix(String(path || ''));
+      const params = query && typeof query === 'object' && 'params' in query ? query.params : query;
+      return makeAngularPromise(session.api?.get(cleanPath, params) ?? Promise.resolve({}));
+    };
+
+    const httpFn: any = (config: any) => {
+      const method = String(config?.method || 'GET').toUpperCase();
+      const url = String(config?.url || '');
+      if (method === 'POST' || method === 'PUT') {
+        return apiPost(url, config?.data ?? config?.body);
+      }
+      return apiGet(url, config?.params);
+    };
+    httpFn.post = apiPost;
+    httpFn.get = apiGet;
+
+    const injectorObj: Record<string, any> = {
+      get(serviceName: string) {
+        switch (serviceName) {
+          case 'Console':
+            return {
+              sendCommand: (expr: string, userId?: string) => consoleState.sendCommand(expr, userId),
+              messages: session.consoleLines,
+              enabled: true,
+            };
+          case 'Api':
+            return { post: apiPost, get: apiGet };
+          case '$http':
+            return httpFn;
+          case 'Connection':
+            return {
+              sendConsoleCommand: (expr: string, userId?: string) => consoleState.sendCommand(expr, userId),
+              sendCommand: (expr: string, userId?: string) => consoleState.sendCommand(expr, userId),
+            };
+          case 'Auth':
+            return authService;
+          case 'Game':
+            return gameService;
+          case '$routeParams':
+            return {
+              get shard() {
+                return session.shard;
+              },
+              get room() {
+                return ui.selectedRoom || ui.cameraRoom;
+              },
+            };
+          case '$location':
+            return {
+              hash(h?: string) {
+                if (h) navigateRoomHref(h.startsWith('#') ? h : `#${h}`);
+                return window.location.hash;
+              },
+              path(p?: string) {
+                if (p) navigateRoomHref(`#!${p.startsWith('/') ? p : '/' + p}`);
+                return window.location.pathname;
+              },
+              url(u?: string) {
+                if (u) navigateRoomHref(u.startsWith('#') ? u : `#!${u}`);
+                return window.location.pathname + window.location.hash;
+              },
+            };
+          case '$timeout':
+            return (fn: () => void, ms = 0) => setTimeout(fn, ms);
+          case 'LocalStorage':
+            return {
+              get(k: string, def?: any) {
+                try {
+                  const raw = localStorage.getItem(k);
+                  return raw !== null ? JSON.parse(raw) : def;
+                } catch {
+                  return def;
+                }
+              },
+              put(k: string, v: any) {
+                try {
+                  localStorage.setItem(k, JSON.stringify(v));
+                } catch {
+                  /* ignore */
+                }
+              },
+            };
+          case '$rootScope':
+            return scopeObj;
+          default:
+            return scopeObj;
+        }
+      },
+      invoke(fnOrArr: any) {
+        if (Array.isArray(fnOrArr)) {
+          const fn = fnOrArr[fnOrArr.length - 1];
+          const deps = fnOrArr.slice(0, -1).map((name: string) => injectorObj.get(name));
+          return typeof fn === 'function' ? fn(...deps) : undefined;
+        }
+        return typeof fnOrArr === 'function' ? fnOrArr() : undefined;
+      },
+    };
+
+    function resolveEls(target: any, context?: Document | Element): HTMLElement[] {
+      if (!target) return [];
+      if (target instanceof HTMLElement) return [target];
+      if (target instanceof SVGElement) return [target as unknown as HTMLElement];
+      if (target === document || target === window) return document.body ? [document.body] : [];
+      if (typeof target === 'string') {
+        const trimmed = target.trim();
+        if (!trimmed) return [];
+        if (trimmed.startsWith('<')) {
+          const tpl = document.createElement('template');
+          tpl.innerHTML = trimmed;
+          return Array.from(tpl.content.children) as HTMLElement[];
+        }
+        try {
+          return Array.from((context || document).querySelectorAll(trimmed)) as HTMLElement[];
+        } catch {
+          return [];
+        }
+      }
+      if (Array.isArray(target) || (typeof target === 'object' && typeof target.length === 'number')) {
+        const out: HTMLElement[] = [];
+        for (let i = 0; i < target.length; i++) {
+          const item = target[i];
+          if (item instanceof HTMLElement || item instanceof SVGElement) {
+            out.push(item as HTMLElement);
+          }
+        }
+        return out;
+      }
+      return [];
+    }
+
+    function wrapElements(target: any, context?: Document | Element): any {
+      if (typeof target === 'function') {
+        queueMicrotask(() => target(jq));
+        return wrapElements(document);
+      }
+      const els = resolveEls(target, context);
+      const first = els[0] ?? null;
+
+      const wrapper: Record<string | number | symbol, any> = {
+        length: els.length,
+        [Symbol.iterator]: () => els[Symbol.iterator](),
+        injector: () => injectorObj,
+        scope: () => scopeObj,
+        isolateScope: () => scopeObj,
+        controller: () => consoleState,
+        get: (idx?: number) => (idx === undefined ? els.slice() : els[idx < 0 ? els.length + idx : idx]),
+        toArray: () => els.slice(),
+        eq: (idx: number) => wrapElements(els[idx < 0 ? els.length + idx : idx] ?? null),
+        first: () => wrapElements(els[0] ?? null),
+        last: () => wrapElements(els[els.length - 1] ?? null),
+        find: (sel: string) => {
+          const found: HTMLElement[] = [];
+          for (const el of els) {
+            try {
+              for (const match of el.querySelectorAll(sel)) {
+                if (!found.includes(match as HTMLElement)) found.push(match as HTMLElement);
+              }
+            } catch {
+              /* ignore */
+            }
+          }
+          return wrapElements(found);
+        },
+        filter: (sel: string | ((idx: number, el: HTMLElement) => boolean)) => {
+          if (typeof sel === 'function') {
+            return wrapElements(els.filter((el, i) => sel.call(el, i, el)));
+          }
+          return wrapElements(
+            els.filter((el) => {
+              try {
+                return el.matches(sel);
+              } catch {
+                return false;
+              }
+            }),
+          );
+        },
+        closest: (sel: string) => {
+          const found: HTMLElement[] = [];
+          for (const el of els) {
+            try {
+              const m = el.closest(sel) as HTMLElement | null;
+              if (m && !found.includes(m)) found.push(m);
+            } catch {
+              /* ignore */
+            }
+          }
+          return wrapElements(found);
+        },
+        parent: () => wrapElements(els.map((el) => el.parentElement).filter(Boolean)),
+        children: (sel?: string) => {
+          const kids: HTMLElement[] = [];
+          for (const el of els) {
+            for (const c of Array.from(el.children) as HTMLElement[]) {
+              if (!sel || c.matches(sel)) kids.push(c);
+            }
+          }
+          return wrapElements(kids);
+        },
+        siblings: (sel?: string) => {
+          const sibs: HTMLElement[] = [];
+          for (const el of els) {
+            const p = el.parentElement;
+            if (!p) continue;
+            for (const c of Array.from(p.children) as HTMLElement[]) {
+              if (c !== el && (!sel || c.matches(sel)) && !sibs.includes(c)) sibs.push(c);
+            }
+          }
+          return wrapElements(sibs);
+        },
+        next: (sel?: string) =>
+          wrapElements(
+            els
+              .map((el) => el.nextElementSibling as HTMLElement | null)
+              .filter((el): el is HTMLElement => !!el && (!sel || el.matches(sel))),
+          ),
+        prev: (sel?: string) =>
+          wrapElements(
+            els
+              .map((el) => el.previousElementSibling as HTMLElement | null)
+              .filter((el): el is HTMLElement => !!el && (!sel || el.matches(sel))),
+          ),
+        each(fn: (idx: number, el: HTMLElement) => any) {
+          for (let i = 0; i < els.length; i++) {
+            if (fn.call(els[i], i, els[i]) === false) break;
+          }
+          return wrapper;
+        },
+        map(fn: (idx: number, el: HTMLElement) => any) {
+          return els.map((el, i) => fn.call(el, i, el));
+        },
+        is(sel: string) {
+          if (!first) return false;
+          if (sel === ':checked') return Boolean((first as HTMLInputElement).checked);
+          if (sel === ':visible') return first.offsetParent !== null;
+          if (sel === ':hidden') return first.offsetParent === null;
+          try {
+            return first.matches(sel);
+          } catch {
+            return false;
+          }
+        },
+        val(v?: any) {
+          if (v === undefined) {
+            if (first && 'value' in first) return (first as HTMLInputElement).value;
+            return consoleState.command;
+          }
+          const str = String(v ?? '');
+          for (const el of els) {
+            if ('value' in el) (el as HTMLInputElement).value = str;
+            if (el.classList.contains('console-input') || el === inputEl || el === inputBarEl) {
+              consoleState.command = str;
+            }
+          }
+          if (els.length === 0) consoleState.command = str;
+          return wrapper;
+        },
+        text(v?: any) {
+          if (v === undefined) return first?.textContent ?? '';
+          const str = String(v ?? '');
+          for (const el of els) el.textContent = str;
+          return wrapper;
+        },
+        html(v?: any) {
+          if (v === undefined) return first?.innerHTML ?? '';
+          const str = String(v ?? '');
+          for (const el of els) el.innerHTML = str;
+          return wrapper;
+        },
+        attr(k: string | Record<string, any>, v?: any) {
+          if (typeof k === 'object' && k !== null) {
+            for (const [ak, av] of Object.entries(k)) {
+              for (const el of els) el.setAttribute(ak, String(av));
+            }
+            return wrapper;
+          }
+          if (v === undefined) return first?.getAttribute(k) ?? undefined;
+          for (const el of els) el.setAttribute(k, String(v));
+          return wrapper;
+        },
+        removeAttr(k: string) {
+          for (const el of els) el.removeAttribute(k);
+          return wrapper;
+        },
+        prop(k: string, v?: any) {
+          if (v === undefined) return first ? (first as any)[k] : undefined;
+          for (const el of els) (el as any)[k] = v;
+          return wrapper;
+        },
+        data(k?: string, v?: any) {
+          if (!first) return v === undefined ? undefined : wrapper;
+          if (k === undefined) return { ...first.dataset };
+          const camel = k.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+          if (v === undefined) return first.dataset[camel];
+          for (const el of els) el.dataset[camel] = String(v);
+          return wrapper;
+        },
+        css(k: string | Record<string, any>, v?: any) {
+          if (typeof k === 'object' && k !== null) {
+            for (const [ck, cv] of Object.entries(k)) {
+              for (const el of els) (el.style as any)[ck] = String(cv);
+            }
+            return wrapper;
+          }
+          if (v === undefined) return first ? getComputedStyle(first).getPropertyValue(k) : '';
+          for (const el of els) {
+            if (k.includes('-')) el.style.setProperty(k, String(v));
+            else (el.style as any)[k] = String(v);
+          }
+          return wrapper;
+        },
+        addClass(c: string) {
+          const classes = String(c).split(/\s+/).filter(Boolean);
+          for (const el of els) el.classList.add(...classes);
+          return wrapper;
+        },
+        removeClass(c: string) {
+          const classes = String(c).split(/\s+/).filter(Boolean);
+          for (const el of els) el.classList.remove(...classes);
+          return wrapper;
+        },
+        toggleClass(c: string, force?: boolean) {
+          const classes = String(c).split(/\s+/).filter(Boolean);
+          for (const el of els) {
+            for (const cls of classes) el.classList.toggle(cls, force);
+          }
+          return wrapper;
+        },
+        hasClass(c: string) {
+          return first ? first.classList.contains(c) : false;
+        },
+        show() {
+          for (const el of els) el.style.display = '';
+          return wrapper;
+        },
+        hide() {
+          for (const el of els) el.style.display = 'none';
+          return wrapper;
+        },
+        toggle(show?: boolean) {
+          for (const el of els) {
+            const shouldShow = show !== undefined ? show : getComputedStyle(el).display === 'none';
+            el.style.display = shouldShow ? '' : 'none';
+          }
+          return wrapper;
+        },
+        empty() {
+          for (const el of els) el.innerHTML = '';
+          return wrapper;
+        },
+        remove() {
+          for (const el of els) el.remove();
+          return wrapper;
+        },
+        append(content: any) {
+          for (const el of els) {
+            if (typeof content === 'string') el.insertAdjacentHTML('beforeend', content);
+            else if (content instanceof Node) el.appendChild(content);
+            else if (content?.[0] instanceof Node) el.appendChild(content[0]);
+          }
+          return wrapper;
+        },
+        prepend(content: any) {
+          for (const el of els) {
+            if (typeof content === 'string') el.insertAdjacentHTML('afterbegin', content);
+            else if (content instanceof Node) el.insertBefore(content, el.firstChild);
+            else if (content?.[0] instanceof Node) el.insertBefore(content[0], el.firstChild);
+          }
+          return wrapper;
+        },
+        on(events: string, selOrFn: any, fn?: any) {
+          const evNames = String(events).split(/\s+/).filter(Boolean);
+          for (const el of els) {
+            for (const ev of evNames) {
+              if (typeof selOrFn === 'string' && typeof fn === 'function') {
+                el.addEventListener(ev, (e: Event) => {
+                  const matched = (e.target as HTMLElement | null)?.closest(selOrFn);
+                  if (matched && el.contains(matched)) fn.call(matched, e);
+                });
+              } else if (typeof selOrFn === 'function') {
+                el.addEventListener(ev, selOrFn);
+              }
+            }
+          }
+          return wrapper;
+        },
+        off(events: string, fn?: any) {
+          if (typeof fn !== 'function') return wrapper;
+          const evNames = String(events).split(/\s+/).filter(Boolean);
+          for (const el of els) {
+            for (const ev of evNames) el.removeEventListener(ev, fn);
+          }
+          return wrapper;
+        },
+        click(fn?: any) {
+          if (typeof fn === 'function') return wrapper.on('click', fn);
+          for (const el of els) el.click();
+          return wrapper;
+        },
+        change(fn?: any) {
+          if (typeof fn === 'function') return wrapper.on('change', fn);
+          for (const el of els) el.dispatchEvent(new Event('change', { bubbles: true }));
+          return wrapper;
+        },
+        submit(fn?: any) {
+          if (typeof fn === 'function') return wrapper.on('submit', fn);
+          for (const el of els) el.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          return wrapper;
+        },
+        focus() {
+          first?.focus();
+          return wrapper;
+        },
+        blur() {
+          first?.blur();
+          return wrapper;
+        },
+        serializeArray() {
+          if (!first) return [];
+          const form = first.tagName === 'FORM' ? (first as HTMLFormElement) : first.closest('form');
+          if (!form) return [];
+          const out: { name: string; value: string }[] = [];
+          const fd = new FormData(form);
+          fd.forEach((v, k) => out.push({ name: k, value: String(v) }));
+          return out;
+        },
+        serialize() {
+          return wrapper
+            .serializeArray()
+            .map((p: { name: string; value: string }) => `${encodeURIComponent(p.name)}=${encodeURIComponent(p.value)}`)
+            .join('&');
+        },
+        trigger(ev: any) {
+          const name = typeof ev === 'string' ? ev : ev?.type;
+          const isConsoleEl =
+            !first ||
+            first === inputEl ||
+            first === inputBarEl ||
+            first.classList.contains('console-input') ||
+            first.classList.contains('ace_text-input') ||
+            first.classList.contains('console');
+          if (isConsoleEl && (name === 'submit' || (name === 'keydown' && (!ev?.keyCode || ev.keyCode === 13))) && consoleState.command) {
+            consoleState.sendCommand();
+            return wrapper;
+          }
+          if (name) {
+            const domEv = ev instanceof Event ? ev : new Event(name, { bubbles: true, cancelable: true });
+            for (const el of els) el.dispatchEvent(domEv);
+          }
+          return wrapper;
+        },
+        triggerHandler(ev: any) {
+          return wrapper.trigger(ev);
+        },
+      };
+
+      for (let i = 0; i < els.length; i++) {
+        wrapper[i] = els[i];
+      }
+      return wrapper;
+    }
+
+    const angular = { element: wrapElements };
+    const jq: any = (sel: any, ctx?: Document | Element) => wrapElements(sel, ctx);
+    jq.post = (url: string, data?: any) => apiPost(url, data);
+    jq.get = (url: string, data?: any) => apiGet(url, data);
+    jq.ajax = (opts: any) => httpFn(opts);
+    jq.each = (obj: any, fn: (k: any, v: any) => any) => {
+      if (!obj) return obj;
+      if (Array.isArray(obj) || typeof obj.length === 'number') {
+        for (let i = 0; i < obj.length; i++) {
+          if (fn.call(obj[i], i, obj[i]) === false) break;
+        }
+      } else {
+        for (const k of Object.keys(obj)) {
+          if (fn.call(obj[k], k, obj[k]) === false) break;
+        }
+      }
+      return obj;
+    };
+    jq.extend = Object.assign;
+    jq.isArray = Array.isArray;
+
+    const ace = {
+      edit: () => aceEditor,
+    };
+
+    return {
+      angular,
+      jq,
+      ace,
+      aceEditor,
+      sendCommand: consoleState.sendCommand,
+    };
+  }
+
+  const sharedBridge = createAngularBridge();
+
+  function runConsoleHandler(el: HTMLElement, code: string, event: Event): unknown {
+    try {
+      const fn = new Function(
+        'event',
+        'angular',
+        '$',
+        'jQuery',
+        'ace',
+        'sendCommand',
+        'sendConsoleCommand',
+        '__TAURI__',
+        '__TAURI_INTERNALS__',
+        code,
+      );
+      const res = fn.call(
+        el,
+        event,
+        sharedBridge.angular,
+        sharedBridge.jq,
+        sharedBridge.jq,
+        sharedBridge.ace,
+        sharedBridge.sendCommand,
+        sharedBridge.sendCommand,
+        undefined,
+        undefined,
+      );
+      if (res === false) {
+        event.preventDefault();
+      }
+      return res;
+    } catch (err) {
+      console.warn('[console] failed to run HTML handler:', err, code);
+      ui.showToast(`Console button error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      return undefined;
+    }
+  }
+
+  function runConsoleScript(placeholderEl: HTMLElement, code: string) {
+    try {
+      if (code.includes('currentScript')) {
+        const s = document.createElement('script');
+        s.textContent = code;
+        placeholderEl.replaceWith(s);
+      } else {
+        // Indirect eval runs in global scope (attaching `function` / `var` to `window` just like
+        // official Screeps's jQuery `.html()` script execution), while keeping top-level `const`/`let`
+        // scoped to this evaluation so re-printing the same dashboard never throws redeclaration errors.
+        (0, eval)(code);
+      }
+    } catch (err) {
+      console.warn('[console] failed to run HTML script:', err, code);
+      ui.showToast(`Console script error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    }
+  }
+
+  const hydratedEls = new WeakSet<Element>();
+  let bridgeCleanup: (() => void) | null = null;
+
+  function ensureWindowBridge() {
+    if (bridgeCleanup || typeof window === 'undefined') return;
+    const w = window as any;
+    const prevGlobals = {
+      angular: w.angular,
+      $: w.$,
+      jQuery: w.jQuery,
+      ace: w.ace,
+      sendCommand: w.sendCommand,
+      sendConsoleCommand: w.sendConsoleCommand,
+    };
+
+    // Expose official Screeps globals so `<script>`, `<img onerror>`, and dynamic `addEventListener`
+    // callbacks work identically to the official Screeps client.
+    w.angular = sharedBridge.angular;
+    if (!w.$) w.$ = sharedBridge.jq;
+    if (!w.jQuery) w.jQuery = sharedBridge.jq;
+    if (!w.ace) w.ace = sharedBridge.ace;
+    w.sendCommand = sharedBridge.sendCommand;
+    w.sendConsoleCommand = sharedBridge.sendCommand;
+
+    // Intercept relative/same-origin `/api/user/console` fetch & XHR calls from bot HTML dashboards,
+    // without touching our own `sproxy://` / `/__proxy/` API client requests.
+    const origFetch = window.fetch.bind(window);
+    window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (isConsoleApiUrl(url)) {
+        const payload = extractConsolePayload(init?.body);
+        if (payload) {
+          autoScroll = true;
+          void session.execConsole(payload.expression, payload.shard);
+          return Promise.resolve(
+            new Response(JSON.stringify({ ok: 1 }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+      }
+      return origFetch(input, init);
+    }) as typeof window.fetch;
+
+    const xhrMeta = new WeakMap<XMLHttpRequest, { method: string; url: string }>();
+    const origXhrOpen = XMLHttpRequest.prototype.open;
+    const origXhrSend = XMLHttpRequest.prototype.send;
+
+    XMLHttpRequest.prototype.open = function (this: XMLHttpRequest, method: string, url: string | URL, ...rest: any[]) {
+      xhrMeta.set(this, { method: String(method || 'GET').toUpperCase(), url: String(url || '') });
+      return (origXhrOpen as any).call(this, method, url, ...rest);
+    } as typeof XMLHttpRequest.prototype.open;
+
+    XMLHttpRequest.prototype.send = function (this: XMLHttpRequest, body?: Document | XMLHttpRequestBodyInit | null) {
+      const meta = xhrMeta.get(this);
+      if (meta && isConsoleApiUrl(meta.url)) {
+        const payload = extractConsolePayload(body);
+        if (payload) {
+          autoScroll = true;
+          void session.execConsole(payload.expression, payload.shard);
+          const xhr = this;
+          queueMicrotask(() => {
+            try {
+              Object.defineProperty(xhr, 'readyState', { configurable: true, value: 4 });
+              Object.defineProperty(xhr, 'status', { configurable: true, value: 200 });
+              Object.defineProperty(xhr, 'responseText', { configurable: true, value: '{"ok":1}' });
+              Object.defineProperty(xhr, 'response', { configurable: true, value: '{"ok":1}' });
+            } catch {
+              /* ignore */
+            }
+            xhr.onreadystatechange?.(new Event('readystatechange') as any);
+            xhr.onload?.(new ProgressEvent('load') as any);
+            xhr.onloadend?.(new ProgressEvent('loadend') as any);
+          });
+          return;
+        }
+      }
+      return origXhrSend.call(this, body);
+    };
+
+    bridgeCleanup = () => {
+      window.fetch = origFetch;
+      XMLHttpRequest.prototype.open = origXhrOpen;
+      XMLHttpRequest.prototype.send = origXhrSend;
+      w.angular = prevGlobals.angular;
+      w.$ = prevGlobals.$;
+      w.jQuery = prevGlobals.jQuery;
+      w.ace = prevGlobals.ace;
+      w.sendCommand = prevGlobals.sendCommand;
+      w.sendConsoleCommand = prevGlobals.sendConsoleCommand;
+      bridgeCleanup = null;
+    };
+  }
+
+  function hydrateNodeTree(root: HTMLElement) {
+    ensureWindowBridge();
+    const nodes = root.querySelectorAll('[data-screeps-script], [data-screeps-init]');
+    for (const el of nodes) {
+      if (hydratedEls.has(el)) continue;
+      hydratedEls.add(el);
+      const scriptCode = el.getAttribute('data-screeps-script');
+      if (scriptCode) {
+        runConsoleScript(el as HTMLElement, scriptCode);
+        continue;
+      }
+      const initCode = el.getAttribute('data-screeps-init');
+      if (initCode) {
+        runConsoleHandler(el as HTMLElement, initCode, new Event('load'));
+      }
+    }
+  }
+
+  /** Svelte action: runs inline `<script>` & `<img onerror>` / `<svg onload>` init hooks once per mounted row. */
+  function hydrateConsoleRow(node: HTMLElement, _lineId: number) {
+    hydrateNodeTree(node);
+    queueMicrotask(() => {
+      if (node.isConnected) hydrateNodeTree(node);
+    });
+    return {
+      update(_nextLineId: number) {
+        queueMicrotask(() => {
+          if (node.isConnected) hydrateNodeTree(node);
+        });
+      },
+    };
+  }
+
+  onMount(() => {
+    ensureWindowBridge();
+    if (inputBarEl) {
+      (inputBarEl as any).env = { editor: sharedBridge.aceEditor };
+    }
+
+    // `<details ontoggle>` does not bubble, so listen in capture phase on the message list
+    const onToggleCapture = (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      const code = target?.getAttribute?.('data-screeps-ontoggle');
+      if (target && code) runConsoleHandler(target, code, e);
+    };
+    listEl?.addEventListener('toggle', onToggleCapture, true);
+
+    const onHash = () => {
+      if (window.location.hash && navigateRoomHref(window.location.hash)) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+    };
+    window.addEventListener('hashchange', onHash);
+
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      listEl?.removeEventListener('toggle', onToggleCapture, true);
+      bridgeCleanup?.();
+    };
+  });
+
+  function dispatchDelegated(e: Event, attrName: string) {
+    const target = e.target as HTMLElement | null;
+    if (!target || !listEl) return;
+    let cur: HTMLElement | null = target;
+    while (cur && cur !== listEl) {
+      const code = cur.getAttribute(attrName);
+      if (code) {
+        runConsoleHandler(cur, code, e);
+        if (e.cancelBubble) return;
+      }
+      cur = cur.parentElement;
+    }
+  }
+
   function handleMessageClick(e: MouseEvent) {
     const target = e.target as HTMLElement | null;
-    if (!target) return;
-    // Interactive Screeps console button/element extracted from onclick sendCommand(...)
-    const cmdEl = target.closest('[data-screeps-cmd]') as HTMLElement | null;
-    if (cmdEl) {
-      const cmd = cmdEl.getAttribute('data-screeps-cmd');
+    if (!target || !listEl) return;
+
+    let handled = false;
+    let cur: HTMLElement | null = target;
+    while (cur && cur !== listEl) {
+      // 1. Explicit data-screeps-cmd command shortcut
+      const cmd = cur.getAttribute('data-screeps-cmd');
       if (cmd) {
         e.preventDefault();
+        autoScroll = true;
         session.execConsole(cmd);
         return;
       }
+
+      // 2. Inline onclick / href="javascript:..." handler
+      const code = cur.getAttribute('data-screeps-onclick');
+      if (code) {
+        const form = cur.closest('form');
+        const isSubmitBtn =
+          (cur.tagName === 'BUTTON' && cur.getAttribute('type') !== 'button') ||
+          (cur.tagName === 'INPUT' && cur.getAttribute('type') === 'submit');
+        if (cur.tagName === 'A' || (isSubmitBtn && (!form || !form.hasAttribute('data-screeps-onsubmit')))) {
+          e.preventDefault();
+        }
+        runConsoleHandler(cur, code, e);
+        handled = true;
+        if (e.cancelBubble) return;
+      }
+
+      cur = cur.parentElement;
     }
+
+    if (handled) return;
+
+    // 3. Room / map anchor navigation: #!/room/shard0/W3N3, #!/room/W3N3, #/room/..., #!/map/...
     const anchor = target.closest('a') as HTMLAnchorElement | null;
     if (!anchor) return;
     const href = anchor.getAttribute('href') || '';
-    // Support Screeps room/map links: #!/room/shard0/W3N3, #!/room/W3N3, #/room/..., #!/map/...
-    const match = href.match(/^#!?\/(?:room|map2?)\/(?:([^/]+)\/)?([WE]\d+[NS]\d+)/i);
-    if (match) {
+    if (href === '#') {
       e.preventDefault();
-      const [, linkShard, roomName] = match;
-      if (linkShard && session.shards.some((s) => s.name === linkShard) && session.shard !== linkShard) {
-        session.setShard(linkShard);
+      return;
+    }
+    if (navigateRoomHref(href)) {
+      e.preventDefault();
+    }
+  }
+
+  function handleMessageSubmit(e: SubmitEvent) {
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    e.preventDefault();
+    const form = target.closest('form') as HTMLFormElement | null;
+    if (!form) return;
+    const code = form.getAttribute('data-screeps-onsubmit');
+    if (code) {
+      runConsoleHandler(form, code, e);
+      return;
+    }
+    // Fallback: pressing Enter in a form whose submit button owns onclick/cmd
+    const submitBtn = form.querySelector(
+      'button[data-screeps-onclick], button[data-screeps-cmd], input[type="submit"][data-screeps-onclick], input[type="submit"][data-screeps-cmd]',
+    ) as HTMLElement | null;
+    if (submitBtn) {
+      const cmd = submitBtn.getAttribute('data-screeps-cmd');
+      if (cmd) {
+        autoScroll = true;
+        session.execConsole(cmd);
+        return;
       }
-      ui.page = 'world';
-      ui.world?.goToRoom(roomName.toUpperCase(), { roomPx: 800 });
+      const btnCode = submitBtn.getAttribute('data-screeps-onclick');
+      if (btnCode) runConsoleHandler(submitBtn, btnCode, e);
     }
   }
 
@@ -218,7 +1217,7 @@
 </script>
 
 <section class="console">
-  <div class="tools" role="toolbar" aria-label="Console controls">
+  <div class="tools console-controls" role="toolbar" aria-label="Console controls">
     <button
       class="tool-btn"
       onclick={() => session.clearConsole()}
@@ -290,7 +1289,22 @@
   <div class="main">
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="messages" bind:this={listEl} onscroll={onScroll} onclick={handleMessageClick}>
+    <div
+      class="messages console-messages-list"
+      bind:this={listEl}
+      onscroll={onScroll}
+      onclick={handleMessageClick}
+      ondblclick={(e) => dispatchDelegated(e, 'data-screeps-ondblclick')}
+      onsubmit={handleMessageSubmit}
+      onchange={(e) => dispatchDelegated(e, 'data-screeps-onchange')}
+      oninput={(e) => dispatchDelegated(e, 'data-screeps-oninput')}
+      onkeydown={(e) => dispatchDelegated(e, 'data-screeps-onkeydown')}
+      onkeyup={(e) => dispatchDelegated(e, 'data-screeps-onkeyup')}
+      onmousedown={(e) => dispatchDelegated(e, 'data-screeps-onmousedown')}
+      onmouseup={(e) => dispatchDelegated(e, 'data-screeps-onmouseup')}
+      onfocusin={(e) => dispatchDelegated(e, 'data-screeps-onfocus')}
+      onfocusout={(e) => dispatchDelegated(e, 'data-screeps-onblur')}
+    >
       {#if filteredLines.length === 0}
         <div class="empty">
           {#if session.consoleLines.length === 0}
@@ -301,7 +1315,12 @@
         </div>
       {:else}
         {#each filteredLines as line (line.id)}
-          <div class="row kind-{line.kind}">
+          <div
+            class="row console-message kind-{line.kind}"
+            class:console-error={line.kind === 'error'}
+            class:console-in={line.kind === 'result'}
+            class:console-out={line.kind === 'input'}
+          >
             <span class="meta">
               <span class="ts">{formatTime(line.time)}</span>
               {#if line.shard}
@@ -313,21 +1332,24 @@
             {:else if line.kind === 'result'}
               <span class="prefix prefix-out" aria-hidden="true">&lt;</span>
             {/if}
-            <span class="body console-html">
-              {#if usesHtml(line.kind)}
+            {#if usesHtml(line.kind)}
+              <span class="body console-html" use:hydrateConsoleRow={line.id}>
                 {@html renderHtml(line)}
-              {:else}
+              </span>
+            {:else}
+              <span class="body console-html">
                 {line.text}
-              {/if}
-            </span>
+              </span>
+            {/if}
           </div>
         {/each}
       {/if}
     </div>
 
-    <div class="input-bar">
+    <div class="input-bar console-input ace-container ace_editor" bind:this={inputBarEl}>
       <span class="prompt" aria-hidden="true">&gt;</span>
       <textarea
+        class="ace_text-input"
         bind:this={inputEl}
         bind:value={inputText}
         rows="1"
@@ -508,26 +1530,18 @@
     min-height: 1em;
     white-space: pre-wrap;
   }
-  .body :global(table),
-  .body :global(div),
-  .body :global(p),
-  .body :global(ul),
-  .body :global(ol),
-  .body :global(svg),
-  .body :global(details) {
+  .body :global(:where(table, div, p, ul, ol, svg, details, form, section, article, header, footer)) {
     white-space: normal;
   }
-  .body :global(table) {
+  .body :global(:where(table)) {
     border-collapse: collapse;
     margin: 2px 0;
   }
-  .body :global(a) {
+  .body :global(:where(a)) {
     color: var(--link);
     text-decoration: underline;
   }
-  .body :global(button),
-  .body :global(input[type='button']),
-  .body :global(input[type='submit']) {
+  .body :global(:where(button, input[type='button'], input[type='submit'])) {
     background: #3f444a;
     border: 1px solid #555;
     color: #ddd;
@@ -536,12 +1550,10 @@
     font-size: 11px;
     cursor: pointer;
   }
-  .body :global(button:hover),
-  .body :global(input[type='button']:hover) {
+  .body :global(:where(button:hover, input[type='button']:hover, input[type='submit']:hover)) {
     background: #4e555d;
   }
-  .body :global(pre),
-  .body :global(code) {
+  .body :global(:where(pre, code)) {
     font-family: var(--font-mono);
     margin: 0;
     white-space: pre;

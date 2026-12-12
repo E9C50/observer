@@ -13,7 +13,7 @@ import { RoomState } from '../game/RoomState';
 import { terrainRepo, terrainToObjects } from '../game/terrain';
 import { roomOrigin } from '../game/rooms';
 import { session } from '../state/session.svelte';
-import { RoomVisualLayer } from './RoomVisuals';
+import { RoomVisualLayer, type VisualViewport } from './RoomVisuals';
 
 export type DetailStatus = 'loading' | 'live' | 'throttled' | 'error' | 'empty';
 
@@ -41,6 +41,9 @@ export class DetailRoom {
   private hasPendingVisual = false;
   onChange: ((room: DetailRoom) => void) | null = null;
 
+  originX = 0;
+  originY = 0;
+
   constructor(
     public name: string,
     private renderer: MultiRoomRenderer,
@@ -49,6 +52,8 @@ export class DetailRoom {
   ) {
     this.state = new RoomState(name);
     const [ox, oy] = roomOrigin(name);
+    this.originX = ox;
+    this.originY = oy;
     this.visuals.root.position.set(ox, oy);
     this.visuals.root.visible = session.settings.showRoomVisuals;
     visualsParent.addChild(this.visuals.root);
@@ -117,8 +122,10 @@ export class DetailRoom {
     return !!this.world && !this.world.isSpawnComplete;
   }
 
-  get needsVisual(): boolean {
-    return this.hasPendingVisual && session.settings.showRoomVisuals && this.visuals.root.visible;
+  needsVisualUpdate(vp: VisualViewport, zoomSettled: boolean): boolean {
+    if (!session.settings.showRoomVisuals || !this.visuals.root.visible) return false;
+    if (this.hasPendingVisual) return true;
+    return this.visuals.needsResample(vp, this.originX, this.originY, zoomSettled);
   }
 
   needsApply(now: number): boolean {
@@ -147,14 +154,21 @@ export class DetailRoom {
     return true;
   }
 
-  /** Rasterize pending RoomVisual canvas (at most once per room per tick). */
-  stepVisual(): boolean {
-    if (!this.hasPendingVisual) return false;
-    const raw = this.pendingVisual ?? '';
-    this.hasPendingVisual = false;
-    this.pendingVisual = null;
-    this.visuals.set(raw);
-    return true;
+  /** Rasterize pending RoomVisual payload or re-rasterize at sharp viewport resolution. */
+  stepVisual(vp: VisualViewport): boolean {
+    if (this.hasPendingVisual) {
+      const raw = this.pendingVisual ?? '';
+      this.hasPendingVisual = false;
+      this.pendingVisual = null;
+      this.visuals.updateRaw(raw);
+      this.visuals.render(vp, this.originX, this.originY);
+      return true;
+    }
+    if (this.visuals.hasVisuals) {
+      this.visuals.render(vp, this.originX, this.originY);
+      return true;
+    }
+    return false;
   }
 
   private tryReveal(now: number) {
@@ -243,7 +257,8 @@ export class DetailRoom {
     const sinceLast = this.lastUpdateAt ? (now - this.lastUpdateAt) / 1000 : 0;
     this.lastUpdateAt = now;
     let tickDuration = session.tickRate || 1;
-    if (sinceLast > 0) tickDuration = Math.min(Math.max(tickDuration, 0.1), Math.max(sinceLast, 0.1), 3);
+    if (sinceLast > 0) tickDuration = Math.min(Math.max(tickDuration, 0.25), Math.max(sinceLast, 0.25), 3);
+    const effectiveTick = immediate ? Math.max(session.tickRate || 1, 0.5) : tickDuration;
     const objects = this.state.rendererObjects();
     try {
       this.world.applyState(
@@ -252,7 +267,7 @@ export class DetailRoom {
           users: this.state.users,
           gameTime: this.state.gameTime,
         },
-        immediate ? 0 : tickDuration,
+        effectiveTick,
         true,
         spawnBudgetMs,
       );

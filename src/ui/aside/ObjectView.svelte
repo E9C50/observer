@@ -16,13 +16,17 @@
     activateSafeMode,
     changeFlagColor,
     destroyStructure,
+    moveFlag,
     removeConstructionSite,
     removeFlag,
     setNotifyWhenAttacked,
     setRampartPublic,
+    startMoveFlag,
     suicideCreep,
     unclaimController,
   } from '../actions';
+  import { isRoomName } from '../../lib/game/rooms';
+  import type { RoomObject } from '../../lib/game/RoomState';
   import AsideBlock from './AsideBlock.svelte';
   import CreepBody from './CreepBody.svelte';
   import OwnerRow from './OwnerRow.svelte';
@@ -63,38 +67,114 @@
     8: '↖',
   };
 
-  let copied = $state(false);
+  const OBJECT_PRIORITY: Record<string, number> = {
+    creep: 10,
+    powerCreep: 10,
+    energy: 6,
+    tombstone: 5,
+    ruin: 5,
+    constructionSite: 4,
+    rampart: 3,
+    flag: 2,
+    road: 1,
+  };
+
+  let copiedId = $state<string | null>(null);
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
+  let editPosId = $state<string | null>(null);
+  let editRoom = $state('');
+  let editX = $state(25);
+  let editY = $state(25);
 
   $effect(() => {
-    void ui.selectedId;
-    copied = false;
+    void [ui.selectedRoom, ui.selectedX, ui.selectedY, ui.selectedId];
+    copiedId = null;
+    editPosId = null;
   });
+
+  function openEditPos(id: string, room: string, x: number, y: number) {
+    if (editPosId === id) {
+      editPosId = null;
+      return;
+    }
+    editRoom = room;
+    editX = x;
+    editY = y;
+    editPosId = id;
+  }
+
+  async function submitEditPos(obj: Record<string, any>) {
+    const r = editRoom.trim().toUpperCase();
+    if (!isRoomName(r)) {
+      ui.showToast(`Invalid room name: ${editRoom}`, 'error');
+      return;
+    }
+    const x = Math.max(0, Math.min(49, Number(editX) | 0));
+    const y = Math.max(0, Math.min(49, Number(editY) | 0));
+    const ok = await moveFlag(r, x, y, obj.name, obj.color ?? 10, obj.secondaryColor ?? obj.color ?? 10);
+    if (ok) editPosId = null;
+  }
 
   onDestroy(() => {
     if (copyTimer) clearTimeout(copyTimer);
   });
 
-  let inspected = $derived.by(() => {
+  let tileKey = $derived(`${ui.selectedRoom ?? ''}:${ui.selectedX}:${ui.selectedY}`);
+
+  let inspectedItems = $derived.by(() => {
     void ui.roomTick;
     const gtFallback = session.gameTime;
-    if (!ui.selectedRoom || !ui.selectedId) return null;
-    const state = ui.world?.getRoomState(ui.selectedRoom);
-    if (!state) return null;
-    const obj = state.objects.get(ui.selectedId) || state.flags.find((f) => f._id === ui.selectedId) || null;
-    if (!obj) return null;
+    const room = ui.selectedRoom;
+    if (!room) return [];
+    const state = ui.world?.getRoomState(room);
+    if (!state) return [];
+
+    const objs: RoomObject[] = [];
+    const seen = new Set<string>();
+    const pushLive = (id: string) => {
+      if (seen.has(id)) return;
+      const live = state.objects.get(id) || state.flags.find((f) => f._id === id);
+      if (live) {
+        seen.add(id);
+        objs.push(live);
+      }
+    };
+
+    if (ui.selectedX >= 0 && ui.selectedY >= 0) {
+      for (const o of state.objectsAt(ui.selectedX, ui.selectedY)) {
+        pushLive(o._id);
+      }
+    }
+    if (objs.length === 0 && ui.selectedId) {
+      pushLive(ui.selectedId);
+    }
+    if (objs.length === 0) return [];
+
+    objs.sort((a, b) => {
+      const pa = OBJECT_PRIORITY[a.type] ?? 7;
+      const pb = OBJECT_PRIORITY[b.type] ?? 7;
+      if (pa !== pb) return pb - pa;
+      return String(a._id).localeCompare(String(b._id));
+    });
+
     const gameTime = state.gameTime || gtFallback;
-    const store = extractStore(obj);
     const controllerUser = state.controller()?.user || session.userId || '';
-    return { obj, state, room: ui.selectedRoom, gameTime, store, controllerUser };
+    return objs.map((obj) => ({
+      obj,
+      state,
+      room,
+      gameTime,
+      store: extractStore(obj),
+      controllerUser,
+    }));
   });
 
   async function copyId(id: string) {
     try {
       await navigator.clipboard.writeText(id);
-      copied = true;
+      copiedId = id;
       if (copyTimer) clearTimeout(copyTimer);
-      copyTimer = setTimeout(() => (copied = false), 1200);
+      copyTimer = setTimeout(() => (copiedId = null), 1200);
     } catch {
       ui.showToast('Failed to copy ID', 'error');
     }
@@ -158,13 +238,20 @@
   }
 </script>
 
-{#if inspected}
-  {@const { obj, state, room, gameTime, store, controllerUser } = inspected}
+{#each inspectedItems as item (`${tileKey}:${item.obj._id}`)}
+  {@const { obj, state, room, gameTime, store, controllerUser } = item}
   {@const isOwn = !!session.userId && obj.user === session.userId}
   {@const isOwnStructure = isOwn && !NON_STRUCTURE_TYPES.has(obj.type)}
   {@const effects = extractEffects(obj)}
 
-  <AsideBlock id="view" title={objectTypeLabel(obj)} highlight={true} defaultOpen={true}>
+  <AsideBlock
+    id={`view:${obj._id}`}
+    title={objectTypeLabel(obj)}
+    badge={obj.name ? String(obj.name) : ''}
+    highlight={true}
+    defaultOpen={true}
+    persist={false}
+  >
     <div class="object-properties">
       <!-- Official .object-properties-id full-bleed strip -->
       <div class="object-properties-id">
@@ -172,10 +259,10 @@
         <button
           type="button"
           class="copy-btn"
-          title={copied ? 'Copied!' : 'Copy ID'}
+          title={copiedId === obj._id ? 'Copied!' : 'Copy ID'}
           onclick={() => copyId(obj._id)}
         >
-          {#if copied}
+          {#if copiedId === obj._id}
             <svg viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7" fill="none" stroke="#65fd62" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
           {:else}
             <svg viewBox="0 0 16 16"><rect x="5" y="5" width="8" height="9" rx="1" fill="none" stroke="currentColor" stroke-width="1.3" /><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v7A1.5 1.5 0 0 0 3.5 12H5" fill="none" stroke="currentColor" stroke-width="1.3" /></svg>
@@ -512,8 +599,33 @@
 
       <!-- FLAG -->
       {:else if obj.type === 'flag'}
+        {@const isMovingThis = ui.mode === 'moveFlag' && ui.movingFlag?.name === obj.name}
         <div class="prop-line"><span class="label">Name:</span><span class="selectable">{obj.name}</span></div>
-        <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
+        <div class="prop-line pos-line">
+          <span><span class="label">Position:</span>{room} ({obj.x}, {obj.y})</span>
+          <button
+            type="button"
+            class="pos-edit-toggle"
+            title="Enter target coordinates"
+            onclick={() => openEditPos(obj._id, room, obj.x, obj.y)}
+          >
+            {editPosId === obj._id ? '×' : '✎'}
+          </button>
+        </div>
+        {#if editPosId === obj._id}
+          <form
+            class="flag-pos-form"
+            onsubmit={(e) => {
+              e.preventDefault();
+              submitEditPos(obj);
+            }}
+          >
+            <input type="text" class="fp-room" bind:value={editRoom} placeholder="Room" aria-label="Target room" />
+            <input type="number" class="fp-xy" min="0" max="49" bind:value={editX} aria-label="Target X" />
+            <input type="number" class="fp-xy" min="0" max="49" bind:value={editY} aria-label="Target Y" />
+            <button type="submit" class="fp-go">Go</button>
+          </form>
+        {/if}
         <div class="flag-colors">
           <div class="flag-label">Primary color</div>
           <div class="swatches">
@@ -547,6 +659,15 @@
           </div>
         </div>
         <div class="actions">
+          <button
+            type="button"
+            class="aside-btn"
+            class:primary={!isMovingThis}
+            class:active-move={isMovingThis}
+            onclick={() => startMoveFlag(room, { name: obj.name, color: obj.color, secondaryColor: obj.secondaryColor })}
+          >
+            {isMovingThis ? 'Click tile to place (Cancel)' : 'Change position'}
+          </button>
           <button type="button" class="aside-btn primary" onclick={() => watchMemory('flags.', obj.name)}>
             View memory
           </button>
@@ -811,7 +932,7 @@
       {/if}
     </div>
   </AsideBlock>
-{/if}
+{/each}
 
 <style>
   .object-properties {
@@ -919,6 +1040,67 @@
   }
   .flag-colors {
     margin: 6px 0;
+  }
+  .pos-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+  }
+  .pos-edit-toggle {
+    background: transparent;
+    border: none;
+    color: #777;
+    cursor: pointer;
+    padding: 0 3px;
+    font-size: 12px;
+    line-height: 1;
+    border-radius: 2px;
+  }
+  .pos-edit-toggle:hover {
+    color: #ddd;
+    background: rgba(255, 255, 255, 0.08);
+  }
+  .flag-pos-form {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    margin: 4px 0 6px;
+  }
+  .flag-pos-form input {
+    padding: 2px 4px;
+    font-size: 11px;
+    background: #222;
+    color: #ddd;
+    border: 1px solid #444;
+    border-radius: 2px;
+  }
+  .flag-pos-form .fp-room {
+    width: 62px;
+    text-transform: uppercase;
+  }
+  .flag-pos-form .fp-xy {
+    width: 38px;
+    text-align: center;
+  }
+  .flag-pos-form .fp-go {
+    padding: 2px 6px;
+    border: none;
+    border-radius: 2px;
+    background: #3f51b5;
+    color: #fff;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .flag-pos-form .fp-go:hover {
+    background: #4d5ec1;
+  }
+  .aside-btn.active-move {
+    background: #3f51b5;
+    color: #fff;
+  }
+  .aside-btn.active-move:hover {
+    background: #4d5ec1;
   }
   .flag-label {
     font-size: 11px;

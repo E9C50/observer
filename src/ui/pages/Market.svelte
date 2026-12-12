@@ -1,6 +1,6 @@
 <script lang="ts">
   import { session } from '../../lib/state/session.svelte';
-  import { resourceColor, fmtNum, fmtShort, fmtDate } from '../../lib/game/format';
+  import { resourceColor, resourceTier, fmtNum, fmtShort, fmtDate } from '../../lib/game/format';
   import PageBar from './PageBar.svelte';
   import { fmtPrice, fmtCredits, jumpToRoom, RESOURCE_LABELS, resourceSortRank } from './helpers';
 
@@ -116,7 +116,8 @@
     if (!q) return sorted;
     return sorted.filter((r) => {
       const lbl = (RESOURCE_LABELS[r._id] || '').toLowerCase();
-      return r._id.toLowerCase().includes(q) || lbl.includes(q);
+      const tier = (resourceTier(r._id) || '').toLowerCase();
+      return r._id.toLowerCase().includes(q) || lbl.includes(q) || (tier && tier === q);
     });
   });
 
@@ -365,6 +366,7 @@
             </div>
           {:else}
             {#each filteredIndex as item (item._id)}
+              {@const tier = resourceTier(item._id)}
               <button
                 class="res-item"
                 class:active={selectedResource === item._id}
@@ -372,7 +374,12 @@
               >
                 <span class="res-dot" style="background: {resourceColor(item._id)}"></span>
                 <span class="res-text">
-                  <span class="res-code">{item._id}</span>
+                  <span class="res-code">
+                    {item._id}
+                    {#if tier}
+                      <span class="res-tier tier-{tier.toLowerCase()}">{tier}</span>
+                    {/if}
+                  </span>
                   {#if RESOURCE_LABELS[item._id]}
                     <span class="res-name">{RESOURCE_LABELS[item._id]}</span>
                   {/if}
@@ -1009,9 +1016,32 @@
     flex-direction: column;
   }
   .res-code {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     font-family: var(--font-mono);
     font-size: 12px;
     font-weight: 600;
+  }
+  .res-tier {
+    font-family: var(--font);
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 1;
+    padding: 1px 4px;
+    border-radius: 2px;
+  }
+  .res-tier.tier-t3 {
+    background: rgba(255, 123, 123, 0.2);
+    color: #ff9e9e;
+  }
+  .res-tier.tier-t2 {
+    background: rgba(121, 134, 203, 0.22);
+    color: #9fa8da;
+  }
+  .res-tier.tier-t1 {
+    background: rgba(255, 255, 255, 0.08);
+    color: #999;
   }
   .res-name {
     font-size: 10px;

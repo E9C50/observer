@@ -207,11 +207,12 @@ class SessionState {
     this.consoleLines = [];
   }
 
-  async execConsole(expression: string) {
+  async execConsole(expression: string, shard?: string) {
     if (!this.api) return;
-    this.pushConsole('input', expression);
+    const targetShard = shard ?? this.shard ?? undefined;
+    this.pushConsole('input', expression, targetShard ?? this.shard);
     try {
-      await this.api.console(expression, this.shard ?? undefined);
+      await this.api.console(expression, targetShard);
     } catch (e: any) {
       this.pushConsole('error', String(e?.message || e));
     }
