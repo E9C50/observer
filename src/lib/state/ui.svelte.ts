@@ -25,6 +25,10 @@ class UiState {
   selectedX = $state(-1);
   selectedY = $state(-1);
   selectedId = $state<string | null>(null);
+  /** all object IDs selected on the clicked tile (tracked by ID so moving creeps stay visible) */
+  selectedIds = $state<string[]>([]);
+  /** increments on every explicit user selection to reset default-open card state */
+  selectionSeq = $state(0);
   /** objects at the selected tile (snapshot refreshed on room updates) */
   tileObjects = $state<RoomObject[]>([]);
   /** bumps whenever a detailed room receives an update (used to refresh panels) */

@@ -621,6 +621,28 @@ export class WorldView {
     return this.details.get(room)?.state ?? null;
   }
 
+  /**
+   * Look up a live object (or flag) by ID, checking `preferredRoom` first and falling back
+   * across all live detailed rooms so moving creeps remain tracked even across room borders.
+   */
+  findObjectById(id: string, preferredRoom?: string | null) {
+    const check = (d: DetailRoom | undefined) => {
+      if (!d) return null;
+      const obj = d.state.objects.get(id) || d.state.flags.find((f) => f._id === id);
+      return obj ? { room: d.name, state: d.state, obj, detail: d } : null;
+    };
+    if (preferredRoom) {
+      const hit = check(this.details.get(preferredRoom));
+      if (hit) return hit;
+    }
+    for (const d of this.details.values()) {
+      if (d.name === preferredRoom) continue;
+      const hit = check(d);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
   getRoomStats(room: string) {
     return this.map.getRoomStats(room);
   }
@@ -668,27 +690,31 @@ export class WorldView {
         g.lineStyle(1.5 * px, 0xffffff, 0.35).drawRect(ox, oy, ROOM_SIZE, ROOM_SIZE).lineStyle(0);
       }
     }
-    // selected object follows its rendered (animated) position
-    if (this.selectedId && this.selectedRoom) {
-      const d = this.details.get(this.selectedRoom);
-      const go = d?.world?.gameObjects?.[this.selectedId];
-      const st = d?.state.objects.get(this.selectedId) || d?.state.flags.find((f) => f._id === this.selectedId);
-      if (d?.world && (go || st)) {
-        const root = d.world.stage;
-        let x: number, y: number;
-        if (go && go.rootContainer && !go.rootContainer.destroyed) {
-          x = root.x + go.rootContainer.x;
-          y = root.y + go.rootContainer.y;
-        } else {
-          const [ox, oy] = roomOrigin(this.selectedRoom);
-          x = ox + (st!.x + 0.5) * CELL_SIZE;
-          y = oy + (st!.y + 0.5) * CELL_SIZE;
+    // selected object follows its rendered (animated) position, even across live room borders
+    if (this.selectedId) {
+      const found = this.findObjectById(this.selectedId, this.selectedRoom);
+      if (found) {
+        if (found.room !== this.selectedRoom) this.selectedRoom = found.room;
+        const d = found.detail;
+        const go = d.world?.gameObjects?.[this.selectedId];
+        const st = found.obj;
+        if (d.world) {
+          const root = d.world.stage;
+          let x: number, y: number;
+          if (go && go.rootContainer && !go.rootContainer.destroyed) {
+            x = root.x + go.rootContainer.x;
+            y = root.y + go.rootContainer.y;
+          } else {
+            const [ox, oy] = roomOrigin(found.room);
+            x = ox + (st.x + 0.5) * CELL_SIZE;
+            y = oy + (st.y + 0.5) * CELL_SIZE;
+          }
+          const r = CELL_SIZE * 0.75;
+          const t = performance.now() / 1000;
+          g.lineStyle(Math.max(2 * px, 6), 0xffffff, 0.55 + 0.25 * Math.sin(t * 4));
+          g.drawCircle(x, y, r);
+          g.lineStyle(0);
         }
-        const r = CELL_SIZE * 0.75;
-        const t = performance.now() / 1000;
-        g.lineStyle(Math.max(2 * px, 6), 0xffffff, 0.55 + 0.25 * Math.sin(t * 4));
-        g.drawCircle(x, y, r);
-        g.lineStyle(0);
       }
     }
   }

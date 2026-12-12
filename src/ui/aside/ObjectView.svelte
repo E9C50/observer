@@ -87,7 +87,7 @@
   let editY = $state(25);
 
   $effect(() => {
-    void [ui.selectedRoom, ui.selectedX, ui.selectedY, ui.selectedId];
+    void ui.selectionSeq;
     copiedId = null;
     editPosId = null;
   });
@@ -119,54 +119,46 @@
     if (copyTimer) clearTimeout(copyTimer);
   });
 
-  let tileKey = $derived(`${ui.selectedRoom ?? ''}:${ui.selectedX}:${ui.selectedY}`);
-
   let inspectedItems = $derived.by(() => {
     void ui.roomTick;
     const gtFallback = session.gameTime;
-    const room = ui.selectedRoom;
-    if (!room) return [];
-    const state = ui.world?.getRoomState(room);
-    if (!state) return [];
+    const world = ui.world;
+    if (!world) return [];
 
-    const objs: RoomObject[] = [];
+    const ids = ui.selectedIds.length > 0 ? ui.selectedIds : ui.selectedId ? [ui.selectedId] : [];
+    if (ids.length === 0) return [];
+
+    const entries: { obj: RoomObject; state: any; room: string }[] = [];
     const seen = new Set<string>();
-    const pushLive = (id: string) => {
-      if (seen.has(id)) return;
-      const live = state.objects.get(id) || state.flags.find((f) => f._id === id);
-      if (live) {
+    for (const id of ids) {
+      if (seen.has(id)) continue;
+      const hit = world.findObjectById(id, ui.selectedRoom);
+      if (hit) {
         seen.add(id);
-        objs.push(live);
-      }
-    };
-
-    if (ui.selectedX >= 0 && ui.selectedY >= 0) {
-      for (const o of state.objectsAt(ui.selectedX, ui.selectedY)) {
-        pushLive(o._id);
+        entries.push({ obj: hit.obj, state: hit.state, room: hit.room });
       }
     }
-    if (objs.length === 0 && ui.selectedId) {
-      pushLive(ui.selectedId);
-    }
-    if (objs.length === 0) return [];
+    if (entries.length === 0) return [];
 
-    objs.sort((a, b) => {
-      const pa = OBJECT_PRIORITY[a.type] ?? 7;
-      const pb = OBJECT_PRIORITY[b.type] ?? 7;
+    entries.sort((a, b) => {
+      const pa = OBJECT_PRIORITY[a.obj.type] ?? 7;
+      const pb = OBJECT_PRIORITY[b.obj.type] ?? 7;
       if (pa !== pb) return pb - pa;
-      return String(a._id).localeCompare(String(b._id));
+      return String(a.obj._id).localeCompare(String(b.obj._id));
     });
 
-    const gameTime = state.gameTime || gtFallback;
-    const controllerUser = state.controller()?.user || session.userId || '';
-    return objs.map((obj) => ({
-      obj,
-      state,
-      room,
-      gameTime,
-      store: extractStore(obj),
-      controllerUser,
-    }));
+    return entries.map(({ obj, state, room }) => {
+      const gameTime = state.gameTime || gtFallback;
+      const controllerUser = state.controller()?.user || session.userId || '';
+      return {
+        obj,
+        state,
+        room,
+        gameTime,
+        store: extractStore(obj),
+        controllerUser,
+      };
+    });
   });
 
   async function copyId(id: string) {
@@ -238,7 +230,7 @@
   }
 </script>
 
-{#each inspectedItems as item (`${tileKey}:${item.obj._id}`)}
+{#each inspectedItems as item (`${ui.selectionSeq}:${item.obj._id}`)}
   {@const { obj, state, room, gameTime, store, controllerUser } = item}
   {@const isOwn = !!session.userId && obj.user === session.userId}
   {@const isOwnStructure = isOwn && !NON_STRUCTURE_TYPES.has(obj.type)}

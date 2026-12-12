@@ -28,6 +28,8 @@ export function selectTile(room: string, x: number, y: number, id?: string | nul
   const st = ui.world?.getRoomState(room);
   const objs = st ? st.objectsAt(x, y) : [];
   ui.tileObjects = objs;
+  ui.selectedIds = objs.map((o) => o._id);
+  ui.selectionSeq++;
   const obj = id ? objs.find((o) => o._id === id) || null : pickObject(objs);
   ui.selectedId = obj?._id ?? null;
   ui.world?.select(room, ui.selectedId);
@@ -36,6 +38,10 @@ export function selectTile(room: string, x: number, y: number, id?: string | nul
 
 export function selectObject(id: string | null) {
   ui.selectedId = id;
+  if (id && !ui.selectedIds.includes(id)) {
+    ui.selectedIds = [id];
+    ui.selectionSeq++;
+  }
   ui.world?.select(ui.selectedRoom, id);
 }
 
@@ -43,6 +49,7 @@ export function clearSelection() {
   ui.selectedRoom = null;
   ui.selectedX = ui.selectedY = -1;
   ui.selectedId = null;
+  ui.selectedIds = [];
   ui.tileObjects = [];
   ui.world?.select(null, null);
 }
@@ -78,6 +85,7 @@ export async function handleCellClick(c: CellClick) {
       ui.selectedRoom = c.room;
       ui.selectedX = ui.selectedY = -1;
       ui.selectedId = null;
+      ui.selectedIds = [];
       ui.tileObjects = [];
     }
     return;
@@ -172,6 +180,8 @@ export async function moveFlag(
     ui.selectedX = rx;
     ui.selectedY = ry;
     ui.selectedId = `flag:${name}`;
+    ui.selectedIds = [`flag:${name}`];
+    ui.selectionSeq++;
     ui.world?.select(targetRoom, `flag:${name}`);
     ui.showToast(`Flag "${name}" moved to ${targetRoom} (${rx}, ${ry})`);
   }

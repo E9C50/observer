@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.0.3
+
+### Inspector & Selection
+- **Persistent tracking for moving creeps & power creeps**: Selected objects are now tracked by `_id` rather than fixed tile coordinates, so inspected creeps and power creeps remain visible and live-updating in the right inspector even after stepping off roads, ramparts, containers, or other overlapping structures.
+- **Cross-room live tracking**: Both the right inspector cards and the animated selection highlight ring seamlessly follow inspected creeps across room boundaries into neighboring live detailed rooms.
+
 ## v0.0.2
 
 ### Rendering & Map
