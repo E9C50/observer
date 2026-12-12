@@ -1,0 +1,280 @@
+/**
+ * A room rendered in full detail with the official renderer engine.
+ * Lifecycle: terrain -> engine World -> `room:` subscription -> frame-budgeted applyState & visuals.
+ *
+ * Cooperative frame-budget scheduling (driven by WorldView.frame):
+ *  - Initial object spawning is time-sliced via `world.processSpawnQueue(budgetMs)`
+ *  - Room state updates and RoomVisual canvas rasterization are spread across frames
+ *    so loading new rooms or receiving 9 simultaneous room ticks never exceeds 16.6ms.
+ */
+import { Container } from 'pixi.js';
+import type { MultiRoomRenderer } from '../engine';
+import { RoomState } from '../game/RoomState';
+import { terrainRepo, terrainToObjects } from '../game/terrain';
+import { roomOrigin } from '../game/rooms';
+import { session } from '../state/session.svelte';
+import { RoomVisualLayer } from './RoomVisuals';
+
+export type DetailStatus = 'loading' | 'live' | 'throttled' | 'error' | 'empty';
+
+export class DetailRoom {
+  state: RoomState;
+  world: any = null;
+  status: DetailStatus = 'loading';
+  error = '';
+  visuals = new RoomVisualLayer();
+  private unsub: (() => void) | null = null;
+  private offErr: (() => void) | null = null;
+  private destroyed = false;
+  private lastApply = 0;
+  private lastUpdateAt = 0;
+  lastEventAt = 0;
+  terrain: string | null = null;
+  private fadeStart = 0;
+  private decorations: any[] = [];
+  private historyOverride = false;
+  /** true once initial spawn queue finishes and room has been revealed for fade-in */
+  hasRevealed = false;
+  private dirtyState = false;
+  private dirtyImmediate = false;
+  private pendingVisual: string | null = null;
+  private hasPendingVisual = false;
+  onChange: ((room: DetailRoom) => void) | null = null;
+
+  constructor(
+    public name: string,
+    private renderer: MultiRoomRenderer,
+    private visualsParent: Container,
+    private getOptions: () => Record<string, any>,
+  ) {
+    this.state = new RoomState(name);
+    const [ox, oy] = roomOrigin(name);
+    this.visuals.root.position.set(ox, oy);
+    this.visuals.root.visible = session.settings.showRoomVisuals;
+    visualsParent.addChild(this.visuals.root);
+  }
+
+  async start() {
+    try {
+      const terrain = await terrainRepo.load(this.name);
+      if (this.destroyed) return;
+      this.terrain = terrain;
+      if (!terrain) {
+        this.status = 'empty';
+        this.onChange?.(this);
+        return;
+      }
+      const [ox, oy] = roomOrigin(this.name);
+      const world = await this.renderer.createRoom(this.name, ox, oy, this.getOptions());
+      if (this.destroyed) {
+        this.renderer.removeRoom(this.name);
+        return;
+      }
+      this.world = world;
+      // keep hidden until first room packet arrives and initial objects finish time-sliced spawning
+      world.stage.alpha = 0;
+      world.stage.visible = false;
+      world.applyState({ objects: terrainToObjects(terrain, this.name), setTerrain: true }, 0, false);
+
+      // best-effort room decorations (official servers only; private servers lack this route)
+      if (session.isOfficial) {
+        session.api
+          ?.roomDecorations(this.name, session.shard ?? undefined)
+          .then((res) => {
+            if (this.destroyed || !res?.decorations?.length) return;
+            this.decorations = res.decorations.map((item: any) =>
+              Object.assign({ user: item.user }, item.active || {}, { decoration: item.decoration }),
+            );
+            if (this.world && this.decorations.length) {
+              this.renderer.setRoomDecorations(this.name, this.decorations);
+            }
+          })
+          .catch(() => {});
+      }
+
+      const socket = session.socket;
+      if (socket) {
+        const channel = session.roomChannel(this.name);
+        this.unsub = socket.subscribe(channel, (data) => this.onEvent(data));
+        this.offErr = socket.listen(new RegExp(`^err@${escapeRe(channel)}$`), (data) => {
+          if (String(data).includes('limit')) this.status = 'throttled';
+          else {
+            this.status = 'error';
+            this.error = String(data);
+          }
+          this.onChange?.(this);
+        });
+      }
+    } catch (e: any) {
+      console.error('[detail] start failed', this.name, e);
+      this.status = 'error';
+      this.error = String(e?.message || e);
+      this.onChange?.(this);
+    }
+  }
+
+  get needsSpawn(): boolean {
+    return !!this.world && !this.world.isSpawnComplete;
+  }
+
+  get needsVisual(): boolean {
+    return this.hasPendingVisual && session.settings.showRoomVisuals && this.visuals.root.visible;
+  }
+
+  needsApply(now: number): boolean {
+    if (!this.dirtyState || !this.world || this.destroyed || this.historyOverride) return false;
+    if (!this.world.isSpawnComplete) return false;
+    if (!this.hasRevealed || this.dirtyImmediate) return true;
+    return now - this.lastApply >= 100;
+  }
+
+  /** Step time-sliced initial object creation within `budgetMs`. */
+  stepSpawn(now: number, budgetMs: number): boolean {
+    if (!this.world || this.world.isSpawnComplete) return false;
+    const done = this.world.processSpawnQueue(budgetMs);
+    if (done) this.tryReveal(now);
+    return true;
+  }
+
+  /** Apply pending room state diff within `budgetMs` (for initial spawn slice). */
+  stepApply(now: number, budgetMs: number): boolean {
+    if (!this.needsApply(now)) return false;
+    const immediate = this.dirtyImmediate || !this.hasRevealed;
+    this.dirtyState = false;
+    this.dirtyImmediate = false;
+    this.apply(immediate, budgetMs);
+    this.tryReveal(now);
+    return true;
+  }
+
+  /** Rasterize pending RoomVisual canvas (at most once per room per tick). */
+  stepVisual(): boolean {
+    if (!this.hasPendingVisual) return false;
+    const raw = this.pendingVisual ?? '';
+    this.hasPendingVisual = false;
+    this.pendingVisual = null;
+    this.visuals.set(raw);
+    return true;
+  }
+
+  private tryReveal(now: number) {
+    if (this.hasRevealed || !this.world || !this.state.initialized || !this.world.isSpawnComplete) return;
+    this.hasRevealed = true;
+    this.world.stage.visible = true;
+    this.fadeStart = now;
+  }
+
+  /** per-frame lightweight fade animation */
+  frame(now: number) {
+    if (this.world && this.fadeStart) {
+      const k = Math.min(1, (now - this.fadeStart) / 300);
+      this.world.stage.alpha = k * k * (3 - 2 * k);
+      if (k >= 1) this.fadeStart = 0;
+    }
+  }
+
+  get fullyVisible() {
+    return (
+      !!this.world &&
+      this.state.initialized &&
+      this.hasRevealed &&
+      this.world.isSpawnComplete &&
+      this.world.stage.visible &&
+      !this.fadeStart
+    );
+  }
+
+  /** feed a historical snapshot (from RoomHistory) into this room's renderer */
+  applyHistoryState(histState: RoomState, tickDuration = 0.25) {
+    this.historyOverride = true;
+    if (!this.world) return;
+    this.hasRevealed = true;
+    if (!this.world.stage.visible) {
+      this.world.stage.visible = true;
+      this.world.stage.alpha = 1;
+      this.fadeStart = 0;
+    }
+    try {
+      this.world.applyState(
+        {
+          objects: histState.rendererObjects(),
+          users: histState.users,
+          gameTime: histState.gameTime,
+        },
+        tickDuration,
+      );
+    } catch (e) {
+      console.error('[detail] applyHistoryState failed', e);
+    }
+  }
+
+  exitHistory() {
+    if (!this.historyOverride) return;
+    this.historyOverride = false;
+    this.scheduleApply(true);
+  }
+
+  private onEvent(data: any) {
+    if (this.destroyed) return;
+    this.state.apply(data);
+    if (data?.gameTime) session.setGameTime(data.gameTime);
+    this.status = 'live';
+    this.lastEventAt = performance.now();
+    if (data?.visual !== undefined) {
+      this.pendingVisual = this.state.visual;
+      this.hasPendingVisual = true;
+    }
+    if (!this.historyOverride) this.dirtyState = true;
+    this.onChange?.(this);
+  }
+
+  /** mark room state dirty for the cooperative frame scheduler */
+  scheduleApply(immediate = false) {
+    if (!this.world || this.destroyed) return;
+    this.dirtyState = true;
+    if (immediate) this.dirtyImmediate = true;
+  }
+
+  private apply(immediate: boolean, spawnBudgetMs = 3.5) {
+    if (!this.world || this.destroyed || this.historyOverride) return;
+    const now = performance.now();
+    this.lastApply = now;
+    // tickDuration: server tick duration, but never longer than the real time between updates
+    const sinceLast = this.lastUpdateAt ? (now - this.lastUpdateAt) / 1000 : 0;
+    this.lastUpdateAt = now;
+    let tickDuration = session.tickRate || 1;
+    if (sinceLast > 0) tickDuration = Math.min(Math.max(tickDuration, 0.1), Math.max(sinceLast, 0.1), 3);
+    const objects = this.state.rendererObjects();
+    try {
+      this.world.applyState(
+        {
+          objects,
+          users: this.state.users,
+          gameTime: this.state.gameTime,
+        },
+        immediate ? 0 : tickDuration,
+        true,
+        spawnBudgetMs,
+      );
+    } catch (e) {
+      console.error('[detail] applyState failed', this.name, e);
+    }
+  }
+
+  setVisualsVisible(v: boolean) {
+    this.visuals.root.visible = v;
+  }
+
+  destroy() {
+    this.destroyed = true;
+    this.unsub?.();
+    this.offErr?.();
+    this.visuals.destroy();
+    if (this.world) this.renderer.removeRoom(this.name);
+    this.world = null;
+  }
+}
+
+function escapeRe(s: string) {
+  return s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+}

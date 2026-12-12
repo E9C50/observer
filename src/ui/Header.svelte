@@ -1,0 +1,597 @@
+<script lang="ts">
+  import { session } from '../lib/state/session.svelte';
+  import { ui } from '../lib/state/ui.svelte';
+  import { proxify } from '../lib/api/http';
+
+  let badgeUrl = $derived(
+    session.server && session.user?.username
+      ? proxify(`${session.server.url}api/user/badge-svg?username=${encodeURIComponent(session.user.username)}&border=1`)
+      : '',
+  );
+
+  let profileOpen = $state(false);
+
+  let cpuLimit = $derived(session.user?.cpu || 100);
+  let cpuUsedNum = $derived(typeof session.cpu.cpu === 'number' ? session.cpu.cpu : 0);
+  let cpuPct = $derived(Math.min(100, cpuLimit > 0 ? (cpuUsedNum / cpuLimit) * 100 : 0));
+  let cpuWarnOpacity = $derived(Math.min(1, cpuLimit > 0 ? cpuUsedNum / cpuLimit : 0));
+  let memPct = $derived(Math.min(100, (session.cpu.memory / (2048 * 1024)) * 100));
+  let memWarnOpacity = $derived(Math.min(1, session.cpu.memory / (2048 * 1024)));
+  let isPtr = $derived(session.server?.id === 'ptr' || Boolean(session.server?.url?.includes('/ptr')));
+
+  function fmtCredits(n: number) {
+    if (!Number.isFinite(n)) return '0.000';
+    return n >= 1e6
+      ? n.toLocaleString('en-US', { maximumFractionDigits: 0 })
+      : n.toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+  }
+</script>
+
+<svelte:window onclick={() => (profileOpen = false)} />
+
+<header class="navbar">
+  <div class="navbar-header">
+    <button
+      type="button"
+      class="burger"
+      class:active={ui.menuOpen}
+      onclick={(e) => (e.stopPropagation(), (ui.menuOpen = !ui.menuOpen))}
+      aria-label="Menu"
+    >
+      <span class="b1"><i></i><i></i></span>
+      <span class="b2"></span>
+      <span class="b3"></span>
+      {#if session.unreadMessages > 0}
+        <span class="navbar-counter">{session.unreadMessages}</span>
+      {/if}
+    </button>
+
+    <button
+      type="button"
+      class="navbar-brand"
+      onclick={() => {
+        ui.menuOpen = false;
+        ui.page = 'world';
+      }}
+      title="Screeps — World"
+    >
+      <img class="logotype" src="/icons/logotype.svg" alt="Screeps" />
+    </button>
+  </div>
+
+  <div class="navbar-spacer"></div>
+
+  <div class="navbar-right">
+    <!-- Official .navbar-resources -->
+    <div class="navbar-resources">
+      {#if session.user?.money !== undefined}
+        <button
+          type="button"
+          class="res-link credits"
+          onclick={() => (ui.page = 'market')}
+          title="Credits: {session.user.money.toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 })}"
+        >
+          <img class="res-ico" src="/icons/resource-credits.svg" alt="" />
+          <span>{fmtCredits(session.user.money)}</span>
+        </button>
+      {/if}
+      {#if session.isOfficial && session.user?.resources}
+        <div class="res-group" title="Account resources">
+          <span class="res-item cpu-unlock" title="CPU Unlocks">
+            <img class="res-ico" src="/icons/resource-cpu-unlock.svg" alt="" />
+            <span>{session.user.resources.cpuUnlock || 0}</span>
+          </span>
+          <span class="res-item pixels" title="Pixels">
+            <img class="res-ico" src="/icons/resource-pixel.svg" alt="" />
+            <span>{session.user.resources.pixel || 0}</span>
+          </span>
+          <span class="res-item keys" title="Access Keys">
+            <img class="res-ico" src="/icons/resource-access-key.svg" alt="" />
+            <span>{session.user.resources.accessKey || 0}</span>
+          </span>
+        </div>
+      {/if}
+    </div>
+
+    <!-- Official .navbar-messages -->
+    <button
+      type="button"
+      class="navbar-messages"
+      class:unread={session.unreadMessages > 0}
+      onclick={() => (ui.page = 'messages')}
+      title="Messages"
+    >
+      <svg class="mail-ico" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z" />
+      </svg>
+      <span class="msg-count">{session.unreadMessages}</span>
+    </button>
+
+    <!-- Official .navbar-profile (209px, #223F34, with embedded right-flush 50px #22523E .navbar-sysbar) -->
+    <div class="navbar-profile" class:open={profileOpen} role="presentation" onclick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        class="navbar-profile-btn"
+        class:open={profileOpen}
+        onclick={() => (profileOpen = !profileOpen)}
+        title="CPU {cpuUsedNum} / {cpuLimit} · Mem {Math.round(session.cpu.memory / 1024)} / 2048 KB"
+      >
+        <span class="profile-left">
+          {#if badgeUrl}
+            <img class="profile-icon" src={badgeUrl} alt="" />
+          {:else}
+            <span class="profile-icon"></span>
+          {/if}
+          <span class="username">{session.user?.username}</span>
+        </span>
+        {#if !profileOpen}
+          <span class="navbar-sysbar">
+            <span class="sys-row cpu">
+              <span class="sysbar-indicator">
+                <span class="sysbar-progress" style="width:{cpuPct}%">
+                  <span class="sys-warn" style="opacity:{cpuWarnOpacity}"></span>
+                  {#if cpuPct >= 100}<span class="sys-err"></span>{/if}
+                </span>
+              </span>
+            </span>
+            <span class="sys-row mem">
+              <span class="sysbar-indicator">
+                <span class="sysbar-progress" style="width:{memPct}%">
+                  <span class="sys-warn" style="opacity:{memWarnOpacity}"></span>
+                </span>
+              </span>
+            </span>
+          </span>
+        {/if}
+      </button>
+
+      {#if profileOpen}
+        <div class="profile-dd">
+          <div class="dd-sysbar">
+            <div class="dd-bar-block">
+              <div class="dd-bar-track">
+                <div class="dd-bar-fill" style="width:{cpuPct}%">
+                  <div class="sys-warn" style="opacity:{cpuWarnOpacity}"></div>
+                  {#if cpuPct >= 100}<div class="sys-err"></div>{/if}
+                </div>
+              </div>
+              <div class="dd-bar-title">
+                <span>CPU:</span> <strong>{cpuUsedNum}</strong> / {cpuLimit}
+              </div>
+            </div>
+            <div class="dd-bar-block">
+              <div class="dd-bar-track">
+                <div class="dd-bar-fill" style="width:{memPct}%">
+                  <div class="sys-warn" style="opacity:{memWarnOpacity}"></div>
+                </div>
+              </div>
+              <div class="dd-bar-title">
+                <span>Mem:</span> <strong>{Math.round(session.cpu.memory / 1024)}</strong> / 2048 KB
+              </div>
+            </div>
+          </div>
+
+          <div class="profile-options">
+            <button type="button" onclick={() => ((ui.page = 'overview'), (profileOpen = false))}>Overview</button>
+            <button type="button" onclick={() => ((ui.page = 'leaderboard'), (profileOpen = false))}>Leaderboard</button>
+            <button type="button" onclick={() => ((ui.page = 'settings'), (profileOpen = false))}>Manage account &amp; settings</button>
+            <button type="button" onclick={() => ((profileOpen = false), session.disconnect())}>Change server</button>
+            <button type="button" class="danger" onclick={() => ((profileOpen = false), session.logout())}>Sign out</button>
+          </div>
+        </div>
+      {/if}
+    </div>
+  </div>
+</header>
+
+{#if isPtr}
+  <div class="ptr-header">
+    This is the Public Test Realm. This server is intended for testing purposes only.
+  </div>
+{/if}
+
+<style>
+  header.navbar {
+    height: var(--header-h);
+    flex: 0 0 var(--header-h);
+    background: #191a1e;
+    border-bottom: 1px solid #111;
+    display: flex;
+    align-items: stretch;
+    position: relative;
+    z-index: 1100;
+  }
+  .navbar-header {
+    display: flex;
+    align-items: stretch;
+    flex-shrink: 0;
+  }
+  .burger {
+    width: 52px;
+    padding: 0 16px;
+    background: none;
+    border: none;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 5px;
+    opacity: 0.65;
+    position: relative;
+    transition: opacity 0.2s, transform 0.25s;
+  }
+  .burger:hover,
+  .burger.active {
+    opacity: 1;
+  }
+  .burger span {
+    display: block;
+    height: 2px;
+    border-radius: 2px;
+    transition: transform 0.28s, width 0.28s, opacity 0.2s;
+  }
+  .b1 {
+    display: flex !important;
+    gap: 4px;
+    background: none;
+  }
+  .b1 i {
+    display: block;
+    height: 2px;
+    border-radius: 2px;
+  }
+  .b1 i:first-child {
+    width: 10px;
+    background: rgba(236, 239, 255, 0.45);
+  }
+  .b1 i:last-child {
+    width: 6px;
+    background: rgba(89, 115, 255, 0.7);
+  }
+  .b2 {
+    width: 14px;
+    background: rgba(236, 239, 255, 0.8);
+  }
+  .b3 {
+    width: 20px;
+    background: rgba(236, 239, 255, 0.45);
+  }
+  .burger.active .b1 {
+    transform: translateY(7px) rotate(45deg);
+    width: 18px;
+  }
+  .burger.active .b1 i:first-child {
+    width: 18px;
+    background: rgba(236, 239, 255, 0.85);
+  }
+  .burger.active .b1 i:last-child {
+    display: none;
+  }
+  .burger.active .b2 {
+    opacity: 0;
+  }
+  .burger.active .b3 {
+    transform: translateY(-7px) rotate(-45deg);
+    width: 18px;
+    background: rgba(236, 239, 255, 0.85);
+  }
+  .navbar-counter {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    min-width: 15px;
+    height: 15px !important;
+    line-height: 15px;
+    border-radius: 50% !important;
+    background: #e43838;
+    color: #fff;
+    font-size: 9px;
+    font-weight: 700;
+    text-align: center;
+    padding: 0 3px;
+  }
+
+  .navbar-brand {
+    background: none;
+    border: none;
+    cursor: pointer;
+    padding: 0 15px 0 4px;
+    display: flex;
+    align-items: center;
+  }
+  .logotype {
+    height: 22px;
+    width: auto;
+    display: block;
+  }
+
+  .navbar-spacer {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .navbar-right {
+    display: flex;
+    align-items: stretch;
+    flex-shrink: 0;
+  }
+
+  /* Official .navbar-resources */
+  .navbar-resources {
+    display: flex;
+    align-items: stretch;
+    margin-right: 4px;
+    font-size: 13px;
+    color: rgba(236, 239, 255, 0.8);
+  }
+  .res-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0 10px;
+    background: none;
+    border: none;
+    color: rgba(236, 239, 255, 0.8);
+    cursor: pointer;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+  .res-link:hover {
+    background: #292929;
+  }
+  .res-group {
+    display: inline-flex;
+    align-items: center;
+  }
+  .res-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0 8px;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+  .res-item.cpu-unlock {
+    color: #47b165;
+  }
+  .res-item.pixels {
+    color: #ff7378;
+  }
+  .res-item.keys {
+    color: #ccbc30;
+  }
+  .res-ico {
+    height: 15px;
+    width: auto;
+    display: block;
+  }
+
+  /* Official .navbar-messages */
+  .navbar-messages {
+    width: 50px;
+    height: 100%;
+    background: none;
+    border: none;
+    cursor: pointer;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(255, 255, 255, 0.22);
+    transition: background 0.15s, color 0.15s;
+  }
+  .navbar-messages:hover {
+    background: #333;
+    color: rgba(255, 255, 255, 0.5);
+  }
+  .navbar-messages.unread {
+    color: rgba(255, 255, 255, 0.55);
+  }
+  .mail-ico {
+    width: 24px;
+    height: 24px;
+    fill: currentColor;
+  }
+  .msg-count {
+    position: absolute;
+    top: 5px;
+    right: 6px;
+    min-width: 17px;
+    height: 17px;
+    line-height: 17px;
+    border-radius: 50%;
+    font-size: 10px;
+    font-weight: 600;
+    background: rgba(136, 136, 136, 0.53);
+    color: #bbb;
+    text-align: center;
+    padding: 0 3px;
+  }
+  .navbar-messages.unread .msg-count {
+    background: rgba(255, 46, 46, 0.72);
+    color: #fff;
+  }
+
+  /* Official .navbar-profile (209px, #223F34 + embedded right 50px #22523E .navbar-sysbar) */
+  .navbar-profile {
+    position: relative;
+    display: flex;
+    align-items: stretch;
+  }
+  .navbar-profile-btn {
+    width: 209px;
+    height: 100%;
+    padding: 0 0 0 10px;
+    border: 0;
+    background: #223f34;
+    color: #ccc;
+    font-weight: bold;
+    font-size: 12px;
+    cursor: pointer;
+    display: flex;
+    align-items: stretch;
+    justify-content: space-between;
+    text-align: left;
+  }
+  .navbar-profile-btn:hover {
+    background: #2a4b3e;
+  }
+  .navbar-profile-btn:hover .navbar-sysbar {
+    background: #2e5f44;
+  }
+  .navbar-profile-btn.open {
+    background: #fff;
+    color: #888;
+  }
+  .profile-left {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    flex: 1;
+    padding-right: 6px;
+  }
+  .profile-icon {
+    width: 22px;
+    height: 22px;
+    border-radius: 100%;
+    background: #555;
+    margin-right: 7px;
+    box-shadow: 0 2px 2px rgba(0, 0, 0, 0.45);
+    flex-shrink: 0;
+    display: inline-block;
+  }
+  .username {
+    font-size: 13px;
+    font-weight: bold;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .navbar-sysbar {
+    width: 50px;
+    height: 100%;
+    background: #22523e;
+    padding: 3px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  .sys-row {
+    display: block;
+    position: relative;
+    height: 8px;
+  }
+  .sysbar-indicator {
+    display: block;
+    position: relative;
+    width: 100%;
+    height: 8px;
+    background: #1e3c2c;
+    overflow: hidden;
+  }
+  .sysbar-progress {
+    display: block;
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    background: #609f82;
+    transition: width 0.33s;
+  }
+  .sys-warn {
+    display: block;
+    position: absolute;
+    inset: 0;
+    background: #ffd180;
+    pointer-events: none;
+  }
+  .sys-err {
+    display: block;
+    position: absolute;
+    inset: 0;
+    background: #ff5154;
+    pointer-events: none;
+  }
+
+  /* Official white 209px profile dropdown */
+  .profile-dd {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    width: 209px;
+    background: #fff;
+    color: #444;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+    z-index: 1200;
+  }
+  .dd-sysbar {
+    padding: 8px 10px 10px;
+    background: #fff;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .dd-bar-block {
+    position: relative;
+    height: 20px;
+  }
+  .dd-bar-track {
+    position: absolute;
+    inset: 0;
+    background: #e0e0e0;
+    overflow: hidden;
+  }
+  .dd-bar-fill {
+    position: relative;
+    height: 100%;
+    background: #46db78;
+    transition: width 0.33s;
+  }
+  .dd-bar-title {
+    position: relative;
+    z-index: 1;
+    line-height: 20px;
+    padding: 0 7px;
+    font-size: 11px;
+    color: #333;
+  }
+  .dd-bar-title span {
+    color: #555;
+  }
+  .profile-options {
+    background: #e0e0e0;
+    padding: 4px 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .profile-options button {
+    background: none;
+    border: none;
+    text-align: left;
+    padding: 6px 12px;
+    font-size: 12px;
+    color: #428bca;
+    cursor: pointer;
+  }
+  .profile-options button:hover {
+    background: #d5d5d5;
+    text-decoration: underline;
+  }
+  .profile-options button.danger {
+    color: #ff3336;
+  }
+
+  .ptr-header {
+    height: 30px;
+    flex: 0 0 30px;
+    line-height: 30px;
+    text-align: center;
+    background: #2b2820;
+    color: #a2a288;
+    font-size: 12px;
+    border-bottom: 1px solid #111;
+  }
+</style>

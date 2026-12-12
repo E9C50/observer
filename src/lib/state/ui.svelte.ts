@@ -1,0 +1,51 @@
+/** UI-level reactive state shared by game components. */
+import type { WorldView, HoverInfo } from '../world/WorldView';
+import type { RoomObject } from '../game/RoomState';
+
+export type ToolMode = 'view' | 'construct' | 'flag' | 'spawn';
+export type Page = 'world' | 'overview' | 'market' | 'leaderboard' | 'messages' | 'settings' | 'profile';
+
+class UiState {
+  page = $state<Page>('world');
+  menuOpen = $state(false);
+  displayOptionsOpen = $state(false);
+  asideOpen = $state(true);
+  bottomOpen = $state(true);
+  bottomHeight = $state(260);
+  bottomTab = $state<'console' | 'memory' | 'script'>('console');
+  mode = $state<ToolMode>('view');
+  constructType = $state<string>('road');
+  flagColor = $state(1);
+  flagSecondary = $state(1);
+
+  hover = $state<HoverInfo | null>(null);
+  /** clicked tile */
+  selectedRoom = $state<string | null>(null);
+  selectedX = $state(-1);
+  selectedY = $state(-1);
+  selectedId = $state<string | null>(null);
+  /** objects at the selected tile (snapshot refreshed on room updates) */
+  tileObjects = $state<RoomObject[]>([]);
+  /** bumps whenever a detailed room receives an update (used to refresh panels) */
+  roomTick = $state(0);
+  detailRooms = $state<{ name: string; status: string }[]>([]);
+  cameraRoom = $state('');
+  roomPx = $state(0);
+  fps = $state(0);
+  maxMs = $state(0);
+  metrics = $state<{ rooms: number; objects: number; actions: number }>({ rooms: 0, objects: 0, actions: 0 });
+  toast = $state<{ text: string; kind: 'info' | 'error' } | null>(null);
+  /** set when a memory path should be watched (from inspector) */
+  memoryWatchRequest = $state<string | null>(null);
+
+  world: WorldView | null = null;
+  private toastTimer: any = null;
+
+  showToast(text: string, kind: 'info' | 'error' = 'info') {
+    this.toast = { text, kind };
+    clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => (this.toast = null), 3500);
+  }
+}
+
+export const ui = new UiState();

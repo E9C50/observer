@@ -1,0 +1,327 @@
+/*
+ * Screeps Client theme — design tokens derived from the official client
+ * (legacy AngularJS room UI + modern "--ui" pages).
+ */
+:root {
+  /* legacy palette */
+  --bg-html: #222;
+  --bg-header: #191a1e;
+  --bg-aside: #2d2d2d;
+  --bg-aside-header: #3d3d3d;
+  --bg-aside-header-hover: #4f4f4f;
+  --bg-inset: #222;
+  --bg-id-strip: #242424;
+  --bg-tabs: #444;
+  --bg-tab-hover: #555;
+  --bg-tab-active: #999;
+  --bg-console: #2b2b2b;
+  --bg-console-input: #353535;
+  --bg-tools: #3b3e40;
+  --bg-modules: #474b4e;
+  --bg-module-active: #4b6eaf;
+  --bg-module-hover: #52595d;
+  --bg-modal: #494949;
+  --bg-popup: #444;
+  --bg-raised: #444;
+  --bg-input: #333;
+  --bg-tooltip: rgba(68, 68, 68, 0.92);
+  --border-dark: #222;
+  --border: #333;
+  --border-light: #555;
+
+  --text: #ccc;
+  --text-bright: #ddd;
+  --text-value: #aaa;
+  --text-label: #888;
+  --text-muted: #666;
+  --text-disabled: #555;
+  --amber: #ffd180;
+  --amber-hover: #ffe9a8;
+
+  --primary: #3f51b5;
+  --primary-hover: #4d5ec1;
+  --primary-light: #7986cb;
+  --accent: #009688;
+  --warn: #ff9800;
+  --error: #ff5154;
+  --error-soft: #e79da7;
+  --result: #82a1d6;
+  --success: #57ff57;
+  --novice: #63ca63;
+  --respawn: #76aff9;
+  --link: #5db4ff;
+
+  /* modern --ui palette */
+  --ui-black: #0f1012;
+  --ui-bg2: #131416;
+  --ui-bg: #191b21;
+  --ui-card: #22242d;
+  --ui-primary: #3f44ca;
+  --ui-accent: #5973ff;
+  --ui-accent-hover: #6c82ff;
+  --ui-text: #eceffF;
+  --ui-text-80: rgba(236, 239, 255, 0.8);
+  --ui-text-60: rgba(236, 239, 255, 0.6);
+  --ui-text-40: rgba(236, 239, 255, 0.4);
+  --ui-text-20: rgba(236, 239, 255, 0.2);
+  --ui-text-10: rgba(236, 239, 255, 0.1);
+  --ui-warning: #ff7378;
+  --ui-success: #80d47b;
+  --ui-dot: #dc5257;
+
+  /* body parts */
+  --part-move: #a9b7c6;
+  --part-work: #ffe56d;
+  --part-carry: #777;
+  --part-attack: #f93842;
+  --part-ranged_attack: #5d80b2;
+  --part-heal: #65fd62;
+  --part-claim: #b99cfb;
+  --part-tough: #fff;
+
+  --font: Roboto, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: Monaco, Menlo, 'Ubuntu Mono', Consolas, 'source-code-pro', monospace;
+
+  --header-h: 42px;
+  --aside-w: 210px;
+  --tabs-h: 30px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-html);
+  color: var(--text);
+  color-scheme: dark;
+  font-family: var(--font);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+#app {
+  height: 100%;
+}
+
+a {
+  color: var(--link);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+
+input,
+select,
+textarea,
+button {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+input[type='text'],
+input[type='password'],
+input[type='number'],
+input[type='search'],
+input:not([type]),
+select,
+textarea {
+  background: var(--bg-input);
+  border: none;
+  border-radius: 2px;
+  padding: 5px 8px;
+  color: var(--text-bright);
+  outline: none;
+  user-select: text;
+}
+input:focus,
+select:focus,
+textarea:focus {
+  box-shadow: 0 0 0 1px var(--primary);
+}
+select {
+  -webkit-appearance: none;
+  appearance: none;
+  background-color: var(--bg-input);
+  color: var(--text-bright);
+  padding-right: 22px;
+  background-image: linear-gradient(45deg, transparent 50%, #999 50%), linear-gradient(135deg, #999 50%, transparent 50%);
+  background-position: calc(100% - 12px) center, calc(100% - 7px) center;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+select option {
+  background-color: #22242d;
+  color: #e6e8f0;
+}
+
+/* legacy md-button */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: none;
+  border-radius: 2px;
+  padding: 6px 12px;
+  background: var(--bg-raised);
+  color: var(--text);
+  font-weight: 400;
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s, box-shadow 0.2s;
+  white-space: nowrap;
+}
+.btn:hover {
+  background: #4f4f4f;
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.btn.primary {
+  background: var(--primary);
+  color: #fff;
+}
+.btn.primary:hover {
+  background: var(--primary-hover);
+}
+.btn.flat {
+  background: transparent;
+}
+.btn.flat:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+.btn.danger {
+  background: #6b2f2f;
+  color: #ffa8a8;
+}
+.btn.danger:hover {
+  background: #833939;
+}
+.btn.small {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+.btn.block {
+  width: 100%;
+}
+.btn.loading {
+  background-image: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.15) 25%,
+    transparent 25%,
+    transparent 50%,
+    rgba(255, 255, 255, 0.15) 50%,
+    rgba(255, 255, 255, 0.15) 75%,
+    transparent 75%,
+    transparent
+  );
+  background-size: 40px 40px;
+  animation: stripes 2s linear infinite;
+}
+@keyframes stripes {
+  from {
+    background-position: 40px 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+/* modern --ui button */
+.ui-btn {
+  height: 44px;
+  padding: 0 24px;
+  border-radius: 2px;
+  border: none;
+  font-weight: 500;
+  font-size: 14px;
+  background: var(--ui-primary);
+  color: #fff;
+  box-shadow: 0 0 30px rgba(89, 115, 255, 0.4);
+  cursor: pointer;
+  transition: all 0.26s ease;
+}
+.ui-btn:hover {
+  box-shadow: 0 0 50px rgba(89, 115, 255, 0.5);
+}
+.ui-btn.outline {
+  background: transparent;
+  color: var(--ui-accent);
+  border: 1px solid rgba(89, 115, 255, 0.4);
+  box-shadow: 0 0 30px rgba(89, 115, 255, 0.1);
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+  background: #222;
+}
+::-webkit-scrollbar-thumb {
+  background: #666;
+  border-radius: 1px;
+}
+::-webkit-scrollbar-corner {
+  background: #222;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+.muted {
+  color: var(--text-muted);
+}
+.label {
+  color: var(--text-muted);
+  font-weight: bold;
+  margin-right: 5px;
+}
+.value {
+  color: var(--text-value);
+}
+.amber {
+  color: var(--amber);
+}
+.warn {
+  color: var(--warn);
+}
+.damaged {
+  color: #f55;
+}
+.safe {
+  color: var(--amber);
+}
+.upgraded {
+  color: var(--success);
+}
+.selectable {
+  user-select: text;
+}
+
+.icon {
+  width: 16px;
+  height: 16px;
+  display: inline-block;
+  vertical-align: middle;
+  fill: currentColor;
+}
+
+.fade-in {
+  animation: fadein 0.3s ease;
+}
+@keyframes fadein {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
