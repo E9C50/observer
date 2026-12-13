@@ -110,11 +110,22 @@ export async function handleCellClick(c: CellClick) {
       break;
     }
     case 'flag': {
-      const gen = await run('Flag name', () => api.genUniqueFlagName(shard));
-      const name = window.prompt('Flag name', gen?.name || 'Flag1');
-      if (!name) return;
+      let name = ui.flagName.trim();
+      if (!name) {
+        const gen = await run('Flag name', () => api.genUniqueFlagName(shard));
+        name = gen?.name || `Flag${Math.floor(Math.random() * 900 + 100)}`;
+      }
       const r = await run('Create flag', () => api.createFlag(c.room, c.x, c.y, name, ui.flagColor, ui.flagSecondary, shard));
-      if (r) ui.showToast(`Flag "${name}" created`);
+      if (r) {
+        ui.showToast(`Flag "${name}" created`);
+        // Refresh next suggested unique flag name asynchronously for quick repeat placement
+        api
+          .genUniqueFlagName(shard)
+          .then((g) => {
+            if (g?.name) ui.flagName = g.name;
+          })
+          .catch(() => {});
+      }
       if (!c.shift) ui.mode = 'view';
       break;
     }

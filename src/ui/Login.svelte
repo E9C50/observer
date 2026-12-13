@@ -1,26 +1,58 @@
 <script lang="ts">
   import { session } from '../lib/state/session.svelte';
-  import { type ServerConfig, normalizeServerUrl } from '../lib/state/config';
+  import { type ServerConfig, getLastServerId, normalizeServerUrl } from '../lib/state/config';
   import { ScreepsApi } from '../lib/api/api';
 
-  let selectedId = $state(session.server?.id || session.servers[0]?.id);
-  let selected = $derived(session.servers.find((s) => s.id === selectedId) || session.servers[0]);
+  function initialSelectedId(): string {
+    const preferred = session.server?.id || getLastServerId();
+    const visible = session.servers.filter((s) => !s.hidden);
+    if (preferred && visible.some((s) => s.id === preferred)) return preferred;
+    return visible[0]?.id || session.servers[0]?.id || '';
+  }
+
+  let selectedId = $state(initialSelectedId());
+  let manageMode = $state(false);
+  let adding = $state(false);
+  let editingId = $state<string | null>(null);
+  let editName = $state('');
+  let editUrl = $state('');
 
   let mode = $state<'token' | 'password'>('token');
   let token = $state('');
   let email = $state('');
   let password = $state('');
   let serverPassword = $state('');
+  let showSecret = $state(false);
   let savePassword = $state(true);
   let busy = $state(false);
   let message = $state('');
   let registering = $state(false);
 
-  // add-server form
-  let adding = $state(false);
+  // Add-server form
   let newName = $state('');
   let newUrl = $state('');
   let serverStatus = $state<Record<string, { ok: boolean; users?: number; version?: string } | null>>({});
+
+  // Drag-and-drop reorder state
+  let dragId = $state<string | null>(null);
+  let dragOverId = $state<string | null>(null);
+
+  let visibleServers = $derived(session.servers.filter((s) => !s.hidden));
+  let hiddenServers = $derived(session.servers.filter((s) => s.hidden));
+  let displayedServers = $derived(manageMode ? session.servers : visibleServers.length ? visibleServers : session.servers);
+  let selected = $derived(
+    session.servers.find((s) => s.id === selectedId) || visibleServers[0] || session.servers[0] || null,
+  );
+  let hasVisiblePtrOrSeason = $derived(
+    session.servers.some((s) => (s.id === 'ptr' || s.id === 'season') && !s.hidden),
+  );
+
+  // Keep selectedId pointing at a visible server when leaving manage mode
+  $effect(() => {
+    if (!manageMode && selected?.hidden && visibleServers.length > 0) {
+      selectedId = visibleServers[0].id;
+    }
+  });
 
   $effect(() => {
     const s = selected;
@@ -31,23 +63,31 @@
     password = s.password || '';
     serverPassword = s.serverPassword || '';
     savePassword = s.savePassword ?? true;
+    showSecret = false;
+    registering = false;
     message = session.status === 'error' && session.server?.id === s.id ? session.error : '';
   });
 
   async function probe(s: ServerConfig) {
+    serverStatus[s.id] = null;
     try {
       const api = new ScreepsApi(s.url);
       const v = await api.version();
-      serverStatus[s.id] = { ok: true, users: v?.users, version: v?.serverData?.version || (v?.package ? `pkg ${v.package}` : '') };
+      serverStatus[s.id] = {
+        ok: true,
+        users: v?.users,
+        version: v?.serverData?.version || (v?.package ? `pkg ${v.package}` : ''),
+      };
     } catch {
       serverStatus[s.id] = { ok: false };
     }
   }
 
   $effect(() => {
-    for (const s of session.servers) if (!(s.id in serverStatus)) {
-      serverStatus[s.id] = null;
-      probe(s);
+    for (const s of session.servers) {
+      if (!s.hidden && !(s.id in serverStatus)) {
+        probe(s);
+      }
     }
   });
 
@@ -89,352 +129,1112 @@
     if (!newUrl.trim()) return;
     const url = normalizeServerUrl(newUrl);
     const id = 'srv-' + Math.random().toString(36).slice(2, 9);
-    const s: ServerConfig = { id, name: newName.trim() || url.replace(/^https?:\/\//, '').replace(/\/$/, ''), url, kind: 'private' };
-    session.servers.push(s);
+    const s: ServerConfig = {
+      id,
+      name: newName.trim() || url.replace(/^https?:\/\//, '').replace(/\/$/, ''),
+      url,
+      kind: 'private',
+    };
+    session.servers = [s, ...session.servers];
     session.saveServers();
     selectedId = id;
     adding = false;
     newName = '';
     newUrl = '';
+    probe(s);
+  }
+
+  function startEditServer(s: ServerConfig) {
+    if (s.builtin) return;
+    editingId = s.id;
+    editName = s.name;
+    editUrl = s.url;
+  }
+
+  function commitEditServer(e: Event, s: ServerConfig) {
+    e.preventDefault();
+    if (s.builtin || !editUrl.trim()) return;
+    const url = normalizeServerUrl(editUrl);
+    s.name = editName.trim() || url.replace(/^https?:\/\//, '').replace(/\/$/, '');
+    s.url = url;
+    session.saveServers();
+    editingId = null;
+    probe(s);
   }
 
   function removeServer(s: ServerConfig) {
     if (s.builtin) return;
     session.servers = session.servers.filter((x) => x.id !== s.id);
     session.saveServers();
-    if (selectedId === s.id) selectedId = session.servers[0]?.id;
+    if (editingId === s.id) editingId = null;
+    if (selectedId === s.id) selectedId = visibleServers[0]?.id || session.servers[0]?.id || '';
+  }
+
+  function toggleHide(s: ServerConfig) {
+    if (!s.hidden && visibleServers.length <= 1) return; // keep at least 1 visible server
+    s.hidden = !s.hidden;
+    session.saveServers();
+    if (!s.hidden && !(s.id in serverStatus)) probe(s);
+    if (s.hidden && selectedId === s.id) {
+      const next = session.servers.find((x) => !x.hidden);
+      if (next) selectedId = next.id;
+    }
+  }
+
+  function hidePtrAndSeason() {
+    let changed = false;
+    for (const s of session.servers) {
+      if ((s.id === 'ptr' || s.id === 'season') && !s.hidden) {
+        if (session.servers.filter((x) => !x.hidden).length > 1) {
+          s.hidden = true;
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      session.saveServers();
+      if (selected?.hidden) {
+        const next = session.servers.find((x) => !x.hidden);
+        if (next) selectedId = next.id;
+      }
+    }
+  }
+
+  function moveServerById(id: string, delta: -1 | 1) {
+    const list = session.servers;
+    const idx = list.findIndex((s) => s.id === id);
+    if (idx < 0) return;
+
+    if (manageMode) {
+      const target = idx + delta;
+      if (target < 0 || target >= list.length) return;
+      const copy = [...list];
+      const [item] = copy.splice(idx, 1);
+      copy.splice(target, 0, item);
+      session.servers = copy;
+      session.saveServers();
+      return;
+    }
+
+    // Outside manageMode, step across hidden items to swap with the adjacent visible neighbor
+    let target = idx + delta;
+    while (target >= 0 && target < list.length && list[target].hidden) {
+      target += delta;
+    }
+    if (target < 0 || target >= list.length) return;
+    const copy = [...list];
+    const [item] = copy.splice(idx, 1);
+    copy.splice(target, 0, item);
+    session.servers = copy;
+    session.saveServers();
+  }
+
+  function onDragStart(e: DragEvent, id: string) {
+    dragId = id;
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', id);
+    }
+  }
+
+  function onDragOver(e: DragEvent, id: string) {
+    if (!dragId || dragId === id) return;
+    e.preventDefault();
+    dragOverId = id;
+  }
+
+  function onDrop(e: DragEvent, targetId: string) {
+    e.preventDefault();
+    const fromId = dragId;
+    dragId = null;
+    dragOverId = null;
+    if (!fromId || fromId === targetId) return;
+    const list = [...session.servers];
+    const fromIdx = list.findIndex((s) => s.id === fromId);
+    const toIdx = list.findIndex((s) => s.id === targetId);
+    if (fromIdx < 0 || toIdx < 0) return;
+    const [item] = list.splice(fromIdx, 1);
+    list.splice(toIdx, 0, item);
+    session.servers = list;
+    session.saveServers();
+  }
+
+  function onDragEnd() {
+    dragId = null;
+    dragOverId = null;
+  }
+
+  function shortHost(url: string): string {
+    return url.replace(/^https?:\/\//i, '').replace(/\/$/, '');
   }
 </script>
 
 <div class="login-screen">
-  <div class="brand">
-    <div class="logo">SCREEPS</div>
-    <div class="sub">Cross-platform client · unified world view</div>
-  </div>
-
-  <div class="panels fade-in">
-    <div class="servers">
-      <div class="servers-head">
-        <span>Servers</span>
-        <button class="btn small flat" onclick={() => (adding = !adding)}>{adding ? 'Cancel' : '+ Add server'}</button>
-      </div>
-      {#if adding}
-        <form class="add" onsubmit={addServer}>
-          <input placeholder="Name (optional)" bind:value={newName} />
-          <input placeholder="Host, e.g. localhost:21025 or https://server.com" bind:value={newUrl} />
-          <button class="btn primary" type="submit">Add</button>
-        </form>
-      {/if}
-      <div class="list">
-        {#each session.servers as s (s.id)}
-          {@const st = serverStatus[s.id]}
-          <div
-            class="card"
-            class:active={s.id === selectedId}
-            class:official={s.kind === 'official'}
-            role="button"
-            tabindex="0"
-            onclick={() => (selectedId = s.id)}
-            onkeydown={(e) => e.key === 'Enter' && (selectedId = s.id)}
-          >
-            <div class="status" class:ok={st?.ok} class:down={st && !st.ok} class:loading={st === null}></div>
-            <div class="info">
-              <div class="name">{s.name}</div>
-              <div class="host">
-                {s.url.replace(/^https?:\/\//, '').replace(/\/$/, '')}
-                {#if st?.ok && st.users !== undefined}· {st.users} players{/if}
-                {#if s.username}· <span class="user">{s.username}</span>{/if}
-              </div>
-            </div>
-            {#if !s.builtin}
-              <button
-                class="remove"
-                title="Remove server"
-                onclick={(e) => {
-                  e.stopPropagation();
-                  removeServer(s);
-                }}>×</button
-              >
-            {/if}
-          </div>
-        {/each}
-      </div>
+  <div class="login-center fade-in">
+    <!-- Centered Official Brand Header -->
+    <div class="brand">
+      <img class="brand-logo" src="/icons/logotype.svg" alt="Screeps" />
+      <div class="brand-sub">Unified World Desktop Client · Official &amp; Private Servers</div>
     </div>
 
-    {#if selected}
-      <form class="window" onsubmit={submit}>
-        <h2>{registering ? 'Create account' : 'Sign in'}</h2>
-        <div class="server-name">{selected.name}</div>
-
-        {#if selected.kind === 'official' && !registering}
-          <div class="tabs">
-            <button type="button" class:active={mode === 'token'} onclick={() => (mode = 'token')}>Auth token</button>
-            <button type="button" class:active={mode === 'password'} onclick={() => (mode = 'password')}>E-mail / password</button>
+    <!-- Centered Unified Two-Column Launcher Card -->
+    <div class="launcher-card">
+      <!-- Left Column: Customizable Server Selector -->
+      <section class="col-servers">
+        <header class="col-head">
+          <div class="col-title">
+            <span>Servers</span>
+            <span class="srv-count">{visibleServers.length}</span>
           </div>
-        {/if}
-
-        {#if mode === 'token' && selected.kind === 'official' && !registering}
-          <label class="field">
-            <span class="ico">🔑</span>
-            <input type="password" placeholder="Auth token" bind:value={token} autocomplete="off" />
-          </label>
-          <div class="hint">
-            Generate a token at <span class="amber">screeps.com → Account → Auth Tokens</span> (full access recommended).
-          </div>
-        {:else}
-          <label class="field">
-            <span class="ico">👤</span>
-            <input placeholder={selected.kind === 'official' ? 'E-mail or username' : 'Username'} bind:value={email} autocomplete="username" />
-          </label>
-          <label class="field">
-            <span class="ico">🔒</span>
-            <input type="password" placeholder="Password" bind:value={password} autocomplete="current-password" />
-          </label>
-          {#if selected.kind === 'private' && !registering}
-            <label class="field">
-              <span class="ico">🛡</span>
-              <input type="password" placeholder="Server password (optional)" bind:value={serverPassword} autocomplete="off" />
-            </label>
-          {/if}
-          <label class="check"><input type="checkbox" bind:checked={savePassword} /> Remember password</label>
-          {#if selected.kind === 'private'}
-            <div class="hint">Private servers need <span class="amber">screepsmod-auth</span> for password sign-in.</div>
-          {/if}
-        {/if}
-
-        {#if message}<div class="error">{message}</div>{/if}
-
-        <div class="controls">
-          {#if registering}
-            <button class="btn primary" class:loading={busy} type="button" disabled={busy} onclick={register}>Register</button>
-            <button class="btn flat" type="button" onclick={() => (registering = false)}>Back</button>
-          {:else}
-            <button class="btn primary" class:loading={busy} type="submit" disabled={busy}>Sign in</button>
-            {#if selected.kind === 'private'}
-              <button class="btn flat" type="button" onclick={() => (registering = true)}>Register</button>
+          <div class="head-actions">
+            {#if manageMode && hasVisiblePtrOrSeason}
+              <button
+                type="button"
+                class="pill-btn subtle"
+                title="Hide Official PTR and Season servers"
+                onclick={hidePtrAndSeason}
+              >
+                Hide PTR/Season
+              </button>
             {/if}
-          {/if}
+            <button
+              type="button"
+              class="pill-btn"
+              class:active={manageMode}
+              title="Reorder servers or hide unused PTR / Season"
+              onclick={() => {
+                manageMode = !manageMode;
+                editingId = null;
+              }}
+            >
+              {manageMode ? 'Done' : 'Manage'}
+            </button>
+            <button
+              type="button"
+              class="pill-btn accent"
+              onclick={() => (adding = !adding)}
+            >
+              {adding ? 'Cancel' : '+ Add'}
+            </button>
+          </div>
+        </header>
+
+        {#if adding}
+          <form class="add-form" onsubmit={addServer}>
+            <input type="text" placeholder="Server name (optional)" bind:value={newName} />
+            <input type="text" placeholder="Host, e.g. 127.0.0.1:21025 or https://server.com" bind:value={newUrl} required />
+            <div class="add-form-foot">
+              <button class="btn-primary sm" type="submit">Add server</button>
+            </div>
+          </form>
+        {/if}
+
+        <div class="srv-list">
+          {#each displayedServers as s, idx (s.id)}
+            {@const st = serverStatus[s.id]}
+            {@const isSelected = selected?.id === s.id}
+            {#if editingId === s.id}
+              <form class="edit-row" onsubmit={(e) => commitEditServer(e, s)}>
+                <input type="text" placeholder="Server name" bind:value={editName} />
+                <input type="text" placeholder="URL" bind:value={editUrl} required />
+                <div class="edit-row-btns">
+                  <button type="submit" class="pill-btn accent">Save</button>
+                  <button type="button" class="pill-btn" onclick={() => (editingId = null)}>Cancel</button>
+                </div>
+              </form>
+            {:else}
+              <div
+                class="srv-item"
+                class:active={isSelected}
+                class:is-hidden={s.hidden}
+                class:dragging={dragId === s.id}
+                class:drag-over={dragOverId === s.id}
+                draggable="true"
+                role="button"
+                tabindex="0"
+                onclick={() => (selectedId = s.id)}
+                onkeydown={(e) => e.key === 'Enter' && (selectedId = s.id)}
+                ondragstart={(e) => onDragStart(e, s.id)}
+                ondragover={(e) => onDragOver(e, s.id)}
+                ondragleave={() => dragOverId === s.id && (dragOverId = null)}
+                ondrop={(e) => onDrop(e, s.id)}
+                ondragend={onDragEnd}
+              >
+                <span class="drag-grip" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
+                <span
+                  class="status-bar"
+                  class:ok={st?.ok}
+                  class:down={st && !st.ok}
+                  class:probing={st === null}
+                  title={st?.ok ? 'Online' : st === null ? 'Checking…' : 'Offline'}
+                ></span>
+
+                <div class="srv-main">
+                  <div class="srv-name-line">
+                    <span class="srv-name">{s.name}</span>
+                    {#if s.hidden}
+                      <span class="tag hidden-tag">Hidden</span>
+                    {:else if s.kind === 'official'}
+                      <span class="tag off-tag">Official</span>
+                    {/if}
+                  </div>
+                  <div class="srv-meta">
+                    <span class="srv-host">{shortHost(s.url)}</span>
+                    {#if st?.ok && st.users !== undefined}
+                      <span class="sep">·</span>
+                      <span>{st.users} players</span>
+                    {/if}
+                    {#if s.username}
+                      <span class="sep">·</span>
+                      <span class="srv-user">{s.username}</span>
+                    {/if}
+                  </div>
+                </div>
+
+                <!-- Reorder & visibility / edit controls -->
+                <div
+                  class="srv-ops"
+                  class:always-show={manageMode}
+                  role="presentation"
+                  onclick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    class="op-ico"
+                    title="Move up"
+                    disabled={idx === 0}
+                    onclick={() => moveServerById(s.id, -1)}
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    class="op-ico"
+                    title="Move down"
+                    disabled={idx === displayedServers.length - 1}
+                    onclick={() => moveServerById(s.id, 1)}
+                  >
+                    ↓
+                  </button>
+                  {#if manageMode || s.id === 'ptr' || s.id === 'season'}
+                    <button
+                      type="button"
+                      class="op-ico"
+                      class:muted-eye={s.hidden}
+                      title={s.hidden ? `Show ${s.name}` : `Hide ${s.name}`}
+                      disabled={!s.hidden && visibleServers.length <= 1}
+                      onclick={() => toggleHide(s)}
+                    >
+                      {s.hidden ? 'Show' : 'Hide'}
+                    </button>
+                  {/if}
+                  {#if !s.builtin && manageMode}
+                    <button type="button" class="op-ico" title="Edit server" onclick={() => startEditServer(s)}>✎</button>
+                    <button type="button" class="op-ico danger" title="Remove server" onclick={() => removeServer(s)}>×</button>
+                  {/if}
+                </div>
+              </div>
+            {/if}
+          {/each}
         </div>
-      </form>
-    {/if}
+
+        <footer class="srv-footer">
+          {#if hiddenServers.length > 0 && !manageMode}
+            <span class="hidden-summary">
+              {hiddenServers.length} hidden ({hiddenServers.map((s) => s.name.replace(/^Official — /, '')).join(', ')})
+            </span>
+            <button type="button" class="foot-link" onclick={() => (manageMode = true)}>Show / Manage</button>
+          {:else}
+            <span class="hidden-summary">Drag rows or click Manage to reorder / hide servers</span>
+          {/if}
+        </footer>
+      </section>
+
+      <!-- Right Column: Sign In / Register Form -->
+      <section class="col-auth">
+        {#if selected}
+          {@const st = serverStatus[selected.id]}
+          <form class="auth-form" onsubmit={submit}>
+            <div class="auth-head">
+              <h2>{registering ? 'Create account' : 'Sign in'}</h2>
+              <div class="auth-srv-row">
+                <span class="auth-srv-name">{selected.name}</span>
+                <span
+                  class="status-pill"
+                  class:ok={st?.ok}
+                  class:down={st && !st.ok}
+                  class:probing={st === null}
+                >
+                  {#if st?.ok}
+                    Online{st.users !== undefined ? ` · ${st.users}` : ''}
+                  {:else if st === null}
+                    Checking…
+                  {:else}
+                    Offline
+                  {/if}
+                </span>
+                <button
+                  type="button"
+                  class="reprobe-btn"
+                  title="Recheck server status"
+                  onclick={() => probe(selected)}
+                >
+                  ↻
+                </button>
+              </div>
+              <div class="auth-srv-url">{selected.url}</div>
+            </div>
+
+            {#if selected.kind === 'official' && !registering}
+              <div class="mode-seg" role="tablist">
+                <button type="button" class:active={mode === 'token'} onclick={() => (mode = 'token')}>
+                  Auth token
+                </button>
+                <button type="button" class:active={mode === 'password'} onclick={() => (mode = 'password')}>
+                  Email / password
+                </button>
+              </div>
+            {/if}
+
+            <div class="fields">
+              {#if mode === 'token' && selected.kind === 'official' && !registering}
+                <div class="field-group">
+                  <label for="login-token">Auth Token</label>
+                  <div class="input-box">
+                    <svg class="f-ico" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M12.65 10A5.99 5.99 0 007 6a6 6 0 100 12 5.99 5.99 0 005.65-4H17v4h4v-4h2v-4H12.65zM7 14a2 2 0 110-4 2 2 0 010 4z" />
+                    </svg>
+                    <input
+                      id="login-token"
+                      type={showSecret ? 'text' : 'password'}
+                      placeholder="Paste full-access auth token"
+                      bind:value={token}
+                      autocomplete="off"
+                    />
+                    <button
+                      type="button"
+                      class="vis-btn"
+                      title={showSecret ? 'Hide' : 'Show'}
+                      onclick={() => (showSecret = !showSecret)}
+                    >
+                      {showSecret ? 'Hide' : 'Show'}
+                    </button>
+                  </div>
+                </div>
+                <div class="hint">
+                  Generate a token at <span class="amber">screeps.com → Account → Auth Tokens</span> (full access recommended).
+                </div>
+              {:else}
+                <div class="field-group">
+                  <label for="login-email">{selected.kind === 'official' ? 'Email or Username' : 'Username'}</label>
+                  <div class="input-box">
+                    <svg class="f-ico" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M12 12c2.7 0 5-2.3 5-5s-2.3-5-5-5-5 2.3-5 5 2.3 5 5 5zm0 2c-3.3 0-10 1.7-10 5v3h20v-3c0-3.3-6.7-5-10-5z" />
+                    </svg>
+                    <input
+                      id="login-email"
+                      type="text"
+                      placeholder={selected.kind === 'official' ? 'Email or username' : 'Username'}
+                      bind:value={email}
+                      autocomplete="username"
+                    />
+                  </div>
+                </div>
+
+                <div class="field-group">
+                  <label for="login-pass">Password</label>
+                  <div class="input-box">
+                    <svg class="f-ico" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M18 8h-1V6a5 5 0 00-10 0v2H6a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V10a2 2 0 00-2-2zm-6 9a2 2 0 110-4 2 2 0 010 4zm3.1-9H8.9V6a3.1 3.1 0 116.2 0v2z" />
+                    </svg>
+                    <input
+                      id="login-pass"
+                      type={showSecret ? 'text' : 'password'}
+                      placeholder="Password"
+                      bind:value={password}
+                      autocomplete="current-password"
+                    />
+                    <button
+                      type="button"
+                      class="vis-btn"
+                      title={showSecret ? 'Hide' : 'Show'}
+                      onclick={() => (showSecret = !showSecret)}
+                    >
+                      {showSecret ? 'Hide' : 'Show'}
+                    </button>
+                  </div>
+                </div>
+
+                {#if selected.kind === 'private' && !registering}
+                  <div class="field-group">
+                    <label for="login-srv-pass">Server Password <span class="opt">(optional)</span></label>
+                    <div class="input-box">
+                      <svg class="f-ico" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z" />
+                      </svg>
+                      <input
+                        id="login-srv-pass"
+                        type="password"
+                        placeholder="Leave blank if none"
+                        bind:value={serverPassword}
+                        autocomplete="off"
+                      />
+                    </div>
+                  </div>
+                {/if}
+
+                <label class="check-row">
+                  <input type="checkbox" bind:checked={savePassword} />
+                  <span>Remember password on this device</span>
+                </label>
+
+                {#if selected.kind === 'private'}
+                  <div class="hint">Private servers require <span class="amber">screepsmod-auth</span> for password sign-in.</div>
+                {/if}
+              {/if}
+            </div>
+
+            {#if message}
+              <div class="err-box">{message}</div>
+            {/if}
+
+            <div class="auth-actions">
+              {#if registering}
+                <button class="btn-primary full" type="button" disabled={busy} onclick={register}>
+                  {busy ? 'Creating account…' : 'Register & Sign in'}
+                </button>
+                <button class="link-alt" type="button" onclick={() => (registering = false)}>
+                  ← Back to Sign in
+                </button>
+              {:else}
+                <button class="btn-primary full" type="submit" disabled={busy}>
+                  {busy ? 'Connecting…' : 'Sign in'}
+                </button>
+                {#if selected.kind === 'private'}
+                  <button class="link-alt" type="button" onclick={() => (registering = true)}>
+                    Don't have an account? Register on this server
+                  </button>
+                {/if}
+              {/if}
+            </div>
+          </form>
+        {/if}
+      </section>
+    </div>
   </div>
 </div>
 
 <style>
+  /* Full-screen centered dark Screeps backdrop */
   .login-screen {
     height: 100%;
+    width: 100%;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    background:
+      radial-gradient(55% 45% at 50% 18%, rgba(89, 115, 255, 0.14), transparent 72%),
+      radial-gradient(45% 40% at 50% 88%, rgba(255, 209, 128, 0.05), transparent 70%),
+      linear-gradient(180deg, #1b1d24 0%, #14161b 100%);
+    color: #ccc;
+    font-family: Roboto, sans-serif;
+  }
+
+  /* Perfectly centered both vertically and horizontally */
+  .login-center {
+    margin: auto;
+    width: 100%;
+    max-width: 860px;
+    padding: 32px 24px;
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding-top: 7vh;
-    background: radial-gradient(60% 40% at 20% 10%, rgba(89, 115, 255, 0.12), transparent),
-      linear-gradient(to bottom, #222 0%, #111 100%);
-    overflow: auto;
+    gap: 26px;
   }
+
   .brand {
-    text-align: center;
-    margin-bottom: 36px;
-  }
-  .logo {
-    font-size: 42px;
-    letter-spacing: 10px;
-    font-weight: 300;
-    color: var(--amber);
-  }
-  .sub {
-    color: var(--text-muted);
-    font-size: 12px;
-    margin-top: 6px;
-    letter-spacing: 1px;
-  }
-  .panels {
     display: flex;
-    gap: 24px;
-    align-items: flex-start;
-  }
-  .servers {
-    width: 380px;
-  }
-  .servers-head {
-    display: flex;
-    justify-content: space-between;
+    flex-direction: column;
     align-items: center;
-    color: var(--ui-text-60);
-    text-transform: uppercase;
-    font-size: 11px;
-    font-weight: bold;
-    margin-bottom: 8px;
+    text-align: center;
   }
-  .add {
+  .brand-logo {
+    height: 44px;
+    width: auto;
+    display: block;
+    filter: drop-shadow(0 4px 20px rgba(89, 115, 255, 0.32));
+  }
+  .brand-sub {
+    margin-top: 9px;
+    font-size: 12px;
+    letter-spacing: 0.9px;
+    color: rgba(255, 255, 255, 0.42);
+  }
+
+  /* Unified Two-Column Launcher Card */
+  .launcher-card {
+    width: 100%;
+    display: flex;
+    align-items: stretch;
+    background: rgba(29, 32, 39, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 10px;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65);
+    overflow: hidden;
+  }
+  @media (max-width: 760px) {
+    .launcher-card {
+      flex-direction: column;
+    }
+  }
+
+  /* Left Column: Servers */
+  .col-servers {
+    width: 430px;
+    flex: 0 0 430px;
+    display: flex;
+    flex-direction: column;
+    background: rgba(22, 24, 30, 0.65);
+    border-right: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  @media (max-width: 760px) {
+    .col-servers {
+      width: 100%;
+      flex: none;
+      border-right: none;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }
+  }
+  .col-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 14px 16px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .col-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: rgba(255, 255, 255, 0.55);
+  }
+  .srv-count {
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.07);
+    color: rgba(255, 255, 255, 0.65);
+  }
+  .head-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .pill-btn {
+    padding: 4px 10px;
+    border-radius: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.04);
+    color: #ccc;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.12s, color 0.12s, border-color 0.12s;
+  }
+  .pill-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+  }
+  .pill-btn.active {
+    background: rgba(255, 209, 128, 0.15);
+    border-color: rgba(255, 209, 128, 0.45);
+    color: #ffd180;
+  }
+  .pill-btn.accent {
+    background: rgba(89, 115, 255, 0.18);
+    border-color: rgba(89, 115, 255, 0.45);
+    color: #b7c4ff;
+  }
+  .pill-btn.accent:hover {
+    background: rgba(89, 115, 255, 0.3);
+    color: #fff;
+  }
+  .pill-btn.subtle {
+    font-size: 10.5px;
+    color: rgba(255, 255, 255, 0.55);
+  }
+
+  .add-form,
+  .edit-row {
+    padding: 12px 14px;
+    background: rgba(17, 19, 24, 0.8);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .add-form input,
+  .edit-row input {
+    height: 32px;
+    padding: 0 10px;
+    background: #14161b;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 4px;
+    color: #eee;
+    font-size: 12.5px;
+  }
+  .add-form input:focus,
+  .edit-row input:focus {
+    outline: none;
+    border-color: #5973ff;
+  }
+  .add-form-foot,
+  .edit-row-btns {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  .srv-list {
+    flex: 1;
+    min-height: 240px;
+    max-height: 410px;
+    overflow-y: auto;
+    padding: 10px;
     display: flex;
     flex-direction: column;
     gap: 6px;
-    margin-bottom: 10px;
   }
-  .list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .card {
+
+  .srv-item {
     display: flex;
     align-items: center;
-    gap: 14px;
-    height: 64px;
-    padding: 0 16px;
-    background: var(--ui-card);
-    border-radius: 4px;
+    gap: 10px;
+    padding: 10px 10px 10px 6px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.04);
+    background: rgba(34, 36, 43, 0.72);
     cursor: pointer;
-    transition: box-shadow 0.26s, background 0.26s;
     position: relative;
+    transition: background 0.14s, border-color 0.14s, opacity 0.14s;
   }
-  .card:hover {
-    box-shadow: 0 0 0 1px rgba(89, 115, 255, 0.3), 0 0 30px rgba(89, 115, 255, 0.06);
+  .srv-item:hover {
+    background: rgba(42, 45, 56, 0.9);
+    border-color: rgba(89, 115, 255, 0.25);
   }
-  .card.active {
-    box-shadow: 0 0 0 1px var(--ui-accent), 0 0 20px rgba(89, 115, 255, 0.16);
+  .srv-item.active {
+    background: rgba(89, 115, 255, 0.14);
+    border-color: rgba(89, 115, 255, 0.55);
+    box-shadow: 0 0 20px rgba(89, 115, 255, 0.1);
   }
-  .card.official.active {
-    background: var(--ui-primary);
+  .srv-item.is-hidden {
+    opacity: 0.48;
   }
-  .status {
-    width: 2px;
-    height: 32px;
+  .srv-item.is-hidden:hover {
+    opacity: 0.85;
+  }
+  .srv-item.dragging {
+    opacity: 0.35;
+  }
+  .srv-item.drag-over {
+    border-top: 2px solid #ffd180;
+  }
+
+  .drag-grip {
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.22);
+    cursor: grab;
+    user-select: none;
+    padding: 0 2px;
+    letter-spacing: -2px;
+    flex-shrink: 0;
+  }
+  .srv-item:hover .drag-grip {
+    color: rgba(255, 255, 255, 0.5);
+  }
+
+  .status-bar {
+    width: 3px;
+    height: 30px;
+    border-radius: 2px;
     background: #555;
-    border-radius: 1px;
+    flex-shrink: 0;
   }
-  .status.ok {
-    background: var(--ui-success);
-  }
-  .status.down {
-    background: #ec3a3c;
-  }
-  .status.loading {
-    animation: pulse 1s infinite alternate;
-  }
+  .status-bar.ok { background: #47b165; }
+  .status-bar.down { background: #ec3a3c; }
+  .status-bar.probing { animation: pulse 1s infinite alternate; }
   @keyframes pulse {
-    to {
-      opacity: 0.3;
-    }
+    to { opacity: 0.25; }
   }
-  .info {
+
+  .srv-main {
     flex: 1;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
   }
-  .name {
-    font-size: 15px;
+  .srv-name-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .srv-name {
+    font-size: 13.5px;
     font-weight: 500;
-    color: var(--ui-text-80);
-  }
-  .host {
-    font-size: 12px;
-    color: var(--ui-text-40);
+    color: #eee;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .card.official.active .host {
-    color: rgba(255, 255, 255, 0.6);
+  .tag {
+    font-size: 9px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    padding: 1px 5px;
+    border-radius: 3px;
+    flex-shrink: 0;
   }
-  .user {
-    color: var(--amber);
+  .off-tag {
+    background: rgba(89, 115, 255, 0.2);
+    color: #9fb0ff;
   }
-  .remove {
+  .hidden-tag {
+    background: rgba(255, 255, 255, 0.08);
+    color: #888;
+  }
+  .srv-meta {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    color: rgba(255, 255, 255, 0.42);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .srv-host {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sep {
+    opacity: 0.4;
+  }
+  .srv-user {
+    color: #ffd180;
+    font-weight: 500;
+  }
+
+  /* Quick reorder / hide / edit controls */
+  .srv-ops {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+    opacity: 0;
+    transition: opacity 0.12s;
+  }
+  .srv-item:hover .srv-ops,
+  .srv-ops.always-show {
+    opacity: 1;
+  }
+  .op-ico {
+    height: 22px;
+    min-width: 22px;
+    padding: 0 5px;
+    border-radius: 3px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(20, 22, 27, 0.85);
+    color: rgba(255, 255, 255, 0.65);
+    font-size: 10.5px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .op-ico:hover:not(:disabled) {
+    background: #303444;
+    color: #fff;
+    border-color: rgba(89, 115, 255, 0.45);
+  }
+  .op-ico.muted-eye {
+    color: #ffd180;
+    border-color: rgba(255, 209, 128, 0.35);
+  }
+  .op-ico.danger:hover:not(:disabled) {
+    background: rgba(236, 58, 60, 0.25);
+    border-color: rgba(236, 58, 60, 0.55);
+    color: #ff9e9e;
+  }
+  .op-ico:disabled {
+    opacity: 0.25;
+    cursor: not-allowed;
+  }
+
+  .srv-footer {
+    padding: 10px 14px;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.36);
+  }
+  .hidden-summary {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .foot-link {
     background: none;
     border: none;
-    color: #666;
-    font-size: 18px;
+    padding: 0;
+    color: #88a4ff;
+    font-size: 11px;
     cursor: pointer;
+    flex-shrink: 0;
   }
-  .remove:hover {
-    color: #ccc;
+  .foot-link:hover {
+    text-decoration: underline;
+    color: #b4c6ff;
   }
-  .window {
-    width: 340px;
-    background: #222;
-    border-radius: 10px;
-    padding: 20px 22px;
-    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+
+  /* Right Column: Auth Form */
+  .col-auth {
+    flex: 1;
+    min-width: 0;
+    padding: 28px 30px;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    justify-content: center;
   }
-  h2 {
-    margin: 0;
-    text-align: center;
-    color: var(--amber);
-    font-weight: 300;
-    font-size: 24px;
-  }
-  .server-name {
-    text-align: center;
-    color: var(--text-muted);
-    font-size: 12px;
-    margin-top: -6px;
-    margin-bottom: 6px;
-  }
-  .tabs {
+  .auth-form {
     display: flex;
-    border-bottom: 1px solid #444;
+    flex-direction: column;
+    gap: 18px;
   }
-  .tabs button {
-    flex: 1;
+  .auth-head h2 {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 400;
+    color: #fff;
+  }
+  .auth-srv-row {
+    margin-top: 6px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .auth-srv-name {
+    font-size: 13.5px;
+    font-weight: 500;
+    color: #ffd180;
+  }
+  .status-pill {
+    font-size: 10.5px;
+    padding: 1px 7px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.06);
+    color: #999;
+  }
+  .status-pill.ok {
+    background: rgba(71, 177, 101, 0.16);
+    color: #7ee098;
+  }
+  .status-pill.down {
+    background: rgba(236, 58, 60, 0.16);
+    color: #ff9a9a;
+  }
+  .reprobe-btn {
     background: none;
     border: none;
-    padding: 6px;
-    color: var(--text-label);
+    padding: 0 3px;
+    color: rgba(255, 255, 255, 0.4);
+    font-size: 13px;
     cursor: pointer;
-    border-bottom: 2px solid transparent;
   }
-  .tabs button.active {
-    color: var(--text-bright);
-    border-bottom-color: var(--primary);
+  .reprobe-btn:hover {
+    color: #fff;
   }
-  .field {
+  .auth-srv-url {
+    margin-top: 2px;
+    font-size: 11px;
+    font-family: var(--font-mono);
+    color: rgba(255, 255, 255, 0.35);
+  }
+
+  .mode-seg {
+    display: flex;
+    background: #14161b;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 5px;
+    padding: 3px;
+    gap: 3px;
+  }
+  .mode-seg button {
+    flex: 1;
+    border: none;
+    border-radius: 4px;
+    padding: 7px 10px;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.55);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.14s, color 0.14s;
+  }
+  .mode-seg button.active {
+    background: #3f51b5;
+    color: #fff;
+  }
+
+  .fields {
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+  }
+  .field-group {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .field-group label {
+    font-size: 11.5px;
+    color: rgba(255, 255, 255, 0.6);
+    font-weight: 500;
+  }
+  .field-group label .opt {
+    font-weight: 400;
+    color: rgba(255, 255, 255, 0.32);
+  }
+  .input-box {
     display: flex;
     align-items: center;
-    gap: 10px;
-    border-bottom: 1px solid #444;
+    gap: 9px;
+    height: 38px;
+    padding: 0 11px;
+    background: #14161b;
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    border-radius: 5px;
+    transition: border-color 0.14s, box-shadow 0.14s;
   }
-  .field:focus-within {
-    border-bottom: 2px solid var(--primary);
+  .input-box:focus-within {
+    border-color: #5973ff;
+    box-shadow: 0 0 0 2px rgba(89, 115, 255, 0.18);
   }
-  .field .ico {
-    width: 24px;
-    text-align: center;
-    opacity: 0.5;
-    filter: grayscale(1);
+  .f-ico {
+    width: 16px;
+    height: 16px;
+    fill: rgba(255, 255, 255, 0.36);
+    flex-shrink: 0;
   }
-  .field input {
+  .input-box input {
     flex: 1;
+    min-width: 0;
     background: transparent;
-    font-size: 16px;
-    padding: 8px 0;
+    border: none;
+    color: #eee;
+    font-size: 13.5px;
+    padding: 0;
     box-shadow: none !important;
   }
-  .check {
-    color: var(--text-label);
-    font-size: 12px;
-    display: flex;
+  .input-box input:focus {
+    outline: none;
+  }
+  .vis-btn {
+    background: none;
+    border: none;
+    padding: 2px 4px;
+    color: rgba(255, 255, 255, 0.42);
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .vis-btn:hover {
+    color: #fff;
+  }
+
+  .check-row {
+    display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 7px;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.6);
+    cursor: pointer;
+  }
+  .check-row input {
+    accent-color: #5973ff;
   }
   .hint {
-    font-size: 11px;
-    color: var(--text-muted);
+    font-size: 11.5px;
+    color: rgba(255, 255, 255, 0.4);
     line-height: 1.5;
   }
-  .error {
-    color: var(--warn);
-    font-size: 12px;
+  .amber {
+    color: #ffd180;
   }
-  .controls {
+  .err-box {
+    padding: 9px 12px;
+    border-radius: 4px;
+    background: rgba(236, 58, 60, 0.14);
+    border-left: 3px solid #ec3a3c;
+    color: #ff9e9e;
+    font-size: 12.5px;
+  }
+
+  .auth-actions {
     display: flex;
-    gap: 8px;
-    align-items: center;
-    margin-top: 4px;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 2px;
   }
-  .controls .btn.primary {
-    min-width: 100px;
+  .btn-primary {
+    height: 40px;
+    padding: 0 18px;
+    border: none;
+    border-radius: 5px;
+    background: linear-gradient(186.7deg, #542fbf 0%, #2957d3 100%);
+    box-shadow: 0 4px 18px rgba(89, 115, 255, 0.28);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 500;
+    letter-spacing: 0.3px;
+    cursor: pointer;
+    transition: box-shadow 0.15s, opacity 0.15s;
+  }
+  .btn-primary.sm {
+    height: 30px;
+    font-size: 12px;
+    padding: 0 12px;
+  }
+  .btn-primary.full {
+    width: 100%;
+  }
+  .btn-primary:hover:not(:disabled) {
+    box-shadow: 0 4px 24px rgba(89, 115, 255, 0.55);
+  }
+  .btn-primary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .link-alt {
+    background: none;
+    border: none;
+    padding: 4px 0;
+    color: #88a4ff;
+    font-size: 12px;
+    cursor: pointer;
+    text-align: center;
+  }
+  .link-alt:hover {
+    text-decoration: underline;
+    color: #b4c6ff;
   }
 </style>

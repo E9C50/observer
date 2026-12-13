@@ -715,24 +715,82 @@
       {:else if obj.type === 'tombstone'}
         {@const decay = ticksLeft(obj.decayTime, gameTime)}
         {@const ownerId = obj.user || obj.creepOwner}
+        {@const isPcTomb = Boolean(obj.powerCreepName || obj.powerCreepClassName)}
+        {@const pcTombPowers =
+          obj.powerCreepPowers && typeof obj.powerCreepPowers === 'object'
+            ? Object.entries(obj.powerCreepPowers as Record<string, any>)
+                .filter(([, pv]) => (Number(pv?.level) || 0) > 0)
+                .sort((a, b) => (Number(b[1]?.level) || 0) - (Number(a[1]?.level) || 0) || Number(a[0]) - Number(b[0]))
+            : []}
         {#if ownerId}
           <OwnerRow username={resolveUsername(state, ownerId)} userId={ownerId} />
         {/if}
-        {#if obj.creepName}
+        {#if isPcTomb}
+          {#if obj.powerCreepName}
+            <div class="prop-line"><span class="label">Power Creep:</span><span class="selectable">{obj.powerCreepName}</span></div>
+          {/if}
+          {#if obj.powerCreepClassName}
+            <div class="prop-line"><span class="label">Class:</span>{obj.powerCreepClassName}</div>
+          {/if}
+          {#if typeof obj.powerCreepLevel === 'number'}
+            <div class="prop-line"><span class="label">Level:</span>{obj.powerCreepLevel}</div>
+          {/if}
+        {:else if obj.creepName}
           <div class="prop-line"><span class="label">Creep:</span><span class="selectable">{obj.creepName}</span></div>
         {/if}
         <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
         {#if obj.deathTime}
           <div class="prop-line"><span class="label">Died at:</span>tick #{fmtNum(obj.deathTime)}</div>
         {/if}
-        {#if typeof obj.creepTicksToLive === 'number'}
-          <div class="prop-line"><span class="label">TTL left:</span>{fmtNum(obj.creepTicksToLive)}</div>
+        {#if typeof (obj.creepTicksToLive ?? obj.powerCreepTicksToLive) === 'number'}
+          <div class="prop-line">
+            <span class="label">TTL left:</span>{fmtNum(Math.max(0, obj.creepTicksToLive ?? obj.powerCreepTicksToLive))}
+          </div>
         {/if}
-        {#if obj.creepSaying}
-          <div class="say-box selectable">&ldquo;{obj.creepSaying}&rdquo;</div>
+        {#if obj.creepSaying || obj.powerCreepSaying}
+          <div class="say-box selectable">&ldquo;{obj.creepSaying || obj.powerCreepSaying}&rdquo;</div>
         {/if}
         {#if decay !== null}
           <div class="prop-line"><span class="label">Decay in:</span>{fmtNum(decay)}</div>
+        {/if}
+        {#if obj.creepBody}
+          <CreepBody body={obj.creepBody} showSummary title="Creep Body" />
+        {/if}
+        {#if pcTombPowers.length > 0}
+          <div class="body pc-powers-block">
+            <div class="body-header">
+              <span class="label">Powers</span>
+              <span class="pull-right">{pcTombPowers.length}</span>
+            </div>
+            <div class="pc-powers-list">
+              {#each pcTombPowers as [pid, pval] (pid)}
+                {@const meta = POWER_MAP.get(Number(pid))}
+                {@const lvl = Math.max(1, Math.min(5, Number(pval?.level) || 1))}
+                <div class="pc-power-item">
+                  <div class="pc-power-icon">
+                    {#if meta?.icon}
+                      <img src={meta.icon} alt="" />
+                    {:else}
+                      <svg viewBox="0 0 32 32" aria-hidden="true">
+                        <circle cx="16" cy="16" r="11.5" fill="none" stroke="#cc3d3e" stroke-width="1.4" stroke-dasharray="56 16" />
+                        <path d="M16 9l2.2 2.2 3-.6.6 3L24 16l-2.2 2.2-.6 3-3-.6L16 23l-2.2-2.2-3 .6-.6-3L8 16l2.2-2.2.6-3 3 .6z" fill="#cc3d3e" />
+                        <circle cx="16" cy="16" r="3.2" fill="#f4e383" />
+                      </svg>
+                    {/if}
+                  </div>
+                  <div class="pc-power-mid">
+                    <div class="pc-power-name">{meta?.name ?? `#${pid}`}</div>
+                    <div class="pc-power-pips">
+                      {#each [1, 2, 3, 4, 5] as n}
+                        <span class="pc-pip" class:on={n <= lvl}></span>
+                      {/each}
+                      <span class="pc-power-lv">Lv {lvl}</span>
+                    </div>
+                  </div>
+                </div>
+              {/each}
+            </div>
+          </div>
         {/if}
         <StoreView {store} title="Store" showEmpty />
 

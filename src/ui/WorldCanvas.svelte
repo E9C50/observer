@@ -12,7 +12,8 @@
   let tickRaf = 0;
   let error = $state('');
 
-  async function create() {
+  async function create(preserveCamera = false) {
+    const prevRoom = preserveCamera ? (ui.cameraRoom || session.server?.lastRoom || null) : null;
     view?.destroy();
     view = new WorldView();
     ui.world = view;
@@ -52,8 +53,39 @@
       console.error(e);
       return;
     }
-    const start = session.server?.lastRoom || (await startRoom());
+    const start = prevRoom || (await firstOwnedRoom()) || (await startRoom()) || session.server?.lastRoom;
     view.goToRoom(start || 'W1N1', { roomPx: Math.min(el.clientWidth, el.clientHeight) * 0.9, animate: false });
+  }
+
+  /** Locate the player's own first controlled room (preferring current shard, falling back to first active shard). */
+  async function firstOwnedRoom(): Promise<string | null> {
+    const api = session.api;
+    const uid = session.userId;
+    if (!api || !uid) return null;
+    try {
+      const r = await api.userRooms(uid);
+      if (r?.shards && typeof r.shards === 'object') {
+        const curSh = session.shard;
+        if (curSh && Array.isArray(r.shards[curSh]) && r.shards[curSh].length > 0) {
+          return String(r.shards[curSh][0]);
+        }
+        for (const [sh, list] of Object.entries(r.shards)) {
+          if (Array.isArray(list) && list.length > 0) {
+            if (sh && sh !== session.shard && session.shards.some((s) => s.name === sh)) {
+              lastShard = sh;
+              session.setShard(sh);
+              view?.resetForShard();
+            }
+            return String(list[0]);
+          }
+        }
+      } else if (Array.isArray(r?.rooms) && r.rooms.length > 0) {
+        return String(r.rooms[0]);
+      }
+      return null;
+    } catch {
+      return null;
+    }
   }
 
   async function startRoom(): Promise<string | null> {
@@ -92,7 +124,7 @@
   $effect(() => {
     const s = session.settings;
     const key = `${s.lighting}|${s.terrainResolution}|${s.resolutionScale}|${s.maxFPS}`;
-    if (lastKey && key !== lastKey) create();
+    if (lastKey && key !== lastKey) create(true);
     lastKey = key;
   });
 

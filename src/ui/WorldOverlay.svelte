@@ -153,10 +153,27 @@
     return { st, own };
   });
 
+  let flagNameLoading = $state(false);
+
+  async function refreshFlagName(force = false) {
+    if (!session.api || flagNameLoading) return;
+    if (!force && ui.flagName.trim()) return;
+    flagNameLoading = true;
+    try {
+      const gen = await session.api.genUniqueFlagName(session.shard ?? undefined);
+      if (gen?.name) ui.flagName = gen.name;
+    } catch {
+      if (!ui.flagName.trim()) ui.flagName = 'Flag1';
+    } finally {
+      flagNameLoading = false;
+    }
+  }
+
   function setMode(m: ToolMode) {
     if (m !== 'moveFlag') ui.movingFlag = null;
     ui.mode = ui.mode === m && m !== 'view' ? 'view' : m;
     if (ui.mode === 'construct') ui.asideOpen = true;
+    if (ui.mode === 'flag') void refreshFlagName(true);
     syncGhost();
   }
 
@@ -164,7 +181,12 @@
     const w = ui.world;
     if (!w) return;
     if (ui.mode === 'construct') w.ghost = { kind: 'construct', color: 0x78a178, label: ui.constructType };
-    else if (ui.mode === 'flag') w.ghost = { kind: 'flag', color: parseInt(FLAG_COLORS[ui.flagColor].slice(1), 16) };
+    else if (ui.mode === 'flag')
+      w.ghost = {
+        kind: 'flag',
+        color: parseInt(FLAG_COLORS[ui.flagColor].slice(1), 16),
+        label: ui.flagName.trim() || undefined,
+      };
     else if (ui.mode === 'moveFlag' && ui.movingFlag) {
       const hex = FLAG_COLORS[ui.movingFlag.color] || '#FFFFFF';
       w.ghost = { kind: 'flag', color: parseInt(hex.slice(1), 16), label: ui.movingFlag.name };
@@ -175,6 +197,7 @@
   $effect(() => {
     void ui.mode;
     void ui.constructType;
+    void ui.flagName;
     void ui.flagColor;
     void ui.movingFlag;
     syncGhost();
@@ -349,6 +372,25 @@
 
 {#if ui.mode === 'flag'}
   <div class="tool-popup fade-in">
+    <div class="popup-title">Flag name</div>
+    <div class="flag-name-row">
+      <input
+        type="text"
+        class="flag-name-input"
+        maxlength="60"
+        placeholder="Auto-generated if empty…"
+        bind:value={ui.flagName}
+      />
+      <button
+        type="button"
+        class="flag-gen-btn"
+        disabled={flagNameLoading}
+        title="Generate unique flag name"
+        onclick={() => refreshFlagName(true)}
+      >
+        ↻
+      </button>
+    </div>
     <div class="popup-title">Flag color</div>
     <div class="colors">
       {#each Object.entries(FLAG_COLORS) as [id, c]}
@@ -361,7 +403,7 @@
         <button type="button" class="swatch" class:active={ui.flagSecondary === +id} style="background:{c}" aria-label="secondary {id}" onclick={() => (ui.flagSecondary = +id)}></button>
       {/each}
     </div>
-    <div class="hint">Click a tile in a detailed room to place a flag</div>
+    <div class="hint">Click a tile in a detailed room to place directly (Shift+Click for multiple)</div>
   </div>
 {:else if ui.mode === 'moveFlag' && ui.movingFlag}
   <div class="tool-popup fade-in">
@@ -431,6 +473,21 @@
     <span class="tick-pill" title="Game tick & tick rate">Tick {session.gameTime}{#if session.tickRate} · {session.tickRate.toFixed(2)}s{/if}</span>
   {/if}
   <span class="perf" title={ui.maxMs ? `Worst frame in last 1s: ${ui.maxMs}ms` : ''}>{ui.fps} fps · {ui.metrics.objects} obj</span>
+</div>
+
+<!-- Official bottom-right aside collapse button (anchored inside map viewport, never overlapping Console) -->
+<div class="aside-toggle-wrap">
+  <button
+    type="button"
+    class="aside-collapse-btn"
+    class:collapsed={!ui.asideOpen}
+    title={ui.asideOpen ? 'Hide side panel' : 'Show side panel'}
+    aria-label={ui.asideOpen ? 'Hide side panel' : 'Show side panel'}
+    aria-expanded={ui.asideOpen}
+    onclick={() => (ui.asideOpen = !ui.asideOpen)}
+  >
+    <img src="/icons/log-in.svg" alt="" class:flipped={!ui.asideOpen} />
+  </button>
 </div>
 
 <style>
@@ -655,7 +712,51 @@
     text-transform: uppercase;
     font-weight: bold;
     color: #aaa;
-    margin: 4px 0 8px;
+    margin: 4px 0 6px;
+  }
+  .flag-name-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-bottom: 8px;
+  }
+  .flag-name-input {
+    flex: 1;
+    min-width: 0;
+    height: 26px;
+    background: #1d1f24;
+    border: 1px solid #555;
+    border-radius: 2px;
+    padding: 0 7px;
+    color: #eee;
+    font-size: 12px;
+  }
+  .flag-name-input:focus {
+    outline: none;
+    border-color: #5973ff;
+  }
+  .flag-gen-btn {
+    width: 26px;
+    height: 26px;
+    border: 1px solid #555;
+    border-radius: 2px;
+    background: #383838;
+    color: #ccc;
+    font-size: 13px;
+    cursor: pointer;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+  .flag-gen-btn:hover:not(:disabled) {
+    background: #4b4b4b;
+    color: #fff;
+  }
+  .flag-gen-btn:disabled {
+    opacity: 0.45;
+    cursor: wait;
   }
   .hint {
     margin-top: 8px;
@@ -839,6 +940,46 @@
   }
   .perf {
     color: #888;
+  }
+
+  .aside-toggle-wrap {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    z-index: 22;
+  }
+  .aside-collapse-btn {
+    width: 30px;
+    height: 30px;
+    padding: 5px;
+    border: none;
+    border-radius: 2px;
+    background: transparent;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.15s, box-shadow 0.15s;
+  }
+  .aside-collapse-btn img {
+    width: 18px;
+    height: 18px;
+    opacity: 0.35;
+    display: block;
+    transition: opacity 0.15s, transform 0.25s;
+  }
+  .aside-collapse-btn:hover img {
+    opacity: 0.85;
+  }
+  .aside-collapse-btn.collapsed {
+    background: #3f51b5;
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.35);
+  }
+  .aside-collapse-btn.collapsed img {
+    opacity: 1;
+  }
+  .aside-collapse-btn img.flipped {
+    transform: rotate(180deg);
   }
 
   .history-controls {

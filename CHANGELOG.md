@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.0.5
+
+### Official Market Parity & Quick Trading
+- **Exact official Market catalog & animated SVGs**: Bundled all 110 official Screeps Market vector SVGs (`public/market/`), including animated hover assets (`*-a.svg`), glowing account resources (`Cpu Unlock`, `Pixel`, `Access Key`, `Token`), and lab boost constellations; automatically hides the shard selector on single-shard servers matching official `ShardSelectorComponent`.
+- **Official Resource Trade Detail Modal (`app-dlg-resource-orders`)**: Rebuilt the resource order book as the official centered translucent modal dialog with animated/constellation resource hero, official `Refresh` & shard selector bar, `Target room:` input with live sortable `Range` column, and pill-row `Selling` / `Buying` / `Price history` tables.
+- **Quick Deal (`Buy` / `Sell`) & `+ Place order`**: Added one-click `Buy`/`Sell` action buttons on every order row and a `+ Place order` button in the dialog header, featuring quick percentage amount buttons (`10%`/`25%`/`50%`/`Max`), nearest-first terminal room sorting, live transfer energy cost & credit balance validation, and `Game.market.deal(...)` / `Game.market.createOrder(...)` console execution with copyable command preview.
+
+### 1:1 Official UI Parity Across All Pages
+- **Overview & Player Profile**: Rebuilt [Overview.svelte](src/ui/pages/Overview.svelte) and [Profile.svelte](src/ui/pages/Profile.svelte) directly against official templates (`overview.html`, `overview-room.html`, `profile.html`, `profile-stats.html`), adding cross-shard [RoomThumbnail.svelte](src/ui/pages/RoomThumbnail.svelte), official 70×70 [Punchcard.svelte](src/ui/pages/Punchcard.svelte), and 7-column [ProfileStatsStrip.svelte](src/ui/pages/ProfileStatsStrip.svelte).
+- **Leaderboard, Power Creeps & Messages**: Rebuilt [Leaderboard.svelte](src/ui/pages/Leaderboard.svelte) (World & Power rankings), [PowerCreeps.svelte](src/ui/pages/PowerCreeps.svelte) (with all 19 bundled official skill SVGs, `lock.svg`, and `bg2.png`), and [Messages.svelte](src/ui/pages/Messages.svelte) to match the official client.
+- **Centered Login & Customizable Server List**: Redesigned [Login.svelte](src/ui/Login.svelte) with a centered two-column launcher layout, hide/unhide controls for unused servers (including built-in `PTR` and `Season`), and persisted drag-and-drop / `↑`/`↓` custom server ordering.
+
+### Map, Icons & Inspector Polish
+- **Default start on first controlled room**: Opening the map for the first time now automatically locates and centers on your first controlled room (falling back to `worldStartRoom` / last room if none).
+- **Official resource PNGs & Tombstone details**: Bundled all 85 official Screeps CDN resource PNGs (`public/resources/`, including `ops`) and added full pre-death Creep body parts (with boost colors) and PowerCreep skills display when inspecting Tombstones.
+- **Map overlays & UX fixes**: Added yellow Safe Mode room borders in both simplified map and live detailed room views, displayed room labels in all 4 room corners, moved the Flag name input inline into the flag color popup (no modal prompt), and repositioned the right aside collapse toggle to prevent overlap with the Console History popover.
+
 ## v0.0.4
 
 ### Official Page Parity & Power Creeps Manager

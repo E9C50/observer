@@ -3,31 +3,24 @@
   import { session } from '../../lib/state/session.svelte';
   import { ui } from '../../lib/state/ui.svelte';
   import { gclLevel, gplLevel, fmtNum, fmtRound } from '../../lib/game/format';
-  import PageBar from './PageBar.svelte';
-  import { badgeUrl, fmtCredits, jumpToRoom } from './helpers';
+  import RoomThumbnail from './RoomThumbnail.svelte';
+  import ProfileStatsStrip from './ProfileStatsStrip.svelte';
+  import { badgeUrl, jumpToRoom } from './helpers';
 
-  interface ProfileStatItem {
-    key: string;
-    label: string;
-    color: string;
-    total: number;
-    perTick: number;
+  interface SeasonRankRow {
+    seasonId: string;
+    seasonName: string;
+    worldRank?: number;
+    worldScore?: number;
+    powerRank?: number;
+    powerScore?: number;
   }
 
-  const STAT_META = [
-    { key: 'energyHarvested', label: 'Energy harvested', color: '#FFE56D' },
-    { key: 'energyConstruction', label: 'Construction', color: '#84B012' },
-    { key: 'energyCreeps', label: 'Creeps', color: '#50D7F9' },
-    { key: 'energyControl', label: 'Control', color: '#A7FFEB' },
-    { key: 'creepsProduced', label: 'Creeps built', color: '#7986CB' },
-    { key: 'creepsLost', label: 'Creeps lost', color: '#FF7B7B' },
-    { key: 'powerProcessed', label: 'Power', color: '#FF5252' },
-  ];
-
+  // Exact official profile.html interval options (default 1440 = Last 7 days per build.min.js)
   const INTERVALS = [
-    { value: 8, label: '1 hour' },
-    { value: 180, label: '24 hours' },
-    { value: 1440, label: '7 days' },
+    { value: 8, label: 'Last 1 hour', approxTicks: 1200 },
+    { value: 180, label: 'Last 24 hours', approxTicks: 28800 },
+    { value: 1440, label: 'Last 7 days', approxTicks: 201600 },
   ];
 
   let targetUsername = $derived(ui.profileUsername || session.user?.username || '');
@@ -39,22 +32,78 @@
   let error = $state('');
   let userObj = $state<any>(null);
   let roomsByShard = $state<{ shard: string | null; rooms: string[] }[]>([]);
-  let interval = $state(180);
-  let stats = $state<ProfileStatItem[]>([]);
+  let interval = $state(1440);
+  let rawStats = $state<Record<string, number>>({});
   let statsLoading = $state(false);
-  let powerCreepsCount = $state<number | null>(null);
+  let seasons = $state<SeasonRankRow[]>([]);
+  let showHiddenSeasons = $state(false);
   let badgeFailed = $state(false);
 
   let gcl = $derived(gclLevel(userObj?.gcl || 0));
   let gpl = $derived(gplLevel(userObj?.power || 0));
   let avatarUrl = $derived(userObj?.username ? badgeUrl(userObj.username) : '');
-  let totalRooms = $derived(roomsByShard.reduce((s, b) => s + b.rooms.length, 0));
+  let currentSeason = $derived(seasons[0] ?? null);
+  let olderSeasons = $derived(seasons.slice(1));
+  let activeIntervalMeta = $derived(INTERVALS.find((x) => x.value === interval) ?? INTERVALS[2]);
+
+  function mergeSeasons(seasonsRes: any, worldRes: any, powerRes: any): SeasonRankRow[] {
+    const seasonNames = new Map<string, string>();
+    const orderedIds: string[] = [];
+    if (Array.isArray(seasonsRes?.seasons)) {
+      for (const s of seasonsRes.seasons) {
+        if (!s?._id) continue;
+        seasonNames.set(s._id, s.name || s._id);
+        orderedIds.push(s._id);
+      }
+    }
+
+    const map = new Map<string, SeasonRankRow>();
+    const ensureRow = (id: string) => {
+      let row = map.get(id);
+      if (!row) {
+        row = { seasonId: id, seasonName: seasonNames.get(id) || id };
+        map.set(id, row);
+      }
+      return row;
+    };
+
+    // Always include current season even if player has no rank yet (matches official profile.html)
+    if (orderedIds.length > 0) ensureRow(orderedIds[0]);
+
+    const ingest = (res: any, kind: 'world' | 'power') => {
+      const list = Array.isArray(res?.list) ? res.list : res && typeof res.rank === 'number' ? [res] : [];
+      for (const item of list) {
+        if (typeof item?.rank !== 'number') continue;
+        const sid = String(item.season || orderedIds[0] || 'Current');
+        const row = ensureRow(sid);
+        if (kind === 'world') {
+          row.worldRank = item.rank + 1;
+          row.worldScore = Number(item.score) || 0;
+        } else {
+          row.powerRank = item.rank + 1;
+          row.powerScore = Number(item.score) || 0;
+        }
+      }
+    };
+    ingest(worldRes, 'world');
+    ingest(powerRes, 'power');
+
+    return [...map.values()].sort((a, b) => {
+      const ia = orderedIds.indexOf(a.seasonId);
+      const ib = orderedIds.indexOf(b.seasonId);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return b.seasonId.localeCompare(a.seasonId);
+    });
+  }
 
   async function loadProfile() {
     if (!session.api) return;
     loading = true;
     error = '';
     badgeFailed = false;
+    seasons = [];
     try {
       if (isSelf) {
         const me = await session.api.me().catch(() => session.user);
@@ -71,23 +120,25 @@
       }
 
       if (userObj?._id) {
-        const r = await session.api.userRooms(userObj._id).catch(() => null);
+        const uname = userObj.username;
+        const [roomsRes, seasonsRes, worldLb, powerLb] = await Promise.all([
+          session.api.userRooms(userObj._id).catch(() => null),
+          session.api.leaderboardSeasons().catch(() => null),
+          uname ? session.api.leaderboardFind(uname, 'world').catch(() => null) : Promise.resolve(null),
+          uname ? session.api.leaderboardFind(uname, 'power').catch(() => null) : Promise.resolve(null),
+        ]);
+
         const groups: { shard: string | null; rooms: string[] }[] = [];
-        if (r?.shards && typeof r.shards === 'object') {
-          for (const [sh, list] of Object.entries(r.shards)) {
+        if (roomsRes?.shards && typeof roomsRes.shards === 'object') {
+          for (const [sh, list] of Object.entries(roomsRes.shards)) {
             if (Array.isArray(list) && list.length > 0) groups.push({ shard: sh, rooms: list.map(String) });
           }
-        } else if (Array.isArray(r?.rooms) && r.rooms.length > 0) {
-          groups.push({ shard: session.shard, rooms: r.rooms.map(String) });
+        } else if (Array.isArray(roomsRes?.rooms) && roomsRes.rooms.length > 0) {
+          groups.push({ shard: session.shard, rooms: roomsRes.rooms.map(String) });
         }
         roomsByShard = groups;
+        seasons = mergeSeasons(seasonsRes, worldLb, powerLb);
         await loadStats(userObj._id);
-      }
-
-      if (isSelf) {
-        session.api.powerCreepsList().then((res) => {
-          if (Array.isArray(res?.list)) powerCreepsCount = res.list.length;
-        }).catch(() => {});
       }
     } catch (e: any) {
       error = e?.message || 'Failed to load profile';
@@ -101,18 +152,9 @@
     statsLoading = true;
     try {
       const res = await session.api.userStats(uid, interval);
-      const raw = res?.stats || res || {};
-      const ticksApprox = interval === 8 ? 1200 : interval === 180 ? 28800 : 201600;
-      stats = STAT_META.map((m) => {
-        const val = Number(raw[m.key]) || 0;
-        return {
-          ...m,
-          total: val,
-          perTick: val / ticksApprox,
-        };
-      });
+      rawStats = res?.stats || res || {};
     } catch {
-      stats = [];
+      rawStats = {};
     } finally {
       statsLoading = false;
     }
@@ -121,23 +163,25 @@
   onMount(() => {
     loadProfile();
   });
-
-  function switchInterval(iv: number) {
-    interval = iv;
-    if (userObj?._id) loadStats(userObj._id);
-  }
 </script>
 
 <div class="page-scroll">
+  <!-- Exact official components/profile/profile.html -->
   <section class="profile">
-    <PageBar
-      title={userObj?.username || targetUsername || 'Profile'}
-      subtitle={isSelf
-        ? `${session.server?.name ?? ''}${session.shard ? ` · ${session.shard}` : ''} · My Profile`
-        : `${session.server?.name ?? ''} · Player Profile`}
-      maxWidth="900px"
-    >
-      {#snippet leading()}
+    <div class="header-jumbotron">
+      <button
+        type="button"
+        class="fab-back"
+        title="Back to World"
+        aria-label="Back to World"
+        onclick={() => (ui.page = 'world')}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z" />
+        </svg>
+      </button>
+
+      <div class="jumbo-left">
         <div class="portrait">
           {#if avatarUrl && !badgeFailed}
             <img src={avatarUrl} alt="" onerror={() => (badgeFailed = true)} />
@@ -145,156 +189,187 @@
             <span class="portrait-fallback">{(targetUsername || '?').slice(0, 1).toUpperCase()}</span>
           {/if}
         </div>
-      {/snippet}
-      {#snippet actions()}
-        <div class="header-rings">
-          <div class="ring-circle gcl" title="Global Control Level {gcl.level} ({fmtNum(userObj?.gcl || 0)})">
-            <div class="num">{gcl.level}</div>
-            <div class="lbl">GCL</div>
-          </div>
-          <div class="ring-circle power" title="Global Power Level {gpl.level} ({fmtNum(userObj?.power || 0)})">
-            <div class="num">{gpl.level}</div>
-            <div class="lbl">POWER</div>
-          </div>
+        <div class="profile-title">
+          <h1>{userObj?.username || targetUsername || 'Profile'}</h1>
         </div>
-        {#if isSelf}
-          <button type="button" class="md-btn primary" onclick={() => (ui.page = 'settings')}>Manage account</button>
-        {:else}
-          <button type="button" class="md-btn primary" onclick={() => (ui.page = 'messages')}>Send message</button>
-        {/if}
-      {/snippet}
-    </PageBar>
+      </div>
 
-    <div class="profile-body">
-      {#if loading}
-        <div class="state-msg">Loading profile…</div>
-      {:else if error}
-        <div class="state-msg err">{error}</div>
-      {:else if userObj}
-        <!-- Official 7-column .profile-stats strip -->
-        <div class="stats-header">
-          <span class="stats-lbl">Statistics for:</span>
-          <div class="iv-pills">
-            {#each INTERVALS as iv}
+      <div class="jumbo-right">
+        {#if isSelf}
+          <button type="button" class="md-btn primary-flat" onclick={() => (ui.page = 'overview')}>
+            My overview
+          </button>
+        {:else if userObj}
+          <button
+            type="button"
+            class="md-btn primary"
+            onclick={() => ui.openMessagesWith({ id: userObj._id, username: userObj.username })}
+          >
+            Send message
+          </button>
+        {/if}
+
+        <div class="gcl" title="Global Control Level {gcl.level} ({fmtNum(userObj?.gcl || 0)})">
+          <div class="gcl-title">GCL</div>
+          <div class="ring-val">{gcl.level}</div>
+        </div>
+        <div class="power" title="Global Power Level {gpl.level} ({fmtNum(userObj?.power || 0)})">
+          <div class="power-title">GPL</div>
+          <div class="ring-val">{gpl.level}</div>
+        </div>
+      </div>
+    </div>
+
+    {#if loading}
+      <div class="state-msg">Loading profile…</div>
+    {:else if error}
+      <div class="state-msg err">{error}</div>
+    {:else if userObj}
+      <!-- Section 1 (Exact official order): .survival Leaderboard Seasons -->
+      {#if currentSeason}
+        <div class="survival">
+          <div class="profile-seasons-list">
+            <div class="profile-season">
+              <div class="season-name">
+                <div class="season-name-label">Current month</div>
+                <div class="value">{currentSeason.seasonName}</div>
+              </div>
+
+              <div class="season-boxes">
+                <div class="rank-box world">
+                  <div class="title">EXPANSION<br />RANK</div>
+                  {#if currentSeason.worldRank !== undefined}
+                    <button type="button" class="val-link" onclick={() => (ui.page = 'leaderboard')}>
+                      {currentSeason.worldRank}
+                    </button>
+                  {:else}
+                    <div class="val">—</div>
+                  {/if}
+                </div>
+                <div class="rank-box world" title={fmtNum(currentSeason.worldScore ?? 0)}>
+                  <div class="title">CONTROL<br />POINTS</div>
+                  <div class="val">
+                    {currentSeason.worldScore ? fmtRound(currentSeason.worldScore) : '—'}
+                  </div>
+                </div>
+                <div class="rank-box power">
+                  <div class="title">POWER<br />RANK</div>
+                  {#if currentSeason.powerRank !== undefined}
+                    <button type="button" class="val-link" onclick={() => (ui.page = 'leaderboard')}>
+                      {currentSeason.powerRank}
+                    </button>
+                  {:else}
+                    <div class="val">—</div>
+                  {/if}
+                </div>
+                <div class="rank-box power" title={fmtNum(currentSeason.powerScore ?? 0)}>
+                  <div class="title">POWER<br />POINTS</div>
+                  <div class="val">
+                    {currentSeason.powerScore ? fmtRound(currentSeason.powerScore) : '—'}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {#if showHiddenSeasons && olderSeasons.length > 0}
+              <div class="profile-seasons-hidden">
+                {#each olderSeasons as s (s.seasonId)}
+                  <div class="profile-season compact">
+                    <div class="season-name compact-name">{s.seasonName}</div>
+                    <div class="season-boxes">
+                      <div class="rank-box world compact">
+                        {#if s.worldRank !== undefined}
+                          <button type="button" class="val-link" onclick={() => (ui.page = 'leaderboard')}>
+                            {s.worldRank}
+                          </button>
+                        {:else}
+                          <div class="val">—</div>
+                        {/if}
+                      </div>
+                      <div class="rank-box world compact" title={fmtNum(s.worldScore ?? 0)}>
+                        <div class="val">{s.worldScore ? fmtRound(s.worldScore) : '—'}</div>
+                      </div>
+                      <div class="rank-box power compact">
+                        {#if s.powerRank !== undefined}
+                          <button type="button" class="val-link" onclick={() => (ui.page = 'leaderboard')}>
+                            {s.powerRank}
+                          </button>
+                        {:else}
+                          <div class="val">—</div>
+                        {/if}
+                      </div>
+                      <div class="rank-box power compact" title={fmtNum(s.powerScore ?? 0)}>
+                        <div class="val">{s.powerScore ? fmtRound(s.powerScore) : '—'}</div>
+                      </div>
+                    </div>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+
+            {#if olderSeasons.length > 0}
               <button
                 type="button"
-                class="iv-pill"
-                class:active={interval === iv.value}
-                onclick={() => switchInterval(iv.value)}
+                class="show-all-btn"
+                onclick={() => (showHiddenSeasons = !showHiddenSeasons)}
               >
-                {iv.label}
+                {showHiddenSeasons ? 'Hide' : 'Show all'}
               </button>
-            {/each}
+            {/if}
           </div>
         </div>
+      {/if}
 
-        <div class="profile-stats" class:dim={statsLoading}>
-          {#each stats.length ? stats : STAT_META.map((m) => ({ ...m, total: 0, perTick: 0 })) as st (st.key)}
-            <div class="stat-card">
-              <div class="stat-title">{st.label}</div>
-              <div class="stat-value" style="color:{st.color}" title={fmtNum(st.total)}>
-                {fmtRound(st.total)}
-              </div>
-              <div class="stat-per-tick" style="border-color:{st.color}44">
-                {st.perTick >= 1 ? st.perTick.toFixed(1) : st.perTick.toFixed(2)}/tick
+      <!-- Section 2 (Exact official order): .stats-controls + 7-column <app-profile-stats> -->
+      <div class="stats-controls">
+        <select
+          class="off-select"
+          bind:value={interval}
+          onchange={() => userObj?._id && loadStats(userObj._id)}
+          aria-label="Stats interval"
+        >
+          {#each INTERVALS as iv}
+            <option value={iv.value}>{iv.label}</option>
+          {/each}
+        </select>
+      </div>
+
+      <ProfileStatsStrip
+        stats={rawStats}
+        normalize={true}
+        approxTicks={activeIntervalMeta.approxTicks}
+        dim={statsLoading}
+      />
+
+      <!-- Section 3 (Exact official order): .rooms -->
+      {#if roomsByShard.length > 0}
+        <div class="rooms">
+          {#each roomsByShard as group (group.shard ?? 'default')}
+            <div class="profile-shard">
+              <h2>
+                {group.rooms.length} {group.rooms.length === 1 ? 'room' : 'rooms'}
+                {#if group.shard}
+                  <span class="profile-shard__title">on {group.shard}</span>
+                {/if}
+              </h2>
+              <div class="rooms-grid">
+                {#each group.rooms as rm (rm)}
+                  <button
+                    type="button"
+                    class="room-preview"
+                    title="{rm}{group.shard ? ` (${group.shard})` : ''}"
+                    onclick={() => jumpToRoom(rm, group.shard)}
+                  >
+                    <RoomThumbnail room={rm} shard={group.shard} size={150} />
+                    <span class="room-title">{rm}</span>
+                  </button>
+                {/each}
               </div>
             </div>
           {/each}
         </div>
-
-        <!-- Account Information block (official .account-block style) -->
-        {#if isSelf}
-          <div class="profile-block">
-            <div class="block-head">
-              <h2>Account Information</h2>
-              <div class="head-btns">
-                <button type="button" class="md-btn" onclick={() => (ui.page = 'power')}>Power Creeps</button>
-                <button type="button" class="md-btn primary" onclick={() => (ui.page = 'settings')}>Account &amp; Settings</button>
-              </div>
-            </div>
-
-            <div class="info-grid">
-              <div class="info-row">
-                <span class="k">Username</span>
-                <span class="v strong">{userObj.username}</span>
-              </div>
-              <div class="info-row">
-                <span class="k">User ID</span>
-                <span class="v mono">{userObj._id}</span>
-              </div>
-              {#if userObj.email}
-                <div class="info-row">
-                  <span class="k">Email</span>
-                  <span class="v">{userObj.email}</span>
-                </div>
-              {/if}
-              <div class="info-row">
-                <span class="k">CPU Limit</span>
-                <span class="v accent">{userObj.cpu ?? 0}</span>
-              </div>
-              <div class="info-row">
-                <span class="k">Credits</span>
-                <span class="v amber">{fmtCredits(userObj.money ?? 0)}</span>
-              </div>
-              <div class="info-row">
-                <span class="k">GCL Progress</span>
-                <span class="v">{fmtRound(gcl.progress)} / {fmtRound(gcl.total)} ({gcl.progressPct.toFixed(1)}%)</span>
-              </div>
-              <div class="info-row">
-                <span class="k">GPL Progress</span>
-                <span class="v">{fmtRound(gpl.progress)} / {fmtRound(gpl.total)} ({gpl.progressPct.toFixed(1)}%)</span>
-              </div>
-              <div class="info-row">
-                <span class="k">Power Creeps</span>
-                <span class="v">
-                  {#if powerCreepsCount !== null}
-                    <button type="button" class="link-inline" onclick={() => (ui.page = 'power')}>
-                      {powerCreepsCount} Power {powerCreepsCount === 1 ? 'Creep' : 'Creeps'}
-                    </button>
-                  {:else}
-                    —
-                  {/if}
-                </span>
-              </div>
-              {#if userObj.resources}
-                <div class="info-row">
-                  <span class="k">Account Resources</span>
-                  <span class="v res-inline">
-                    <span class="res-chip cpu">CPU Unlock: {userObj.resources.cpuUnlock || 0}</span>
-                    <span class="res-chip px">Pixels: {userObj.resources.pixel || 0}</span>
-                    <span class="res-chip key">Keys: {userObj.resources.accessKey || 0}</span>
-                  </span>
-                </div>
-              {/if}
-            </div>
-          </div>
-        {/if}
-
-        <!-- Controlled Rooms block -->
-        <div class="profile-block">
-          <div class="block-head">
-            <h2>Controlled Rooms</h2>
-            <span class="muted-count">{totalRooms} {totalRooms === 1 ? 'room' : 'rooms'}</span>
-          </div>
-          {#if roomsByShard.length === 0}
-            <div class="empty-msg">No controlled rooms on this server.</div>
-          {:else}
-            {#each roomsByShard as group (group.shard ?? 'default')}
-              {#if group.shard}
-                <div class="shard-sub">{group.shard} ({group.rooms.length})</div>
-              {/if}
-              <div class="room-chips">
-                {#each group.rooms as rm (rm)}
-                  <button type="button" class="room-chip" onclick={() => jumpToRoom(rm, group.shard)}>
-                    {rm}
-                  </button>
-                {/each}
-              </div>
-            {/each}
-          {/if}
-        </div>
       {/if}
-    </div>
+    {/if}
   </section>
 </div>
 
@@ -303,12 +378,62 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding-bottom: 40px;
+    padding-bottom: 48px;
   }
+
+  /* Exact official section.profile */
   .profile {
-    width: 100%;
-    color: #ccc;
+    max-width: 900px;
+    margin: 30px auto 0 auto;
+    padding: 0 24px;
     font-family: Roboto, sans-serif;
+    color: #ccc;
+  }
+
+  .header-jumbotron {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding: 20px 28px 20px 32px;
+    margin-bottom: 20px;
+    background: linear-gradient(to bottom, #333 0%, #2a2a2a 100%);
+    box-shadow: 0 5px 8px rgba(0, 0, 0, 0.25);
+  }
+  .fab-back {
+    position: absolute;
+    left: -20px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: none;
+    background: #3f51b5;
+    color: #fff;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+    padding: 0;
+  }
+  .fab-back:hover {
+    background: #4e61cc;
+  }
+  .fab-back svg {
+    width: 22px;
+    height: 22px;
+    fill: currentColor;
+  }
+
+  .jumbo-left {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    min-width: 0;
   }
   .portrait {
     width: 50px;
@@ -316,10 +441,11 @@
     border-radius: 50%;
     overflow: hidden;
     background: #444;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.45);
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
     display: flex;
     align-items: center;
     justify-content: center;
+    flex-shrink: 0;
   }
   .portrait img {
     width: 100%;
@@ -331,15 +457,23 @@
     font-weight: 700;
     color: #ddd;
   }
-  .header-rings {
+  .profile-title h1 {
+    margin: 0;
+    color: #ffd180;
+    font-size: 30px;
+    font-weight: 400;
+  }
+
+  .jumbo-right {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 16px;
   }
-  /* Official 73x73 GCL & Power circles from app.css section.profile */
-  .ring-circle {
-    width: 68px;
-    height: 68px;
+  /* Exact official 73x73 GCL & GPL circles with title ON TOP, value BELOW */
+  .gcl,
+  .power {
+    width: 73px;
+    height: 73px;
     border-radius: 50%;
     background: #333;
     box-shadow: 0 3px 4px rgba(0, 0, 0, 0.4);
@@ -347,275 +481,256 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    line-height: 1;
     cursor: default;
-  }
-  .ring-circle.gcl {
-    border: 5px solid #4db6ac;
-    color: #a7ffeb;
-  }
-  .ring-circle.power {
-    border: 5px solid #c54444;
-    color: #ff9a9a;
-  }
-  .ring-circle .num {
-    font-size: 24px;
-    font-weight: 700;
-  }
-  .ring-circle .lbl {
-    font-size: 10px;
-    font-weight: 300;
-    margin-top: 2px;
-  }
-
-  .profile-body {
-    max-width: 900px;
-    margin: 18px auto 0 auto;
-    padding: 0 24px;
-    display: flex;
-    flex-direction: column;
-    gap: 18px;
-  }
-  .stats-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    margin-bottom: -8px;
-  }
-  .stats-lbl {
-    font-size: 12px;
-    color: #888;
-  }
-  .iv-pills {
-    display: inline-flex;
-    border: 1px solid #3c3c3c;
-    border-radius: 2px;
-    overflow: hidden;
-  }
-  .iv-pill {
-    background: #252525;
-    border: none;
-    border-right: 1px solid #3c3c3c;
-    color: #999;
-    padding: 4px 10px;
-    font-size: 11px;
-    cursor: pointer;
-  }
-  .iv-pill:last-child {
-    border-right: none;
-  }
-  .iv-pill:hover {
-    background: #333;
-    color: #ddd;
-  }
-  .iv-pill.active {
-    background: #3f51b5;
-    color: #fff;
-  }
-
-  /* Official 7-column .profile-stats */
-  .profile-stats {
-    display: grid;
-    grid-template-columns: repeat(7, minmax(0, 1fr));
-    gap: 10px;
-    transition: opacity 0.15s;
-  }
-  .profile-stats.dim {
-    opacity: 0.6;
-  }
-  @media (max-width: 820px) {
-    .profile-stats {
-      grid-template-columns: repeat(auto-fill, minmax(115px, 1fr));
-    }
-  }
-  .stat-card {
-    background: #222;
-    box-shadow: 0 2px 2px rgba(0, 0, 0, 0.25);
-    padding: 12px 6px 10px;
-    text-align: center;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    gap: 6px;
-  }
-  .stat-title {
-    font-size: 10px;
-    text-transform: uppercase;
-    color: #999;
-    line-height: 1.25;
-    min-height: 25px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .stat-value {
-    font-size: 22px;
-    font-weight: 300;
-    font-variant-numeric: tabular-nums;
-  }
-  .stat-per-tick {
-    border-top: 1px solid #3a3a3a;
-    margin: 2px 8px 0;
-    padding-top: 4px;
-    font-size: 10px;
-    color: #888;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .profile-block {
-    background: #222;
-    box-shadow: 0 2px 2px rgba(0, 0, 0, 0.25);
-    padding: 16px 20px;
-  }
-  .block-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    margin-bottom: 12px;
-  }
-  .block-head h2 {
-    margin: 0;
-    font-size: 18px;
-    font-weight: 400;
-    color: #ffd180;
-  }
-  .head-btns {
-    display: flex;
-    gap: 8px;
-  }
-  .muted-count {
-    font-size: 12px;
-    color: #888;
-  }
-
-  .info-grid {
-    display: flex;
-    flex-direction: column;
-  }
-  .info-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 10px 0;
-    border-bottom: 1px solid #333;
-    font-size: 13px;
-  }
-  .info-row:last-child {
-    border-bottom: none;
-  }
-  .info-row .k {
-    color: #888;
     flex-shrink: 0;
   }
-  .info-row .v {
-    color: #ddd;
-    text-align: right;
+  .gcl {
+    border: 6px solid #4db6ac;
+    color: #a7ffeb;
   }
-  .info-row .v.strong {
-    font-weight: 600;
-    color: #fff;
+  .power {
+    border: 6px solid #c54444;
+    color: #ff9a9a;
   }
-  .info-row .v.mono {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    color: #999;
-  }
-  .info-row .v.accent {
-    color: #4db6ac;
-    font-weight: 600;
-  }
-  .info-row .v.amber {
-    color: #ffd180;
-    font-variant-numeric: tabular-nums;
-  }
-  .res-inline {
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-  }
-  .res-chip {
+  .gcl-title,
+  .power-title {
     font-size: 11px;
-    padding: 2px 7px;
-    border-radius: 2px;
-    background: #2c2c2c;
+    font-weight: 300;
+    line-height: 1;
+    margin-bottom: 1px;
   }
-  .res-chip.cpu { color: #47b165; }
-  .res-chip.px { color: #ff7378; }
-  .res-chip.key { color: #ccbc30; }
+  .ring-val {
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1;
+  }
 
-  .shard-sub {
-    margin: 10px 0 6px;
-    font-size: 11px;
-    text-transform: uppercase;
-    color: #888;
-    letter-spacing: 0.4px;
-  }
-  .room-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .room-chip {
-    padding: 5px 10px;
-    background: #2c2c2c;
-    border: 1px solid #3d3d3d;
-    border-radius: 2px;
-    color: #428bca;
-    font-size: 12px;
-    font-weight: 500;
-    cursor: pointer;
-  }
-  .room-chip:hover {
-    background: #363636;
-    border-color: #3f51b5;
-    color: #6ab0f3;
-  }
-  .link-inline {
-    background: none;
-    border: none;
-    padding: 0;
-    color: #428bca;
-    font: inherit;
-    cursor: pointer;
-  }
-  .link-inline:hover {
-    text-decoration: underline;
-  }
-  .empty-msg,
-  .state-msg {
-    padding: 20px 0;
-    text-align: center;
-    color: #888;
-    font-size: 13px;
-  }
-  .state-msg.err {
-    color: #e79da7;
-  }
   .md-btn {
-    padding: 7px 14px;
+    padding: 9px 16px;
     border: none;
     border-radius: 2px;
-    background: #3a3a3a;
-    color: #ddd;
-    font-size: 12px;
+    font-size: 14px;
     font-weight: 500;
     text-transform: uppercase;
     letter-spacing: 0.4px;
     cursor: pointer;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-  }
-  .md-btn:hover {
-    background: #484848;
   }
   .md-btn.primary {
     background: #3f51b5;
     color: #fff;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.35);
   }
   .md-btn.primary:hover {
-    background: #4d5ec1;
+    background: #4e61cc;
+  }
+  .md-btn.primary-flat {
+    background: transparent;
+    color: #7986cb;
+  }
+  .md-btn.primary-flat:hover {
+    background: rgba(121, 134, 203, 0.12);
+    color: #9fa8da;
+  }
+
+  /* Official .survival seasons block */
+  .survival {
+    background: #222;
+    box-shadow: 0 2px 2px rgba(0, 0, 0, 0.2);
+    padding: 18px 24px 12px;
+    margin-bottom: 18px;
+  }
+  .profile-season {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 6px 0;
+    flex-wrap: wrap;
+  }
+  .profile-season.compact {
+    padding: 8px 0;
+    border-top: 1px solid #2e2e2e;
+  }
+  .season-name {
+    color: #999;
+    font-weight: 200;
+  }
+  .season-name-label {
+    color: #eee;
+    font-size: 20px;
+    margin-bottom: 4px;
+  }
+  .season-name .value {
+    font-size: 16px;
+    color: #999;
+  }
+  .compact-name {
+    font-size: 16px;
+    color: #bbb;
+  }
+  .season-boxes {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  /* Exact official 100x80 rounded rank/score boxes */
+  .rank-box {
+    width: 100px;
+    height: 80px;
+    border-radius: 10px;
+    border: 5px solid rgba(255, 183, 77, 0.2);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 4px 6px;
+  }
+  .rank-box.compact {
+    height: 46px;
+    border-width: 3px;
+  }
+  .rank-box.world {
+    border-color: rgba(255, 183, 77, 0.2);
+    color: #ffb74d;
+  }
+  .rank-box.power {
+    border-color: rgba(177, 81, 81, 0.44);
+    color: #e04040;
+  }
+  .rank-box .title {
+    font-size: 10px;
+    line-height: 1.2;
+    opacity: 0.5;
+    margin-bottom: 3px;
+  }
+  .rank-box .val,
+  .rank-box .val-link {
+    font-size: 23px;
+    font-weight: 700;
+    line-height: 1.1;
+    color: inherit;
+    font-variant-numeric: tabular-nums;
+  }
+  .rank-box.compact .val,
+  .rank-box.compact .val-link {
+    font-size: 18px;
+  }
+  .rank-box .val-link {
+    background: none;
+    border: none;
+    padding: 0;
+    cursor: pointer;
+  }
+  .rank-box.world .val-link:hover {
+    color: #ffd180;
+    text-decoration: underline;
+  }
+  .rank-box.power .val-link:hover {
+    color: #ff8a8a;
+    text-decoration: underline;
+  }
+  .profile-seasons-hidden {
+    margin-top: 8px;
+  }
+  .show-all-btn {
+    margin-top: 8px;
+    background: none;
+    border: none;
+    padding: 6px 10px;
+    color: #7986cb;
+    font-size: 13px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    cursor: pointer;
+  }
+  .show-all-btn:hover {
+    background: rgba(121, 134, 203, 0.12);
+    color: #9fa8da;
+  }
+
+  /* Official .stats-controls */
+  .stats-controls {
+    display: flex;
+    justify-content: flex-start;
+    margin-bottom: -12px;
+  }
+  .off-select {
+    background: #2b2b2b;
+    color: #ddd;
+    border: 1px solid #444;
+    border-radius: 2px;
+    padding: 6px 12px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+
+  /* Official .rooms */
+  .rooms {
+    padding: 18px 20px 10px 26px;
+    background: #222;
+    box-shadow: 0 2px 2px rgba(0, 0, 0, 0.2);
+    text-align: left;
+  }
+  .profile-shard {
+    margin-bottom: 14px;
+  }
+  .rooms h2 {
+    color: #ffd180;
+    padding: 0;
+    margin: 0 0 15px 0;
+    font-size: 20px;
+    font-weight: 400;
+  }
+  .profile-shard__title {
+    font-weight: 300;
+    color: #aaa;
+    margin-left: 4px;
+  }
+  .rooms-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 15px;
+  }
+  .room-preview {
+    position: relative;
+    width: 150px;
+    height: 150px;
+    padding: 0;
+    border: none;
+    background: #1a1a1a;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+    cursor: pointer;
+    overflow: hidden;
+    display: block;
+    text-align: left;
+  }
+  .room-preview .room-title {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -30px;
+    height: 30px;
+    line-height: 30px;
+    padding: 0 10px;
+    background-color: rgba(63, 81, 181, 0.8);
+    transition: bottom 0.2s;
+    color: #fff;
+    font-size: 13px;
+  }
+  .room-preview:hover .room-title {
+    bottom: 0;
+  }
+
+  .state-msg {
+    padding: 36px 0;
+    text-align: center;
+    color: #888;
+    font-size: 14px;
+  }
+  .state-msg.err {
+    color: #e79da7;
   }
 </style>

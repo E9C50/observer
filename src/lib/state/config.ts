@@ -19,6 +19,8 @@ export interface ServerConfig {
   lastShard?: string;
   lastRoom?: string;
   builtin?: boolean;
+  /** Hide unused servers (e.g. PTR / Season) from the Login server list */
+  hidden?: boolean;
 }
 
 export const BUILTIN_SERVERS: ServerConfig[] = [
@@ -34,16 +36,33 @@ const LAST_SERVER_KEY = 'screeps-client.lastServer';
 export function loadServers(): ServerConfig[] {
   let saved: ServerConfig[] = [];
   try {
-    saved = JSON.parse(localStorage.getItem(SERVERS_KEY) || '[]');
+    const raw = JSON.parse(localStorage.getItem(SERVERS_KEY) || '[]');
+    if (Array.isArray(raw)) saved = raw;
   } catch {
     saved = [];
   }
+  const builtinMap = new Map(BUILTIN_SERVERS.map((b) => [b.id, b]));
   const out: ServerConfig[] = [];
-  for (const b of BUILTIN_SERVERS) {
-    const s = saved.find((x) => x.id === b.id);
-    out.push({ ...b, ...(s || {}), url: b.url, kind: b.kind, builtin: true, name: b.name });
+  const seen = new Set<string>();
+
+  // Preserve the user's exact custom server order (including built-in & private servers mixed freely)
+  for (const s of saved) {
+    if (!s || typeof s.id !== 'string' || seen.has(s.id)) continue;
+    seen.add(s.id);
+    const b = builtinMap.get(s.id);
+    if (b) {
+      out.push({ ...b, ...s, url: b.url, kind: b.kind, builtin: true, name: b.name, hidden: Boolean(s.hidden) });
+    } else if (!s.builtin) {
+      out.push({ ...s, hidden: Boolean(s.hidden) });
+    }
   }
-  for (const s of saved) if (!s.builtin && !BUILTIN_SERVERS.some((b) => b.id === s.id)) out.push(s);
+
+  // Append any built-in servers not yet present in saved storage
+  for (const b of BUILTIN_SERVERS) {
+    if (!seen.has(b.id)) {
+      out.push({ ...b });
+    }
+  }
   return out;
 }
 

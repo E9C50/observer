@@ -128,7 +128,7 @@ export class MapLayer {
   private stats = new Map<string, StatsEntry>();
   private statsUsers: Record<string, any> = {};
   private statsSprites = new Map<string, Container>();
-  private labels = new Map<string, BitmapText>();
+  private labels = new Map<string, { root: Container; corners: [BitmapText, BitmapText, BitmapText, BitmapText] }>();
   private pendingStats = new Set<string>();
   private statsTimer: any = null;
   private frame = 0;
@@ -622,9 +622,7 @@ export class MapLayer {
       } else if (data.respawnArea && data.respawnArea > now) {
         g.beginFill(0x006eff, 0.15).drawRect(0, 0, R, R).endFill();
       }
-      if (data.safeMode) {
-        g.lineStyle(R / 50, 0xffe800, 0.22).drawRect(R / 100, R / 100, R - R / 50, R - R / 50);
-      }
+      // Safe Mode yellow border is rendered uniformly in WorldView.drawRoomGrid() across both map & detailed rooms
       if (session.settings.mapOverlay === 'minerals') {
         const min = data.minerals0;
         if (min?.type) {
@@ -676,14 +674,43 @@ export class MapLayer {
 
   // ------------------------------------------------------------- labels
   private lastLabelFont = 0;
+  private lastFourCorners = false;
+
+  private layoutCornerLabels(
+    corners: [BitmapText, BitmapText, BitmapText, BitmapText],
+    fontSize: number,
+    fourCorners: boolean,
+  ) {
+    const padX = fontSize * 0.35;
+    const padY = fontSize * 0.22;
+    const coords: [number, number][] = [
+      [padX, padY],
+      [ROOM_SIZE - padX, padY],
+      [padX, ROOM_SIZE - padY],
+      [ROOM_SIZE - padX, ROOM_SIZE - padY],
+    ];
+    for (let i = 0; i < 4; i++) {
+      const t = corners[i];
+      t.fontSize = fontSize;
+      t.position.set(coords[i][0], coords[i][1]);
+      t.visible = i === 0 || fourCorners;
+    }
+  }
 
   private updateLabels(range: VisibleRange, bx0: number, by0: number, bx1: number, by1: number) {
     const show = range.roomPx >= 55 && session.settings.showRoomNames;
     this.labelRoot.visible = show;
     if (!show) return;
     const fontSize = Math.max(11, Math.min(15, range.roomPx / 14)) / (range.roomPx / ROOM_SIZE);
-    const resizeAll = !this.lastLabelFont || Math.abs(fontSize - this.lastLabelFont) / this.lastLabelFont > 0.08;
-    if (resizeAll) this.lastLabelFont = fontSize;
+    const fourCorners = range.roomPx >= 130;
+    const resizeAll =
+      !this.lastLabelFont ||
+      Math.abs(fontSize - this.lastLabelFont) / this.lastLabelFont > 0.08 ||
+      fourCorners !== this.lastFourCorners;
+    if (resizeAll) {
+      this.lastLabelFont = fontSize;
+      this.lastFourCorners = fourCorners;
+    }
     const activeFont = this.lastLabelFont;
     const seen = new Set<string>();
     for (let x = bx0; x <= bx1; x++) {
@@ -691,23 +718,36 @@ export class MapLayer {
         const name = xyToRoom(x, y);
         if (terrainRepo.has(name) && terrainRepo.get(name) === null) continue;
         seen.add(name);
-        let t = this.labels.get(name);
-        if (!t) {
-          t = new BitmapText(name, { fontName: FONT_NAME, fontSize: activeFont });
-          t.alpha = 0.5;
-          t.position.set(x * ROOM_SIZE + activeFont * 0.35, y * ROOM_SIZE + activeFont * 0.2);
-          this.labelRoot.addChild(t);
-          this.labels.set(name, t);
+        let entry = this.labels.get(name);
+        if (!entry) {
+          const root = new Container();
+          root.position.set(x * ROOM_SIZE, y * ROOM_SIZE);
+          const anchors: [number, number][] = [
+            [0, 0],
+            [1, 0],
+            [0, 1],
+            [1, 1],
+          ];
+          const corners = anchors.map(([ax, ay]) => {
+            const bt = new BitmapText(name, { fontName: FONT_NAME, fontSize: activeFont });
+            bt.anchor.set(ax, ay);
+            bt.alpha = 0.5;
+            root.addChild(bt);
+            return bt;
+          }) as [BitmapText, BitmapText, BitmapText, BitmapText];
+          this.layoutCornerLabels(corners, activeFont, fourCorners);
+          this.labelRoot.addChild(root);
+          entry = { root, corners };
+          this.labels.set(name, entry);
         } else if (resizeAll) {
-          t.fontSize = activeFont;
-          t.position.set(x * ROOM_SIZE + activeFont * 0.35, y * ROOM_SIZE + activeFont * 0.2);
+          this.layoutCornerLabels(entry.corners, activeFont, fourCorners);
         }
-        t.visible = true;
+        entry.root.visible = true;
       }
     }
-    this.labels.forEach((t, name) => {
+    this.labels.forEach((entry, name) => {
       if (!seen.has(name)) {
-        t.destroy();
+        entry.root.destroy({ children: true });
         this.labels.delete(name);
       }
     });
@@ -732,7 +772,7 @@ export class MapLayer {
     this.statsSprites.forEach((c) => c.destroy({ children: true }));
     this.statsSprites.clear();
     this.stats.clear();
-    this.labels.forEach((t) => t.destroy());
+    this.labels.forEach((entry) => entry.root.destroy({ children: true }));
     this.labels.clear();
   }
 

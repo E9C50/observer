@@ -2,69 +2,115 @@
   import { onMount } from 'svelte';
   import { session } from '../../lib/state/session.svelte';
   import { ui } from '../../lib/state/ui.svelte';
-  import { gclLevel, gplLevel, fmtNum, fmtRound } from '../../lib/game/format';
-  import PageBar from './PageBar.svelte';
-  import { badgeUrl, fmtCredits, jumpToRoom } from './helpers';
-
-  interface StatPoint {
-    value: number;
-    endTime?: number;
-  }
+  import { gclLevel, gplLevel, fmtNum } from '../../lib/game/format';
+  import RoomThumbnail from './RoomThumbnail.svelte';
+  import Punchcard, { type PunchPoint } from './Punchcard.svelte';
+  import ProfileStatsStrip from './ProfileStatsStrip.svelte';
+  import { badgeUrl, jumpToRoom } from './helpers';
 
   interface RoomStatCard {
     room: string;
     shard: string | null;
     total: number;
-    series: StatPoint[];
+    series: PunchPoint[];
     peak: number;
   }
 
-  const STATS: { id: string; label: string }[] = [
-    { id: 'energyHarvested', label: 'Energy harvested' },
-    { id: 'energyConstruction', label: 'Energy spent on construction' },
-    { id: 'energyCreeps', label: 'Energy spent on creeps' },
-    { id: 'energyControl', label: 'Energy spent on control' },
-    { id: 'creepsProduced', label: 'Creeps produced' },
-    { id: 'creepsLost', label: 'Creeps lost' },
-    { id: 'powerProcessed', label: 'Power processed' },
+  interface StatMeta {
+    id: string;
+    label: string;
+    roomLabel: string;
+    unit: string;
+    color: string;
+  }
+
+  // Exact official overview.html & overview-room.html stat options & colors
+  const STATS: StatMeta[] = [
+    { id: 'energyControl', label: 'Control points', roomLabel: 'Control points', unit: 'points', color: '#A7FFEB' },
+    { id: 'energyHarvested', label: 'Energy harvested', roomLabel: 'Energy harvested', unit: 'energy points', color: '#ffe56d' },
+    { id: 'energyConstruction', label: 'Energy spent on construction', roomLabel: 'Construction points', unit: 'points', color: '#ddd' },
+    { id: 'energyCreeps', label: 'Energy spent on creeps', roomLabel: 'Energy spent on creeps', unit: 'energy points', color: '#ddd' },
+    { id: 'creepsProduced', label: 'Creeps produced', roomLabel: 'Creeps produced', unit: 'creep body parts', color: '#65fd62' },
+    { id: 'creepsLost', label: 'Creeps lost', roomLabel: 'Creeps lost', unit: 'creep body parts', color: '#f96e76' },
+    { id: 'powerProcessed', label: 'Power processed', roomLabel: 'Power processed', unit: 'power points', color: '#E04040' },
   ];
 
-  const INTERVALS: { value: number; label: string; desc: string }[] = [
-    { value: 8, label: '1h', desc: 'Last 1 hour' },
-    { value: 180, label: '24h', desc: 'Last 24 hours' },
-    { value: 1440, label: '7d', desc: 'Last 7 days' },
+  // Exact official overview-room.html row order
+  const ROOM_GRAPH_ORDER = [
+    'energyHarvested',
+    'energyConstruction',
+    'energyControl',
+    'energyCreeps',
+    'creepsProduced',
+    'creepsLost',
+    'powerProcessed',
   ];
 
-  const RING_R = 32;
+  const INTERVALS: { value: number; label: string }[] = [
+    { value: 8, label: '1 hour' },
+    { value: 180, label: '24 hours' },
+    { value: 1440, label: '7 days' },
+  ];
+
+  // Exact official offsetLabels from build.min.js
+  const OFFSET_LABELS: Record<number, string[]> = {
+    8: ['-56m', '-48m', '-40m', '-32m', '-24m', '-16m', '-8m', '0'],
+    180: ['-21h', '-18h', '-15h', '-12h', '-9h', '-6h', '-3h', '0'],
+    1440: ['-6d', '-5d', '-4d', '-3d', '-2d', '-1d', '0'],
+  };
+
+  const RING_R = 50;
   const RING_C = 2 * Math.PI * RING_R;
 
+  // Official defaults from build.min.js: viewMode='grid', statName='energyHarvested', interval=8
+  let viewMode = $state<'grid' | 'list'>('grid');
   let statName = $state('energyHarvested');
   let interval = $state(8);
-  let normalizeScale = $state(false);
+  let moreMenuOpen = $state(false);
+
   let loading = $state(false);
   let error = $state('');
   let rooms = $state<RoomStatCard[]>([]);
   let globalMax = $state(0);
-  let usedFallback = $state(false);
-  let powerCreepCount = $state<number | null>(null);
+  let overviewTotals = $state<Record<string, number>>({});
+  let currentSeasonName = $state<string>('');
   let myRankWorld = $state<{ rank: number; score: number } | null>(null);
   let myRankPower = $state<{ rank: number; score: number } | null>(null);
 
-  // Double-confirmation respawn modal state
+  // Official single-room overview drill-down (section.game-overview-room)
+  let selectedRoom = $state<{ room: string; shard: string | null } | null>(null);
+  let roomDetailLoading = $state(false);
+  let roomDetailError = $state('');
+  let roomDetailOwner = $state<{ username?: string; badge?: any } | null>(null);
+  let roomDetailTotals = $state<Record<string, number>>({});
+  let roomDetailStats = $state<Record<string, { series: PunchPoint[]; peak: number }>>({});
+
+  // Double-confirmation respawn modal
   let respawnStep = $state<0 | 1 | 2>(0);
   let respawning = $state(false);
   let respawnErr = $state('');
 
   let gcl = $derived(gclLevel(session.user?.gcl || 0));
   let gpl = $derived(gplLevel(session.user?.power || 0));
-  let myBadge = $derived(session.user?.username ? badgeUrl(session.user.username) : '');
-  let badgeFailed = $state(false);
-  let totalAllRooms = $derived(rooms.reduce((acc, r) => acc + r.total, 0));
   let canRespawn = $derived(session.worldStatus === 'normal' || session.worldStatus === 'lost');
+  let activeStatMeta = $derived(STATS.find((s) => s.id === statName) ?? STATS[1]);
+  let offsetLabels = $derived(OFFSET_LABELS[interval] ?? OFFSET_LABELS[8]);
+
+  let roomsByShard = $derived.by(() => {
+    const map = new Map<string, RoomStatCard[]>();
+    for (const r of rooms) {
+      const key = r.shard || '';
+      const arr = map.get(key);
+      if (arr) arr.push(r);
+      else map.set(key, [r]);
+    }
+    return [...map.entries()].map(([shard, items]) => ({ shard: shard || null, items }));
+  });
 
   let reqSeq = 0;
+  let roomReqSeq = 0;
 
-  function parseSeries(raw: any): StatPoint[] {
+  function parseSeries(raw: any): PunchPoint[] {
     if (!Array.isArray(raw)) return [];
     return raw.map((pt) => {
       if (typeof pt === 'number') return { value: pt };
@@ -94,14 +140,17 @@
     const seq = ++reqSeq;
     loading = true;
     error = '';
-    usedFallback = false;
 
     let collected: RoomStatCard[] = [];
     let maxVal = 0;
+    let gotTotals: Record<string, number> | null = null;
 
     try {
       const res = await session.api.userOverview(interval, statName);
       if (seq !== reqSeq) return;
+      if (res?.totals && typeof res.totals === 'object') {
+        gotTotals = res.totals;
+      }
       if (res?.shards && typeof res.shards === 'object') {
         for (const [sh, block] of Object.entries(res.shards)) {
           const parsed = extractShardRooms(sh, block);
@@ -119,6 +168,16 @@
       error = e?.message || 'Overview endpoint unavailable';
     }
 
+    // Fallback to user/stats for totals if server omitted overview.totals
+    if (!gotTotals && session.userId && session.api) {
+      try {
+        const st = await session.api.userStats(session.userId, interval);
+        if (seq === reqSeq && st?.stats) gotTotals = st.stats;
+      } catch {
+        /* ignore */
+      }
+    }
+
     if (collected.length === 0 && session.userId && session.api) {
       try {
         const r = await session.api.userRooms(session.userId);
@@ -131,10 +190,7 @@
         } else if (Array.isArray(r?.rooms)) {
           for (const room of r.rooms) collected.push({ room: String(room), shard: session.shard, total: 0, series: [], peak: 0 });
         }
-        if (collected.length > 0) {
-          usedFallback = true;
-          error = '';
-        }
+        if (collected.length > 0) error = '';
       } catch {
         /* ignore */
       }
@@ -143,48 +199,89 @@
     if (seq !== reqSeq) return;
     rooms = collected;
     globalMax = maxVal;
+    if (gotTotals) overviewTotals = gotTotals;
     loading = false;
+  }
+
+  async function loadRoomDetail(target: { room: string; shard: string | null }) {
+    if (!session.api) return;
+    const seq = ++roomReqSeq;
+    roomDetailLoading = true;
+    roomDetailError = '';
+    try {
+      const res = await session.api.roomOverview(target.room, interval, target.shard ?? undefined);
+      if (seq !== roomReqSeq) return;
+      roomDetailOwner = res?.owner ?? null;
+      const statsObj: Record<string, any> = res?.stats || {};
+      const statsMaxObj: Record<string, any> = res?.statsMax && typeof res.statsMax === 'object' ? res.statsMax : {};
+      const totalsObj: Record<string, any> = res?.totals && typeof res.totals === 'object' ? res.totals : {};
+
+      const parsed: Record<string, { series: PunchPoint[]; peak: number }> = {};
+      const computedTotals: Record<string, number> = {};
+      for (const st of STATS) {
+        const series = parseSeries(statsObj[st.id]);
+        const seriesPeak = series.reduce((m, p) => (p.value > m ? p.value : m), 0);
+        const maxKey = `${st.id}${interval}`;
+        const peak = Math.max(seriesPeak, Number(statsMaxObj[maxKey]) || 0);
+        const sum = series.reduce((s, p) => s + p.value, 0);
+        computedTotals[st.id] = totalsObj[st.id] !== undefined && totalsObj[st.id] !== null ? Number(totalsObj[st.id]) : sum;
+        parsed[st.id] = { series, peak };
+      }
+      roomDetailStats = parsed;
+      roomDetailTotals = computedTotals;
+    } catch (e: any) {
+      if (seq !== roomReqSeq) return;
+      roomDetailStats = {};
+      roomDetailTotals = {};
+      roomDetailError = e?.message || 'Room overview statistics unavailable on this server';
+    } finally {
+      if (seq === roomReqSeq) roomDetailLoading = false;
+    }
+  }
+
+  function openRoomDetail(room: string, shard: string | null) {
+    selectedRoom = { room, shard };
   }
 
   $effect(() => {
     void [statName, interval];
-    loadOverview();
+    if (!selectedRoom) loadOverview();
+  });
+
+  $effect(() => {
+    const sel = selectedRoom;
+    void interval;
+    if (sel) loadRoomDetail(sel);
   });
 
   onMount(() => {
     session.api?.me().then((me) => { if (me) session.user = me; }).catch(() => {});
     session.api?.worldStatus().then((ws) => { if (ws?.status) session.worldStatus = ws.status; }).catch(() => {});
-    session.api?.powerCreepsList().then((r) => {
-      if (Array.isArray(r?.list)) powerCreepCount = r.list.length;
-    }).catch(() => {});
-    if (session.user?.username && session.api) {
-      const u = session.user.username;
-      session.api.leaderboardFind(u, 'world').then((r) => {
-        const entry = Array.isArray(r?.list) && r.list.length ? r.list[r.list.length - 1] : r;
-        if (entry && typeof entry.rank === 'number') myRankWorld = { rank: entry.rank + 1, score: Number(entry.score) || 0 };
-      }).catch(() => {});
-      session.api.leaderboardFind(u, 'power').then((r) => {
-        const entry = Array.isArray(r?.list) && r.list.length ? r.list[r.list.length - 1] : r;
-        if (entry && typeof entry.rank === 'number') myRankPower = { rank: entry.rank + 1, score: Number(entry.score) || 0 };
+
+    if (session.api) {
+      session.api.leaderboardSeasons().then((res) => {
+        const first = Array.isArray(res?.seasons) ? res.seasons[0] : null;
+        if (first) {
+          currentSeasonName = first.name || first._id;
+          const u = session.user?.username;
+          if (u && session.api) {
+            session.api.leaderboardFind(u, 'world', first._id).then((r) => {
+              const entry = Array.isArray(r?.list) && r.list.length ? r.list[r.list.length - 1] : r;
+              if (entry && typeof entry.rank === 'number') {
+                myRankWorld = { rank: entry.rank + 1, score: Number(entry.score) || 0 };
+              }
+            }).catch(() => {});
+            session.api.leaderboardFind(u, 'power', first._id).then((r) => {
+              const entry = Array.isArray(r?.list) && r.list.length ? r.list[r.list.length - 1] : r;
+              if (entry && typeof entry.rank === 'number') {
+                myRankPower = { rank: entry.rank + 1, score: Number(entry.score) || 0 };
+              }
+            }).catch(() => {});
+          }
+        }
       }).catch(() => {});
     }
   });
-
-  function buildSparkPath(series: StatPoint[], maxScale: number, width = 220, height = 46): { line: string; area: string } {
-    if (!series.length) return { line: '', area: '' };
-    const top = Math.max(1, maxScale);
-    const padY = 4;
-    const usableH = height - padY * 2;
-    const n = series.length;
-    const pts = series.map((p, i) => {
-      const x = n === 1 ? width / 2 : (i / (n - 1)) * width;
-      const y = padY + usableH * (1 - Math.max(0, Math.min(1, p.value / top)));
-      return [x, y] as const;
-    });
-    const line = pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
-    const area = `${line} L${pts[pts.length - 1][0].toFixed(1)},${height} L${pts[0][0].toFixed(1)},${height} Z`;
-    return { line, area };
-  }
 
   async function confirmRespawn() {
     if (!session.api || respawning) return;
@@ -208,188 +305,309 @@
   }
 </script>
 
-<div class="page-scroll">
-  <section class="game-overview">
-    <PageBar
-      title="Overview"
-      subtitle="{session.user?.username ?? ''} · {session.server?.name ?? ''}{session.shard ? ` · ${session.shard}` : ''}"
-      maxWidth="900px"
-    >
-      {#snippet leading()}
-        {#if myBadge && !badgeFailed}
-          <img class="ov-badge" src={myBadge} alt="" onerror={() => (badgeFailed = true)} />
+<div class="page-scroll" role="presentation" onclick={() => (moreMenuOpen = false)}>
+  {#if selectedRoom}
+    <!-- Exact official components/game/overview/room/overview-room.html -->
+    <section class="game-overview-room">
+      <div class="header-jumbotron room-jumbo">
+        <button
+          type="button"
+          class="fab-back"
+          title="Back to Overview"
+          aria-label="Back to Overview"
+          onclick={() => (selectedRoom = null)}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z" />
+          </svg>
+        </button>
+
+        <h1>
+          Room {selectedRoom.room}
+          <div class="subtitle">
+            Owner:
+            {#if roomDetailOwner?.username}
+              <button type="button" class="owner-link" onclick={() => ui.openProfile(roomDetailOwner?.username)}>
+                <img class="mini-badge" src={badgeUrl(roomDetailOwner.username)} alt="" />
+                {roomDetailOwner.username}
+              </button>
+            {:else}
+              <span>None</span>
+            {/if}
+          </div>
+        </h1>
+
+        <button
+          type="button"
+          class="jumbo-room-preview"
+          title="View room"
+          onclick={() => selectedRoom && jumpToRoom(selectedRoom.room, selectedRoom.shard)}
+        >
+          <RoomThumbnail room={selectedRoom.room} shard={selectedRoom.shard} size={100} />
+        </button>
+      </div>
+
+      <!-- Exact official <app-profile-stats> strip -->
+      <ProfileStatsStrip stats={roomDetailTotals} normalize={false} dim={roomDetailLoading} />
+
+      <div class="overview-block">
+        <div class="graph-head">
+          <h2>Graph</h2>
+          <select class="off-select" bind:value={interval} aria-label="Stats interval">
+            {#each INTERVALS as iv}
+              <option value={iv.value}>{iv.label}</option>
+            {/each}
+          </select>
+        </div>
+
+        {#if roomDetailLoading && Object.keys(roomDetailStats).length === 0}
+          <div class="state-msg">Loading room statistics…</div>
+        {:else if roomDetailError}
+          <div class="state-msg err">{roomDetailError}</div>
+        {:else}
+          <div class="overview-graph" class:dim={roomDetailLoading}>
+            <div class="punchcard-header">
+              {#each offsetLabels as lbl}
+                <div class="punchcard-header-title">{lbl}</div>
+              {/each}
+            </div>
+            {#each ROOM_GRAPH_ORDER as stId (stId)}
+              {@const st = STATS.find((x) => x.id === stId)!}
+              {@const d = roomDetailStats[st.id] ?? { series: [], peak: 0 }}
+              <div class="graph-item">
+                <div class="graph-label">{st.roomLabel}</div>
+                <Punchcard series={d.series} maxScale={d.peak} color={st.color} slots={offsetLabels.length} unitLabel={st.unit} />
+              </div>
+            {/each}
+          </div>
         {/if}
-      {/snippet}
-      {#snippet actions()}
-        <button type="button" class="md-btn" onclick={() => ui.openProfile()}>Profile</button>
-        <button type="button" class="md-btn primary" onclick={() => (ui.page = 'power')}>Power Creeps</button>
-        {#if canRespawn}
+      </div>
+    </section>
+  {:else}
+    <!-- Exact official components/game/overview/overview.html -->
+    <section class="game-overview">
+      <div class="header-jumbotron">
+        <button
+          type="button"
+          class="fab-back"
+          title="Back to World"
+          aria-label="Back to World"
+          onclick={() => (ui.page = 'world')}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z" />
+          </svg>
+        </button>
+
+        <h1>Overview</h1>
+
+        <!-- Official right .btn-more ellipsis dropdown (Stats Period + Respawn) -->
+        <div class="btn-more">
           <button
             type="button"
-            class="md-btn warn"
-            onclick={() => {
-              respawnErr = '';
-              respawnStep = 1;
+            class="more-trigger"
+            title="Stats period & actions"
+            aria-label="More options"
+            onclick={(e) => {
+              e.stopPropagation();
+              moreMenuOpen = !moreMenuOpen;
             }}
           >
-            Respawn
+            ⋮
           </button>
-        {/if}
-      {/snippet}
-    </PageBar>
+          {#if moreMenuOpen}
+            <div
+              class="more-menu"
+              role="menu"
+              tabindex="-1"
+              onclick={(e) => e.stopPropagation()}
+              onkeydown={(e) => e.key === 'Escape' && (moreMenuOpen = false)}
+            >
+              <div class="menu-header">Stats Period</div>
+              {#each INTERVALS as iv}
+                <button
+                  type="button"
+                  class="menu-item"
+                  class:active={interval === iv.value}
+                  onclick={() => {
+                    interval = iv.value;
+                    moreMenuOpen = false;
+                  }}
+                >
+                  <span class="tick">{interval === iv.value ? '✓' : ''}</span>
+                  <span>{iv.label}</span>
+                </button>
+              {/each}
+              {#if canRespawn}
+                <div class="menu-divider"></div>
+                <button
+                  type="button"
+                  class="menu-item danger"
+                  onclick={() => {
+                    moreMenuOpen = false;
+                    respawnErr = '';
+                    respawnStep = 1;
+                  }}
+                >
+                  <span class="tick"></span>
+                  <span>Respawn…</span>
+                </button>
+              {/if}
+            </div>
+          {/if}
+        </div>
+      </div>
 
-    <div class="overview-body">
-      <!-- Official 2-column GCL / GPL .overview-block cards -->
-      <div class="rank-grid">
-        <div class="overview-block">
-          <h2>Global Control Level</h2>
-          <div class="rank-row">
-            <div class="level-ring gcl">
-              <svg viewBox="0 0 74 74" aria-hidden="true">
-                <circle cx="37" cy="37" r={RING_R} class="ring-track" />
-                <circle
-                  cx="37"
-                  cy="37"
-                  r={RING_R}
-                  class="ring-fill gcl-stroke"
-                  stroke-dasharray={RING_C}
-                  stroke-dashoffset={ringOffset(gcl.progressPct)}
-                />
-              </svg>
-              <div class="ring-text">
-                <div class="ring-num">{gcl.level}</div>
-                <div class="ring-lbl">GCL</div>
+      <!-- Exact official 2-column GCL / GPL .overview-rank-block row -->
+      <div class="rank-row">
+        <div class="rank-col">
+          <div class="overview-block overview-rank-block overview-gcl">
+            <div class="overview-rank-left">
+              <div
+                class="overview-level-icon"
+                title="Next level: {fmtNum(gcl.progress)} / {fmtNum(gcl.total)} ({gcl.progressPct.toFixed(1)}%)"
+              >
+                <div class="overview-level-icon-title">GCL</div>
+                <div class="overview-level-num">{gcl.level}</div>
+                <svg viewBox="0 0 110 110" aria-hidden="true">
+                  <g transform="translate(55,55)">
+                    <circle cx="0" cy="0" r={RING_R} class="ring-bg" />
+                    <circle
+                      cx="0"
+                      cy="0"
+                      r={RING_R}
+                      class="ring-fg"
+                      stroke-dasharray={RING_C}
+                      stroke-dashoffset={ringOffset(gcl.progressPct)}
+                      transform="rotate(-90)"
+                    />
+                  </g>
+                </svg>
+              </div>
+              <div class="rank-text">
+                <div class="gcl-title">Global Control Level</div>
+                <div class="gcl-sub">
+                  <span class="gcl-rooms">Rooms: <strong>{gcl.level}</strong></span>
+                  <span class="gcl-cpu">CPU: <strong>{session.user?.cpu ?? 0}</strong></span>
+                </div>
               </div>
             </div>
-            <div class="rank-info">
-              <div class="rank-stat">
-                <span class="k">Progress:</span>
-                <span class="v" title="{fmtNum(gcl.progress)} / {fmtNum(gcl.total)}">
-                  {fmtRound(gcl.progress)} / {fmtRound(gcl.total)} ({gcl.progressPct.toFixed(1)}%)
-                </span>
-              </div>
-              <div class="rank-stat">
-                <span class="k">Max rooms:</span>
-                <span class="v">{gcl.level}</span>
-              </div>
+
+            <div class="overview-rank-right">
               {#if myRankWorld}
-                <div class="rank-stat">
-                  <span class="k">World rank:</span>
-                  <button type="button" class="link-inline" onclick={() => (ui.page = 'leaderboard')}>
-                    #{myRankWorld.rank} ({fmtRound(myRankWorld.score)})
-                  </button>
+                <div class="rank-line">
+                  <span class="rank-icon">#{myRankWorld.rank}</span>
+                  {#if currentSeasonName}<span class="rank-season">in {currentSeasonName}</span>{/if}
+                </div>
+              {:else}
+                <div class="rank-line">
+                  <span class="rank-icon-empty">No rank</span>
+                  {#if currentSeasonName}<span class="rank-season">in {currentSeasonName}</span>{/if}
                 </div>
               {/if}
-              <div class="rank-stat">
-                <span class="k">CPU / Credits:</span>
-                <span class="v">
-                  {session.user?.cpu ?? 0} CPU · {fmtCredits(session.user?.money ?? 0)} cr
-                </span>
-              </div>
+              <button type="button" class="rank-leaderboard" onclick={() => (ui.page = 'leaderboard')}>
+                View leaderboard
+              </button>
             </div>
           </div>
         </div>
 
-        <div class="overview-block">
-          <div class="block-head">
-            <h2>Global Power Level</h2>
-            <button type="button" class="link-inline" onclick={() => (ui.page = 'power')}>
-              Manage Power Creeps →
-            </button>
-          </div>
-          <div class="rank-row">
-            <div class="level-ring gpl">
-              <svg viewBox="0 0 74 74" aria-hidden="true">
-                <circle cx="37" cy="37" r={RING_R} class="ring-track" />
-                <circle
-                  cx="37"
-                  cy="37"
-                  r={RING_R}
-                  class="ring-fill gpl-stroke"
-                  stroke-dasharray={RING_C}
-                  stroke-dashoffset={ringOffset(gpl.progressPct)}
-                />
-              </svg>
-              <div class="ring-text">
-                <div class="ring-num">{gpl.level}</div>
-                <div class="ring-lbl">GPL</div>
+        <div class="rank-col">
+          <div class="overview-block overview-rank-block overview-power">
+            <div class="overview-rank-left">
+              <div
+                class="overview-level-icon"
+                title="Next level: {fmtNum(gpl.progress)} / {fmtNum(gpl.total)} ({gpl.progressPct.toFixed(1)}%)"
+              >
+                <div class="overview-level-icon-title">GPL</div>
+                <div class="overview-level-num">{gpl.level}</div>
+                <svg viewBox="0 0 110 110" aria-hidden="true">
+                  <g transform="translate(55,55)">
+                    <circle cx="0" cy="0" r={RING_R} class="ring-bg" />
+                    <circle
+                      cx="0"
+                      cy="0"
+                      r={RING_R}
+                      class="ring-fg"
+                      stroke-dasharray={RING_C}
+                      stroke-dashoffset={ringOffset(gpl.progressPct)}
+                      transform="rotate(-90)"
+                    />
+                  </g>
+                </svg>
+              </div>
+              <div class="rank-text">
+                <div class="power-title">Global Power Level</div>
+                <button type="button" class="overview-power-btn" onclick={() => (ui.page = 'power')}>
+                  Manage Power Creeps
+                </button>
               </div>
             </div>
-            <div class="rank-info">
-              <div class="rank-stat">
-                <span class="k">Progress:</span>
-                <span class="v" title="{fmtNum(gpl.progress)} / {fmtNum(gpl.total)}">
-                  {fmtRound(gpl.progress)} / {fmtRound(gpl.total)} ({gpl.progressPct.toFixed(1)}%)
-                </span>
-              </div>
-              <div class="rank-stat">
-                <span class="k">Total Power:</span>
-                <span class="v">{fmtNum(session.user?.power ?? 0)}</span>
-              </div>
-              {#if powerCreepCount !== null}
-                <div class="rank-stat">
-                  <span class="k">Power Creeps:</span>
-                  <button type="button" class="link-inline" onclick={() => (ui.page = 'power')}>
-                    {powerCreepCount} created
-                  </button>
-                </div>
-              {/if}
+
+            <div class="overview-rank-right">
               {#if myRankPower}
-                <div class="rank-stat">
-                  <span class="k">Power rank:</span>
-                  <button type="button" class="link-inline" onclick={() => (ui.page = 'leaderboard')}>
-                    #{myRankPower.rank} ({fmtRound(myRankPower.score)})
-                  </button>
+                <div class="rank-line">
+                  <span class="rank-icon">#{myRankPower.rank}</span>
+                  {#if currentSeasonName}<span class="rank-season">in {currentSeasonName}</span>{/if}
+                </div>
+              {:else}
+                <div class="rank-line">
+                  <span class="rank-icon-empty">No rank</span>
+                  {#if currentSeasonName}<span class="rank-season">in {currentSeasonName}</span>{/if}
                 </div>
               {/if}
+              <button type="button" class="rank-leaderboard" onclick={() => (ui.page = 'leaderboard')}>
+                View leaderboard
+              </button>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- Official Room Statistics block -->
-      <div class="overview-block">
-        <div class="stats-toolbar">
-          <div class="stats-title">
-            <h2>Room Statistics</h2>
-            <span class="total-badge">
-              {rooms.length} {rooms.length === 1 ? 'room' : 'rooms'}
-              {#if totalAllRooms > 0}
-                · Total: <b>{fmtRound(totalAllRooms)}</b>
-              {/if}
-            </span>
-          </div>
+      <!-- Exact official <app-profile-stats normalize="false"> 7-column strip -->
+      <ProfileStatsStrip stats={overviewTotals} normalize={false} dim={loading} />
 
-          <div class="stats-controls">
-            <select class="off-select" bind:value={statName} aria-label="Statistic metric">
-              {#each STATS as s}
-                <option value={s.id}>{s.label}</option>
-              {/each}
-            </select>
-
-            <div class="interval-group" role="group" aria-label="Time interval">
-              {#each INTERVALS as iv}
-                <button
-                  type="button"
-                  class="iv-btn"
-                  class:active={interval === iv.value}
-                  title={iv.desc}
-                  onclick={() => (interval = iv.value)}
-                >
-                  {iv.label}
-                </button>
-              {/each}
+      <!-- Exact official Rooms overview-block -->
+      <div class="overview-block rooms-block">
+        <div class="overview-rooms-controls">
+          {#if viewMode === 'list'}
+            <div class="controls-group">
+              <label for="ov-graph-select">Graph:</label>
+              <select id="ov-graph-select" class="off-select" bind:value={statName}>
+                {#each STATS as s}
+                  <option value={s.id}>{s.label}</option>
+                {/each}
+              </select>
             </div>
-
-            <label class="norm-check" title="Use same vertical scale across all room graphs">
-              <input type="checkbox" bind:checked={normalizeScale} />
-              <span>Same scale</span>
-            </label>
-          </div>
+          {/if}
+          <button
+            type="button"
+            class="view-btn"
+            class:active={viewMode === 'list'}
+            title="List view"
+            aria-label="List view"
+            onclick={() => (viewMode = 'list')}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="view-btn"
+            class:active={viewMode === 'grid'}
+            title="Grid view"
+            aria-label="Grid view"
+            onclick={() => (viewMode = 'grid')}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 3h8v8H3V3zm10 0h8v8h-8V3zM3 13h8v8H3v-8zm10 0h8v8h-8v-8z" />
+            </svg>
+          </button>
         </div>
 
         {#if loading && rooms.length === 0}
-          <div class="state-msg">Loading room statistics…</div>
+          <div class="state-msg">Loading rooms…</div>
         {:else if error && rooms.length === 0}
           <div class="state-msg err">{error}</div>
         {:else if rooms.length === 0}
@@ -397,43 +615,103 @@
             No controlled rooms found.
             <button type="button" class="link-inline" onclick={() => (ui.page = 'world')}>Go to World Map</button>
           </div>
-        {:else}
-          {#if usedFallback}
-            <div class="fallback-note">Room graph history unavailable on this server — showing controlled rooms list.</div>
-          {/if}
-          <div class="rooms-grid">
-            {#each rooms as r (`${r.shard ?? ''}:${r.room}`)}
-              {@const scale = normalizeScale ? globalMax : r.peak}
-              {@const paths = buildSparkPath(r.series, scale)}
-              <button
-                type="button"
-                class="room-card"
-                onclick={() => jumpToRoom(r.room, r.shard)}
-              >
-                <div class="rc-top">
-                  <div class="rc-name">
-                    <span class="room-id">{r.room}</span>
-                    {#if r.shard}
-                      <span class="shard-pill">{r.shard}</span>
-                    {/if}
-                  </div>
-                  <div class="rc-total" title={fmtNum(r.total)}>{fmtRound(r.total)}</div>
+        {:else if viewMode === 'grid'}
+          <!-- Official .overview-rooms-grid -->
+          <div class="overview-rooms overview-rooms-grid">
+            {#each roomsByShard as grp (grp.shard ?? 'default')}
+              <div class="overview-shard">
+                <h2>
+                  {grp.items.length} {grp.items.length === 1 ? 'room' : 'rooms'}
+                  {#if grp.shard}
+                    <span class="overview-shard__title">on {grp.shard}</span>
+                  {/if}
+                </h2>
+                <div class="grid-tiles">
+                  {#each grp.items as r (`${r.shard ?? ''}:${r.room}`)}
+                    <div class="room-preview-150">
+                      <button
+                        type="button"
+                        class="thumb-btn"
+                        title="View room {r.room}"
+                        onclick={() => jumpToRoom(r.room, r.shard)}
+                      >
+                        <RoomThumbnail room={r.room} shard={r.shard} size={150} />
+                      </button>
+                      <div class="room-title">
+                        <button type="button" class="rt-name" onclick={() => jumpToRoom(r.room, r.shard)}>
+                          {r.room}
+                        </button>
+                        <button
+                          type="button"
+                          class="rt-list-btn"
+                          title="Room Overview"
+                          aria-label="Room Overview for {r.room}"
+                          onclick={(e) => {
+                            e.stopPropagation();
+                            openRoomDetail(r.room, r.shard);
+                          }}
+                        >
+                          ☰
+                        </button>
+                      </div>
+                    </div>
+                  {/each}
                 </div>
-                {#if r.series.length > 0}
-                  <svg class="spark" viewBox="0 0 220 46" preserveAspectRatio="none" aria-hidden="true">
-                    <path d={paths.area} class="spark-area" />
-                    <path d={paths.line} class="spark-line" />
-                  </svg>
-                {:else}
-                  <div class="spark-empty">Click to view room</div>
+              </div>
+            {/each}
+          </div>
+        {:else}
+          <!-- Official .overview-rooms-list with .punchcard-header -->
+          <div class="overview-rooms overview-rooms-list" class:dim={loading}>
+            <div class="punchcard-header">
+              {#each offsetLabels as lbl}
+                <div class="punchcard-header-title">{lbl}</div>
+              {/each}
+            </div>
+            {#each roomsByShard as grp (grp.shard ?? 'default')}
+              <div class="overview-shard">
+                {#if grp.shard && roomsByShard.length > 1}
+                  <h2>
+                    {grp.items.length} {grp.items.length === 1 ? 'room' : 'rooms'}
+                    <span class="overview-shard__title">on {grp.shard}</span>
+                  </h2>
                 {/if}
-              </button>
+                {#each grp.items as r (`${r.shard ?? ''}:${r.room}`)}
+                  <div class="room-item">
+                    <div class="room-item-left">
+                      <button
+                        type="button"
+                        class="room-preview-50"
+                        title="View room {r.room}"
+                        onclick={() => jumpToRoom(r.room, r.shard)}
+                      >
+                        <RoomThumbnail room={r.room} shard={r.shard} size={50} />
+                      </button>
+                      <button
+                        type="button"
+                        class="room-title-link"
+                        title="Open Room Overview for {r.room}"
+                        onclick={() => openRoomDetail(r.room, r.shard)}
+                      >
+                        {r.room}
+                      </button>
+                    </div>
+                    <Punchcard
+                      series={r.series}
+                      maxScale={globalMax || r.peak}
+                      color={activeStatMeta.color}
+                      slots={offsetLabels.length}
+                      unitLabel={activeStatMeta.unit}
+                    />
+                  </div>
+                {/each}
+              </div>
             {/each}
           </div>
         {/if}
       </div>
-    </div>
-  </section>
+    </section>
+  {/if}
 </div>
 
 {#if respawnStep > 0}
@@ -478,193 +756,394 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding-bottom: 40px;
+    padding-bottom: 48px;
   }
-  .game-overview {
-    width: 100%;
-    color: #ccc;
-    font-family: Roboto, sans-serif;
-  }
-  .ov-badge {
-    width: 44px;
-    height: 44px;
-    border-radius: 50%;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.45);
-    display: block;
-  }
-  .overview-body {
+
+  /* Exact official section.game-overview & section.game-overview-room */
+  .game-overview,
+  .game-overview-room {
     max-width: 900px;
-    margin: 20px auto 0 auto;
+    margin: 30px auto 0 auto;
     padding: 0 24px;
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
+    font-family: Roboto, sans-serif;
+    color: #ccc;
   }
-  .rank-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 20px;
-  }
-  @media (max-width: 720px) {
-    .rank-grid {
-      grid-template-columns: 1fr;
-    }
-  }
-  /* Official .overview-block */
-  .overview-block {
-    background: #222;
-    box-shadow: 0 2px 2px rgba(0, 0, 0, 0.25);
-    padding: 16px 18px;
-    text-align: left;
-  }
-  .overview-block h2 {
-    margin: 0 0 12px 0;
-    font-size: 18px;
-    font-weight: 400;
-    color: #ffd180;
-  }
-  .block-head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 8px;
-    margin-bottom: 12px;
-  }
-  .block-head h2 {
-    margin: 0;
-  }
-  .rank-row {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-  }
-  /* Official 73x73 circular GCL / GPL ring */
-  .level-ring {
+
+  .header-jumbotron {
     position: relative;
-    width: 74px;
-    height: 74px;
-    border-radius: 50%;
-    background: #2c2c2c;
-    box-shadow: 0 3px 4px rgba(0, 0, 0, 0.4);
-    flex-shrink: 0;
-  }
-  .level-ring svg {
-    position: absolute;
-    inset: 0;
-    width: 74px;
-    height: 74px;
-    transform: rotate(-90deg);
-  }
-  .ring-track {
-    fill: none;
-    stroke: #3a3a3a;
-    stroke-width: 5.5;
-  }
-  .ring-fill {
-    fill: none;
-    stroke-width: 5.5;
-    stroke-linecap: round;
-    transition: stroke-dashoffset 0.35s ease;
-  }
-  .gcl-stroke {
-    stroke: #4db6ac;
-  }
-  .gpl-stroke {
-    stroke: #c54444;
-  }
-  .ring-text {
-    position: absolute;
-    inset: 0;
     display: flex;
-    flex-direction: column;
     align-items: center;
-    justify-content: center;
-    line-height: 1;
+    justify-content: space-between;
+    padding: 18px 30px;
+    margin-bottom: 20px;
+    background: linear-gradient(to bottom, #333 0%, #2a2a2a 100%);
+    box-shadow: 0 5px 8px rgba(0, 0, 0, 0.25);
   }
-  .ring-num {
-    font-size: 24px;
-    font-weight: 700;
+  .header-jumbotron.room-jumbo {
+    min-height: 112px;
+    padding-right: 120px;
   }
-  .level-ring.gcl .ring-num {
-    color: #a7ffeb;
-  }
-  .level-ring.gpl .ring-num {
-    color: #ff9a9a;
-  }
-  .ring-lbl {
-    font-size: 10px;
+  .header-jumbotron h1 {
+    margin: 0;
+    color: #ffd180;
+    font-size: 30px;
     font-weight: 400;
-    color: #aaa;
-    margin-top: 2px;
-    letter-spacing: 0.4px;
+    line-height: 1.2;
   }
-  .rank-info {
-    flex: 1;
-    min-width: 0;
+  .header-jumbotron .subtitle {
+    margin-top: 6px;
+    font-size: 14px;
+    font-weight: 300;
+    color: #999;
     display: flex;
-    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+  .header-jumbotron .subtitle span {
+    color: #eee;
+  }
+  .owner-link {
+    display: inline-flex;
+    align-items: center;
     gap: 5px;
-    font-size: 13px;
-  }
-  .rank-stat {
-    display: flex;
-    gap: 6px;
-    align-items: baseline;
-    flex-wrap: wrap;
-  }
-  .rank-stat .k {
-    color: #888;
-  }
-  .rank-stat .v {
-    color: #ddd;
-    font-variant-numeric: tabular-nums;
-  }
-  .link-inline {
     background: none;
     border: none;
     padding: 0;
     color: #428bca;
     font: inherit;
-    font-size: 12px;
     cursor: pointer;
   }
-  .link-inline:hover {
+  .owner-link:hover {
+    text-decoration: underline;
+    color: #6ab0f3;
+  }
+  .mini-badge {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    box-shadow: 0 1px 1px rgba(0, 0, 0, 0.4);
+  }
+  .fab-back {
+    position: absolute;
+    left: -20px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: none;
+    background: #3f51b5;
+    color: #fff;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+    padding: 0;
+  }
+  .fab-back:hover {
+    background: #4e61cc;
+  }
+  .fab-back svg {
+    width: 22px;
+    height: 22px;
+    fill: currentColor;
+  }
+
+  /* Official .btn-more ellipsis dropdown */
+  .btn-more {
+    position: relative;
+  }
+  .more-trigger {
+    width: 44px;
+    height: 36px;
+    border: none;
+    border-radius: 2px;
+    background: #3b3b3b;
+    color: #ddd;
+    font-size: 22px;
+    line-height: 1;
+    cursor: pointer;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
+  }
+  .more-trigger:hover {
+    background: #494949;
+    color: #fff;
+  }
+  .more-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    z-index: 40;
+    min-width: 165px;
+    background: #2b2b2b;
+    border: 1px solid #3f3f3f;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+    padding: 6px 0;
+  }
+  .menu-header {
+    padding: 4px 14px;
+    font-size: 11px;
+    text-transform: uppercase;
+    color: #777;
+    letter-spacing: 0.4px;
+  }
+  .menu-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 14px;
+    background: none;
+    border: none;
+    color: #ccc;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .menu-item:hover {
+    background: #383838;
+    color: #fff;
+  }
+  .menu-item.active {
+    color: #ffd180;
+  }
+  .menu-item.danger {
+    color: #f96e76;
+  }
+  .menu-item .tick {
+    width: 12px;
+    font-size: 12px;
+    color: #ffd180;
+  }
+  .menu-divider {
+    height: 1px;
+    background: #3a3a3a;
+    margin: 5px 0;
+  }
+
+  .jumbo-room-preview {
+    position: absolute;
+    right: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    padding: 0;
+    border: none;
+    background: #1a1a1a;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+    overflow: hidden;
+  }
+
+  /* Official 2-column GCL / GPL rank blocks */
+  .rank-row {
+    display: flex;
+    gap: 16px;
+  }
+  .rank-col {
+    flex: 1;
+    min-width: 0;
+  }
+  @media (max-width: 760px) {
+    .rank-row {
+      flex-direction: column;
+    }
+  }
+  .overview-block {
+    background: #222;
+    box-shadow: 0 2px 2px rgba(0, 0, 0, 0.2);
+    padding: 15px;
+    text-align: left;
+  }
+  .overview-block h2 {
+    margin: 0 0 12px 0;
+    color: #ffd180;
+    font-size: 20px;
+    font-weight: 400;
+  }
+  .overview-rank-block {
+    display: flex;
+    align-items: center;
+    font-weight: 300;
+    position: relative;
+  }
+  .overview-rank-left {
+    display: flex;
+    align-items: center;
+    height: 75px;
+    min-width: 0;
+  }
+  /* Exact official 73x73 ring with GCL/GPL title ON TOP, number BELOW */
+  .overview-level-icon {
+    position: relative;
+    width: 73px;
+    height: 73px;
+    border-radius: 50%;
+    box-shadow: 0 3px 4px rgba(0, 0, 0, 0.4);
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    margin-right: 14px;
+    flex-shrink: 0;
+    cursor: default;
+  }
+  .overview-level-icon svg {
+    position: absolute;
+    inset: 0;
+    width: 73px;
+    height: 73px;
+  }
+  .overview-level-icon .ring-bg,
+  .overview-level-icon .ring-fg {
+    fill: transparent;
+    stroke-width: 10;
+  }
+  .overview-level-icon .ring-bg {
+    opacity: 0.2;
+  }
+  .overview-gcl .overview-level-icon {
+    color: #a7ffeb;
+  }
+  .overview-gcl .ring-bg,
+  .overview-gcl .ring-fg {
+    stroke: #4db6ac;
+  }
+  .overview-power .overview-level-icon {
+    color: #ff9a9a;
+  }
+  .overview-power .ring-bg,
+  .overview-power .ring-fg {
+    stroke: #c54444;
+  }
+  .overview-level-icon-title {
+    font-size: 11px;
+    font-weight: 300;
+    line-height: 1;
+    margin-bottom: 1px;
+  }
+  .overview-level-num {
+    font-size: 27px;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  .rank-text {
+    min-width: 0;
+  }
+  .gcl-title {
+    color: #a7ffeb;
+    font-size: 15px;
+    font-weight: 300;
+    white-space: nowrap;
+  }
+  .power-title {
+    color: #ff9a9a;
+    font-size: 15px;
+    font-weight: 300;
+    white-space: nowrap;
+  }
+  .gcl-sub {
+    margin-top: 3px;
+    font-size: 13px;
+    color: #999;
+    white-space: nowrap;
+  }
+  .gcl-sub strong {
+    color: #ccc;
+    font-weight: 400;
+  }
+  .gcl-cpu {
+    margin-left: 9px;
+  }
+  /* Exact official .overview-power-btn */
+  .overview-power-btn {
+    margin-top: 5px;
+    padding: 4px 10px;
+    background: transparent;
+    border: 1px solid #c54444;
+    border-radius: 2px;
+    color: #ffb7ba;
+    font-size: 11px;
+    font-weight: 300;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .overview-power-btn:hover {
+    background: rgba(197, 68, 68, 0.14);
+  }
+
+  /* Official right rank column */
+  .overview-rank-right {
+    margin-left: 14px;
+    border-left: 1px solid #444;
+    padding: 4px 0 4px 14px;
+    flex-grow: 1;
+    font-size: 13px;
+    min-width: 0;
+  }
+  .rank-line {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .rank-icon {
+    font-size: 22px;
+    font-weight: 400;
+  }
+  .rank-icon-empty {
+    font-size: 14px;
+  }
+  .overview-gcl .rank-icon,
+  .overview-gcl .rank-icon-empty {
+    color: #a7ffeb;
+  }
+  .overview-power .rank-icon,
+  .overview-power .rank-icon-empty {
+    color: #ff9a9a;
+  }
+  .rank-season {
+    font-size: 12px;
+    color: #aaa;
+  }
+  .rank-leaderboard {
+    display: block;
+    margin-top: 3px;
+    background: none;
+    border: none;
+    padding: 0;
+    color: #428bca;
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+  .rank-leaderboard:hover {
     text-decoration: underline;
     color: #6ab0f3;
   }
 
-  /* Room Stats */
-  .stats-toolbar {
+  /* Rooms overview-block & official .overview-rooms-controls */
+  .rooms-block {
+    position: relative;
+    padding: 18px 20px;
+  }
+  .overview-rooms-controls {
+    float: right;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    flex-wrap: wrap;
-    margin-bottom: 14px;
-    padding-bottom: 12px;
-    border-bottom: 1px solid #333;
+    gap: 6px;
+    margin-bottom: 10px;
   }
-  .stats-title {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-  }
-  .stats-title h2 {
-    margin: 0;
-  }
-  .total-badge {
-    font-size: 12px;
-    color: #888;
-  }
-  .total-badge b {
-    color: #ddd;
-    font-weight: 500;
-  }
-  .stats-controls {
-    display: flex;
+  .controls-group {
+    display: inline-flex;
     align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
+    gap: 6px;
+    margin-right: 16px;
+  }
+  .controls-group label {
+    color: #666;
+    font-size: 13px;
   }
   .off-select {
     background: #2b2b2b;
@@ -672,133 +1151,265 @@
     border: 1px solid #444;
     border-radius: 2px;
     padding: 5px 10px;
-    font-size: 12px;
+    font-size: 13px;
     cursor: pointer;
   }
-  .interval-group {
-    display: inline-flex;
-    border: 1px solid #444;
-    border-radius: 2px;
-    overflow: hidden;
-  }
-  .iv-btn {
-    background: #2b2b2b;
+  .view-btn {
+    width: 32px;
+    height: 30px;
     border: none;
-    border-right: 1px solid #444;
-    color: #aaa;
-    padding: 5px 10px;
-    font-size: 12px;
+    border-radius: 2px;
+    background: transparent;
+    color: #888;
     cursor: pointer;
-  }
-  .iv-btn:last-child {
-    border-right: none;
-  }
-  .iv-btn:hover {
-    background: #383838;
-    color: #fff;
-  }
-  .iv-btn.active {
-    background: #3f51b5;
-    color: #fff;
-  }
-  .norm-check {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    font-size: 12px;
-    color: #999;
-    cursor: pointer;
+    justify-content: center;
+    padding: 0;
   }
-  .norm-check input {
-    accent-color: #3f51b5;
+  .view-btn:hover {
+    background: rgba(255, 255, 255, 0.06);
+    color: #ddd;
+  }
+  .view-btn.active {
+    background: #3f51b5;
+    color: #fff;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.35);
+  }
+  .view-btn svg {
+    width: 18px;
+    height: 18px;
+    fill: currentColor;
   }
 
-  .rooms-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-    gap: 10px;
+  .overview-rooms {
+    clear: both;
+    padding-top: 4px;
+    transition: opacity 0.15s;
   }
-  .room-card {
+  .overview-rooms.dim {
+    opacity: 0.6;
+  }
+  .overview-shard {
+    margin-bottom: 14px;
+  }
+  .overview-shard h2 {
+    margin: 0 0 14px 0;
+    font-size: 20px;
+    font-weight: 400;
+    color: #ffd180;
+  }
+  .overview-shard__title {
+    font-weight: 300;
+    color: #aaa;
+    margin-left: 4px;
+  }
+
+  /* Official Grid view (150x150 thumbnails with hover indigo bar) */
+  .grid-tiles {
     display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 10px 12px;
-    background: #2a2a2a;
-    border: 1px solid #353535;
-    text-align: left;
+    flex-wrap: wrap;
+    gap: 15px;
+  }
+  .room-preview-150 {
+    position: relative;
+    width: 150px;
+    height: 150px;
+    overflow: hidden;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+    background: #1a1a1a;
+  }
+  .thumb-btn {
+    display: block;
+    padding: 0;
+    border: none;
+    background: transparent;
     cursor: pointer;
-    transition: background 0.12s, border-color 0.12s;
   }
-  .room-card:hover {
-    background: #313131;
-    border-color: #3f51b5;
-  }
-  .rc-top {
+  .room-preview-150 .room-title {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -30px;
+    height: 30px;
+    line-height: 30px;
+    padding: 0 10px;
+    background-color: rgba(63, 81, 181, 0.8);
+    transition: bottom 0.2s;
+    color: #fff;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
   }
-  .rc-name {
-    display: flex;
-    align-items: center;
-    gap: 6px;
+  .room-preview-150:hover .room-title {
+    bottom: 0;
   }
-  .room-id {
-    font-size: 14px;
-    font-weight: 600;
-    color: #eee;
+  .rt-name,
+  .rt-list-btn {
+    background: none;
+    border: none;
+    padding: 0;
+    color: #fff;
+    cursor: pointer;
   }
-  .shard-pill {
-    font-size: 10px;
-    color: #999;
-    background: #1e1e1e;
-    padding: 1px 5px;
-    border-radius: 2px;
-  }
-  .rc-total {
+  .rt-name {
     font-size: 13px;
     font-weight: 500;
-    color: #a7ffeb;
-    font-variant-numeric: tabular-nums;
   }
-  .spark {
-    width: 100%;
-    height: 44px;
-    display: block;
-    background: #1f1f1f;
+  .rt-list-btn {
+    font-size: 14px;
+    opacity: 0.85;
   }
-  .spark-area {
-    fill: rgba(77, 182, 172, 0.18);
+  .rt-list-btn:hover {
+    opacity: 1;
+    color: #ffd180;
   }
-  .spark-line {
-    fill: none;
-    stroke: #4db6ac;
-    stroke-width: 1.5;
-  }
-  .spark-empty {
-    height: 30px;
+
+  /* Official List view with .punchcard-header */
+  .punchcard-header {
     display: flex;
-    align-items: center;
+    justify-content: flex-end;
+    margin-bottom: 4px;
+  }
+  .punchcard-header-title {
+    text-align: center;
+    width: 70px;
     font-size: 11px;
     color: #666;
+    flex-shrink: 0;
+  }
+  .room-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-top: 1px solid #333;
+    min-height: 70px;
+    padding: 0;
+  }
+  .room-item-left {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-shrink: 0;
+  }
+  .room-preview-50 {
+    padding: 0;
+    border: none;
+    background: #1a1a1a;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    cursor: pointer;
+    overflow: hidden;
+  }
+  .room-title-link {
+    background: none;
+    border: none;
+    padding: 0;
+    color: #428bca;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    min-width: 72px;
+    text-align: left;
+  }
+  .room-title-link:hover {
+    text-decoration: underline;
+    color: #6ab0f3;
+  }
+
+  /* Single-room overview Graph section */
+  .graph-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+  .graph-head h2 {
+    margin: 0;
+  }
+  .overview-graph.dim {
+    opacity: 0.6;
+  }
+  .graph-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-top: 1px solid #333;
+    min-height: 70px;
+  }
+  .graph-label {
+    font-size: 13.5px;
+    color: #ccc;
+    font-weight: 400;
+    padding-right: 12px;
+  }
+
+  .link-inline {
+    background: none;
+    border: none;
+    padding: 0;
+    color: #428bca;
+    font: inherit;
+    cursor: pointer;
+  }
+  .link-inline:hover {
+    text-decoration: underline;
   }
   .state-msg {
-    padding: 24px 0;
+    clear: both;
+    padding: 32px 0;
     text-align: center;
     color: #888;
-    font-size: 13px;
+    font-size: 13.5px;
   }
   .state-msg.err {
     color: #e79da7;
   }
-  .fallback-note {
-    margin-bottom: 10px;
-    font-size: 12px;
-    color: #888;
-  }
 
-  /* Official Material buttons */
+  /* Respawn confirmation modal */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    background: rgba(0, 0, 0, 0.65);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .modal {
+    width: 100%;
+    max-width: 440px;
+    background: #252525;
+    border: 1px solid #3c3c3c;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6);
+    padding: 22px 24px;
+    color: #ccc;
+  }
+  .modal h3 {
+    margin: 0 0 10px 0;
+    font-size: 18px;
+    font-weight: 400;
+    color: #ffd180;
+  }
+  .modal p {
+    margin: 0 0 18px 0;
+    font-size: 13px;
+    line-height: 1.55;
+    color: #bbb;
+  }
+  .modal-err {
+    margin-bottom: 12px;
+    padding: 8px 10px;
+    background: rgba(244, 67, 54, 0.14);
+    border-left: 3px solid #ef5350;
+    color: #ff9e9e;
+    font-size: 12px;
+  }
+  .modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+  }
   .md-btn {
     padding: 7px 14px;
     border: none;
@@ -810,78 +1421,7 @@
     text-transform: uppercase;
     letter-spacing: 0.4px;
     cursor: pointer;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-    transition: background 0.15s;
   }
-  .md-btn:hover:not(:disabled) {
-    background: #484848;
-  }
-  .md-btn.primary {
-    background: #3f51b5;
-    color: #fff;
-  }
-  .md-btn.primary:hover:not(:disabled) {
-    background: #4d5ec1;
-  }
-  .md-btn.warn {
-    background: #5a3a18;
-    color: #ffb74d;
-  }
-  .md-btn.warn:hover:not(:disabled) {
-    background: #70491f;
-  }
-  .md-btn.danger {
-    background: #c62828;
-    color: #fff;
-  }
-  .md-btn.danger:hover:not(:disabled) {
-    background: #d32f2f;
-  }
-  .md-btn:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-
-  /* Modal */
-  .modal-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.65);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 1500;
-  }
-  .modal {
-    width: 420px;
-    max-width: 92vw;
-    background: #2b2b2b;
-    padding: 20px 24px;
-    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6);
-    color: #ccc;
-  }
-  .modal h3 {
-    margin: 0 0 10px 0;
-    color: #ffd180;
-    font-size: 18px;
-    font-weight: 400;
-  }
-  .modal p {
-    margin: 0 0 16px 0;
-    font-size: 13px;
-    line-height: 1.5;
-    color: #aaa;
-  }
-  .modal-err {
-    margin-bottom: 12px;
-    padding: 8px 10px;
-    background: rgba(244, 67, 54, 0.15);
-    color: #ff8a80;
-    font-size: 12px;
-  }
-  .modal-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-  }
+  .md-btn.warn { background: #61411c; color: #ffd180; }
+  .md-btn.danger { background: #b73b3b; color: #fff; }
 </style>

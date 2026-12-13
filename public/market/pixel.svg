@@ -1,0 +1,48 @@
+<svg width="60" height="60" viewBox="0 0 60 60" fill="none" xmlns="http://www.w3.org/2000/svg">
+
+<g filter="url(#inventory-resouce-pixels-filter)" fill="#FF7378">
+<path d="M40.4867 43.6346H46.0605V38.0869H40.4867V43.6346Z"/>
+<path d="M42.557 32.8566H46.2197V29.2109H42.557V32.8566Z"/>
+<path d="M26.7915 46.8045H35.391V38.2451H26.7915V46.8045Z"/>
+<path d="M16.2809 46.8045H24.8804V38.2451H16.2809V46.8045Z"/>
+<path d="M16.2809 36.1844H24.8804V27.625H16.2809V36.1844Z"/>
+<path d="M28.8615 29.3692H33.002V25.248H28.8615V29.3692Z"/>
+<path d="M43.1942 22.554H45.9015V19.8594H43.1942V22.554Z"/>
+<path d="M27.4285 15.2618H31.569V11.1406H27.4285V15.2618Z"/>
+<path d="M20.7401 22.8712H24.8806V18.75H20.7401V22.8712Z"/>
+<path d="M27.9061 36.3441H32.6836V31.5889H27.9061V36.3441Z"/>
+<path d="M35.2317 35.3916H40.3277V30.3193H35.2317V35.3916Z"/>
+<path d="M36.9833 27.3069H40.1683V24.1367H36.9833V27.3069Z"/>
+<path d="M37.302 20.0168H40.487V16.8467H37.302V20.0168Z"/>
+<path d="M29.6578 22.5529H32.8428V19.3828H29.6578V22.5529Z"/>
+
+<g class="inventory-resouce-pixels-dust">
+    <rect opacity="0.3" x="11.8032" y="19.1816" width="0.895522" height="0.89337"/>
+    <rect opacity="0.3" x="18.9674" y="10.2471" width="0.895522" height="0.89337"/>
+    <rect opacity="0.2" x="38.6689" y="6.67383" width="0.895522" height="0.89337"/>
+    <rect opacity="0.3" x="48.5197" y="33.4746" width="0.895522" height="0.89337"/>
+    <rect opacity="0.3" x="8.22107" y="29.0078" width="2.68657" height="2.68011"/>
+    <rect opacity="0.2" x="52.9972" y="39.7285" width="2.68657" height="2.68011"/>
+    <rect opacity="0.2" x="37.7734" y="51.3428" width="1.79104" height="1.78674"/>
+    <rect opacity="0.3" x="45.8331" y="13.8203" width="1.79104" height="1.78674"/>
+    <rect opacity="0.3" x="59.266" y="14.7139" width="0.895522" height="0.89337"/>
+    <rect opacity="0.2" x="57.475" y="24.541" width="1.79104" height="1.78674"/>
+    <rect opacity="0.2" x="1.95251" y="21.8613" width="1.79104" height="1.78674"/>
+    <rect opacity="0.2" x="2.84802" y="39.7285" width="2.68657" height="2.68011"/>
+    <rect opacity="0.3" x="14.4899" y="48.6621" width="1.79104" height="1.78674"/>
+    <rect opacity="0.2" x="0.161499" y="15.6074" width="0.895522" height="0.89337"/>
+</g>
+</g>
+
+<defs>
+<filter id="inventory-resouce-pixels-filter" x="-10" y="-10" width="80" height="80" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0"/>
+<feOffset/>
+<feGaussianBlur stdDeviation="7"/>
+<feColorMatrix type="matrix" values="0 0 0 0 1 0 0 0 0 0.45098 0 0 0 0 0.470588 0 0 0 0.4 0"/>
+<feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow"/>
+<feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow" result="shape"/>
+</filter>
+</defs>
+</svg>

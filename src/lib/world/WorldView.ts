@@ -183,7 +183,11 @@ export class WorldView {
     this.resizeObs.observe(el);
     this.disposers.push(this.renderer.onFrame((dt) => this.frame(dt)));
     this.bindInput(el);
-    this.map.onStatsUpdated = () => this.onDetailsChanged?.();
+    this.map.onStatsUpdated = () => {
+      this.lastGridKey = '';
+      this.lastCameraVersion = -1;
+      this.onDetailsChanged?.();
+    };
 
     if (isTauri) {
       invoke<boolean>('perf_enabled')
@@ -483,10 +487,11 @@ export class WorldView {
         d.setVisualsVisible(vis && session.settings.showRoomVisuals);
       });
     }
-    const gridKey = `${range.rx0},${range.ry0},${range.rx1},${range.ry1},${Math.round(Math.log(Math.max(1, range.roomPx)) * 30)}`;
+    const safeModeRooms = this.collectVisibleSafeModeRooms(range);
+    const gridKey = `${range.rx0},${range.ry0},${range.rx1},${range.ry1},${Math.round(Math.log(Math.max(1, range.roomPx)) * 30)}|${safeModeRooms.join(',')}`;
     if (gridKey !== this.lastGridKey) {
       this.lastGridKey = gridKey;
-      this.drawRoomGrid(range);
+      this.drawRoomGrid(range, safeModeRooms);
     }
     const centerNow = this.centerRoom;
     const centerChanged = centerNow !== this.lastCenterRoom;
@@ -506,11 +511,43 @@ export class WorldView {
     return s.detailMinRoomPx;
   }
 
-  /** Crisp room-boundary divider lines across the visible viewport. */
-  private drawRoomGrid(range: VisibleRange) {
+  /** Returns true if a room is currently in Safe Mode (checking live controller state first, then map-stats). */
+  private isRoomInSafeMode(name: string): boolean {
+    const d = this.details.get(name);
+    if (d && d.state.initialized) {
+      const ctrl = d.state.controller();
+      const gt = d.state.gameTime || session.gameTime || 0;
+      if (ctrl) {
+        return typeof ctrl.safeMode === 'number' && ctrl.safeMode > gt;
+      }
+      return false;
+    }
+    const st = this.map.getRoomStats(name);
+    if (!st?.safeMode) return false;
+    if (typeof st.safeMode === 'number') {
+      const gt = session.gameTime || 0;
+      return !gt || st.safeMode > gt;
+    }
+    return Boolean(st.safeMode);
+  }
+
+  private collectVisibleSafeModeRooms(range: VisibleRange): string[] {
+    const out: string[] = [];
+    // Cap scan when zoomed extremely far out to keep frame time negligible
+    if ((range.rx1 - range.rx0 + 1) * (range.ry1 - range.ry0 + 1) > 900) return out;
+    for (let x = range.rx0; x <= range.rx1; x++) {
+      for (let y = range.ry0; y <= range.ry1; y++) {
+        const name = xyToRoom(x, y);
+        if (this.isRoomInSafeMode(name)) out.push(name);
+      }
+    }
+    return out;
+  }
+
+  /** Crisp room-boundary divider lines + yellow Safe Mode room borders across both map & detailed views. */
+  private drawRoomGrid(range: VisibleRange, safeModeRooms: string[] = []) {
     const g = this.grid;
     g.clear();
-    if (range.roomPx < 16) return;
     const px = 1 / this.camera.zoom;
     const xMin = range.rx0 * ROOM_SIZE;
     const xMax = (range.rx1 + 1) * ROOM_SIZE;
@@ -518,37 +555,54 @@ export class WorldView {
     const yMax = (range.ry1 + 1) * ROOM_SIZE;
     const detailed = range.roomPx >= this.effectiveMinRoomPx();
 
-    const strokeAll = (width: number, color: number, alpha: number) => {
-      g.lineStyle(width, color, alpha);
-      for (let x = range.rx0; x <= range.rx1 + 1; x++) {
-        const wx = x * ROOM_SIZE;
-        g.moveTo(wx, yMin);
-        g.lineTo(wx, yMax);
-      }
-      for (let y = range.ry0; y <= range.ry1 + 1; y++) {
-        const wy = y * ROOM_SIZE;
-        g.moveTo(xMin, wy);
-        g.lineTo(xMax, wy);
-      }
-    };
+    if (range.roomPx >= 16) {
+      const strokeAll = (width: number, color: number, alpha: number) => {
+        g.lineStyle(width, color, alpha);
+        for (let x = range.rx0; x <= range.rx1 + 1; x++) {
+          const wx = x * ROOM_SIZE;
+          g.moveTo(wx, yMin);
+          g.lineTo(wx, yMax);
+        }
+        for (let y = range.ry0; y <= range.ry1 + 1; y++) {
+          const wy = y * ROOM_SIZE;
+          g.moveTo(xMin, wy);
+          g.lineTo(xMax, wy);
+        }
+      };
 
-    if (detailed) {
-      // Soft dark backing + crisp hairline so boundaries stay visible over both dark walls and light floors
-      strokeAll(3 * px, 0x000000, 0.45);
-      strokeAll(1 * px, 0xc8d2f0, 0.28);
-    } else {
-      strokeAll(1 * px, 0xffffff, range.roomPx < 60 ? 0.09 : 0.16);
+      if (detailed) {
+        // Soft dark backing + crisp hairline so boundaries stay visible over both dark walls and light floors
+        strokeAll(3 * px, 0x000000, 0.45);
+        strokeAll(1 * px, 0xc8d2f0, 0.28);
+      } else {
+        strokeAll(1 * px, 0xffffff, range.roomPx < 60 ? 0.09 : 0.16);
+      }
+      // Subtle accent along the world W/E and N/S origin axes (x=0, y=0)
+      if (range.rx0 <= 0 && range.rx1 + 1 >= 0) {
+        g.lineStyle(1.5 * px, 0x5973ff, 0.35);
+        g.moveTo(0, yMin);
+        g.lineTo(0, yMax);
+      }
+      if (range.ry0 <= 0 && range.ry1 + 1 >= 0) {
+        g.lineStyle(1.5 * px, 0x5973ff, 0.35);
+        g.moveTo(xMin, 0);
+        g.lineTo(xMax, 0);
+      }
     }
-    // Subtle accent along the world W/E and N/S origin axes (x=0, y=0)
-    if (range.rx0 <= 0 && range.rx1 + 1 >= 0) {
-      g.lineStyle(1.5 * px, 0x5973ff, 0.35);
-      g.moveTo(0, yMin);
-      g.lineTo(0, yMax);
-    }
-    if (range.ry0 <= 0 && range.ry1 + 1 >= 0) {
-      g.lineStyle(1.5 * px, 0x5973ff, 0.35);
-      g.moveTo(xMin, 0);
-      g.lineTo(xMax, 0);
+
+    // Yellow Safe Mode borders — always rendered on top of BOTH simplified map tiles and live detailed rooms
+    if (safeModeRooms.length > 0 && range.roomPx >= 6) {
+      const glowW = Math.min(ROOM_SIZE * 0.04, Math.max(5 * px, ROOM_SIZE * 0.014));
+      const coreW = Math.min(ROOM_SIZE * 0.02, Math.max(2 * px, ROOM_SIZE * 0.0055));
+      const inset = coreW * 0.65;
+      const glowInset = glowW * 0.55;
+      for (const name of safeModeRooms) {
+        const [ox, oy] = roomOrigin(name);
+        g.lineStyle(glowW, 0xffd500, 0.24);
+        g.drawRect(ox + glowInset, oy + glowInset, ROOM_SIZE - glowInset * 2, ROOM_SIZE - glowInset * 2);
+        g.lineStyle(coreW, 0xffe838, 0.92);
+        g.drawRect(ox + inset, oy + inset, ROOM_SIZE - inset * 2, ROOM_SIZE - inset * 2);
+      }
     }
     g.lineStyle(0);
   }

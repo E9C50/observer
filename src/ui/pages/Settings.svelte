@@ -24,6 +24,24 @@
     { value: '#4c9a57', label: 'Green' },
   ];
 
+  const NOTIFY_INTERVALS = [
+    { value: 0, label: 'Disabled' },
+    { value: 5, label: '5 minutes' },
+    { value: 10, label: '10 minutes' },
+    { value: 30, label: '30 minutes' },
+    { value: 60, label: '1 hour' },
+    { value: 180, label: '3 hours' },
+    { value: 360, label: '6 hours' },
+    { value: 720, label: '12 hours' },
+    { value: 1440, label: '24 hours' },
+  ];
+
+  // Official Account notification preferences (POST /api/user/notify-prefs)
+  let notifySendOnline = $state(Boolean(session.user?.notifyPrefs?.sendOnline));
+  let notifyErrorsInterval = $state<number>(Number(session.user?.notifyPrefs?.errorsInterval) || 0);
+  let notifyDisabledOnMessages = $state(Boolean(session.user?.notifyPrefs?.disabledOnMessages));
+  let savingNotify = $state(false);
+
   // Server manager state
   let addingServer = $state(false);
   let newName = $state('');
@@ -99,7 +117,36 @@
     save();
   }
 
+  async function saveNotifyPrefs() {
+    if (!session.api || savingNotify) return;
+    savingNotify = true;
+    try {
+      const prefs = {
+        sendOnline: notifySendOnline,
+        errorsInterval: Number(notifyErrorsInterval) || 0,
+        disabledOnMessages: notifyDisabledOnMessages,
+      };
+      await session.api.notifyPrefs(prefs);
+      if (session.user) {
+        session.user = { ...session.user, notifyPrefs: { ...(session.user.notifyPrefs || {}), ...prefs } };
+      }
+      ui.showToast('Notification preferences saved');
+    } catch (e: any) {
+      ui.showToast(e?.message || 'Failed to update notification preferences', 'error');
+    } finally {
+      savingNotify = false;
+    }
+  }
+
   onMount(async () => {
+    session.api?.me().then((me) => {
+      if (me) {
+        session.user = me;
+        notifySendOnline = Boolean(me.notifyPrefs?.sendOnline);
+        notifyErrorsInterval = Number(me.notifyPrefs?.errorsInterval) || 0;
+        notifyDisabledOnMessages = Boolean(me.notifyPrefs?.disabledOnMessages);
+      }
+    }).catch(() => {});
     const sec = ui.settingsFocusSection;
     if (sec) {
       ui.settingsFocusSection = null;
@@ -157,6 +204,22 @@
     session.saveServers();
     if (editingId === s.id) editingId = null;
     ui.showToast(`Removed server "${s.name}"`);
+  }
+
+  function moveServer(index: number, delta: -1 | 1) {
+    const nextIdx = index + delta;
+    if (nextIdx < 0 || nextIdx >= session.servers.length) return;
+    const copy = [...session.servers];
+    const [item] = copy.splice(index, 1);
+    copy.splice(nextIdx, 0, item);
+    session.servers = copy;
+    session.saveServers();
+  }
+
+  function toggleHideServer(s: ServerConfig) {
+    s.hidden = !s.hidden;
+    session.saveServers();
+    ui.showToast(s.hidden ? `Hidden "${s.name}" from login list` : `Restored "${s.name}" to login list`);
   }
 
   async function clearAllCaches() {
@@ -251,6 +314,62 @@
               <button type="button" class="md-btn small" onclick={() => session.disconnect()}>Change server</button>
               <button type="button" class="md-btn danger small" onclick={() => session.logout()}>Sign out</button>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Official Notifications Preferences (section.account notifyPrefs) -->
+      <div class="account-block">
+        <h2>Notifications</h2>
+
+        <div class="account-option">
+          <div>
+            <div class="opt-label">Send notifications when online</div>
+            <p class="opt-help">Deliver email notifications even while you have an active game session.</p>
+          </div>
+          <div class="opt-val">
+            <input
+              type="checkbox"
+              class="off-check"
+              disabled={savingNotify}
+              bind:checked={notifySendOnline}
+              onchange={saveNotifyPrefs}
+            />
+          </div>
+        </div>
+
+        <div class="account-option">
+          <div>
+            <div class="opt-label">Script error notification interval</div>
+            <p class="opt-help">How often uncaught script exception summaries are emailed.</p>
+          </div>
+          <div class="opt-val">
+            <select
+              class="off-select"
+              disabled={savingNotify}
+              bind:value={notifyErrorsInterval}
+              onchange={saveNotifyPrefs}
+            >
+              {#each NOTIFY_INTERVALS as opt (opt.value)}
+                <option value={opt.value}>{opt.label}</option>
+              {/each}
+            </select>
+          </div>
+        </div>
+
+        <div class="account-option">
+          <div>
+            <div class="opt-label">Disable notifications on incoming messages</div>
+            <p class="opt-help">Mute email alerts when other players send you private messages.</p>
+          </div>
+          <div class="opt-val">
+            <input
+              type="checkbox"
+              class="off-check"
+              disabled={savingNotify}
+              bind:checked={notifyDisabledOnMessages}
+              onchange={saveNotifyPrefs}
+            />
           </div>
         </div>
       </div>
@@ -575,8 +694,8 @@
           </form>
         {/if}
 
-        {#each session.servers as s (s.id)}
-          <div class="account-option">
+        {#each session.servers as s, idx (s.id)}
+          <div class="account-option" class:srv-hidden={s.hidden}>
             {#if editingId === s.id}
               <form class="srv-form inline" onsubmit={(e) => commitEdit(e, s)}>
                 <input type="text" bind:value={editName} placeholder="Name" />
@@ -591,15 +710,41 @@
                   {#if session.server?.id === s.id}
                     <span class="active-tag">ACTIVE</span>
                   {/if}
+                  {#if s.hidden}
+                    <span class="hidden-tag">HIDDEN</span>
+                  {/if}
                 </div>
                 <div class="srv-url">{s.url}</div>
               </div>
               <div class="inline-btns">
+                <button
+                  type="button"
+                  class="mini-op"
+                  title="Move up"
+                  disabled={idx === 0}
+                  onclick={() => moveServer(idx, -1)}
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  class="mini-op"
+                  title="Move down"
+                  disabled={idx === session.servers.length - 1}
+                  onclick={() => moveServer(idx, 1)}
+                >
+                  ↓
+                </button>
+                <button
+                  type="button"
+                  class="md-btn small"
+                  onclick={() => toggleHideServer(s)}
+                >
+                  {s.hidden ? 'Show' : 'Hide'}
+                </button>
                 {#if !s.builtin}
                   <button type="button" class="md-btn small" onclick={() => startEdit(s)}>Edit</button>
                   <button type="button" class="md-btn danger small" onclick={() => deleteServer(s)}>Delete</button>
-                {:else}
-                  <span class="val-muted">Built-in</span>
                 {/if}
               </div>
             {/if}
@@ -848,6 +993,18 @@
     border-radius: 2px;
     background: #2e5f44;
     color: #a7ffeb;
+  }
+  .hidden-tag {
+    font-size: 9px;
+    font-weight: 600;
+    padding: 1px 5px;
+    border-radius: 2px;
+    background: #333;
+    color: #888;
+  }
+  .srv-hidden .srv-name,
+  .srv-hidden .srv-url {
+    opacity: 0.5;
   }
   .cache-note {
     margin: 0 0 12px 0;

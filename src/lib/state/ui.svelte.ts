@@ -15,6 +15,7 @@ class UiState {
   bottomTab = $state<'console' | 'memory' | 'script'>('console');
   mode = $state<ToolMode>('view');
   constructType = $state<string>('road');
+  flagName = $state('');
   flagColor = $state(1);
   flagSecondary = $state(1);
   movingFlag = $state<{ room: string; name: string; color: number; secondaryColor: number } | null>(null);
@@ -42,6 +43,8 @@ class UiState {
   toast = $state<{ text: string; kind: 'info' | 'error' } | null>(null);
   /** target username for the Profile page (null = currently signed-in user) */
   profileUsername = $state<string | null>(null);
+  /** optional target respondent userId/username to open directly in Messages */
+  messageTarget = $state<{ id?: string; username?: string } | null>(null);
   /** optional section anchor to scroll into view when opening Settings */
   settingsFocusSection = $state<string | null>(null);
   /** set when a memory path should be watched (from inspector) */
@@ -53,6 +56,11 @@ class UiState {
   openProfile(username?: string | null) {
     this.profileUsername = username ? username.trim() : null;
     this.page = 'profile';
+  }
+
+  openMessagesWith(target: { id?: string; username?: string }) {
+    this.messageTarget = target;
+    this.page = 'messages';
   }
 
   openSettingsSection(sectionId: string) {

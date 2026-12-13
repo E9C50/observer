@@ -87,21 +87,29 @@ export function ticksLeft(targetTime: number | undefined | null, gameTime: numbe
 }
 
 /**
- * Normalizes creep `body` which can be either an Array or an index-keyed Object
- * (`{ 0: {...}, 1: {...} }`) after diff merges in RoomState.
+ * Normalizes creep `body` which can be:
+ *  - Array of `{ type, hits?, boost? }` objects (live creeps)
+ *  - Array of bodypart strings like `['work', 'carry', 'move']` (tombstone `creepBody`)
+ *  - Index-keyed Object (`{ 0: ..., 1: ... }`) after diff merges in RoomState.
  */
 export function normalizeBody(body: unknown): BodyPart[] {
   if (!body) return [];
-  if (Array.isArray(body)) {
-    return body.filter((p): p is BodyPart => !!p && typeof p === 'object' && typeof (p as any).type === 'string');
+  const rawList: unknown[] = Array.isArray(body)
+    ? body
+    : typeof body === 'object'
+      ? Object.keys(body as Record<string, unknown>)
+          .sort((a, b) => Number(a) - Number(b))
+          .map((k) => (body as Record<string, unknown>)[k])
+      : [];
+  const out: BodyPart[] = [];
+  for (const item of rawList) {
+    if (typeof item === 'string' && item) {
+      out.push({ type: item, hits: 100 });
+    } else if (item && typeof item === 'object' && typeof (item as any).type === 'string') {
+      out.push(item as BodyPart);
+    }
   }
-  if (typeof body === 'object') {
-    return Object.keys(body as Record<string, unknown>)
-      .sort((a, b) => Number(a) - Number(b))
-      .map((k) => (body as Record<string, unknown>)[k])
-      .filter((p): p is BodyPart => !!p && typeof p === 'object' && typeof (p as any).type === 'string');
-  }
-  return [];
+  return out;
 }
 
 function sortResources(a: StoreEntry, b: StoreEntry): number {
@@ -143,9 +151,17 @@ const LEGACY_NON_RESOURCE_KEYS = new Set([
   'destroyTime',
   'creepId',
   'creepName',
+  'creepBody',
   'creepTicksToLive',
   'creepSaying',
   'creepOwner',
+  'powerCreepId',
+  'powerCreepName',
+  'powerCreepTicksToLive',
+  'powerCreepClassName',
+  'powerCreepLevel',
+  'powerCreepPowers',
+  'powerCreepSaying',
   'structure',
   'level',
   'off',

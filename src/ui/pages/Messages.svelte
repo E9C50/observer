@@ -55,6 +55,8 @@
   let threadSeq = 0;
 
   let activeUser = $derived(activeId ? usersMap[activeId] ?? null : null);
+  let myUsername = $derived(session.user?.username ?? '');
+  let myBadgeUrl = $derived(myUsername ? badgeUrl(myUsername) : '');
 
   async function ensureUser(id: string) {
     if (!id || usersMap[id] || !session.api) return;
@@ -148,7 +150,6 @@
       }),
     );
 
-    // Clear unread dot in conversation sidebar too
     const conv = conversations.find((c) => c.respondentId === respondentId);
     if (conv?.lastMessage && conv.lastMessage.type === 'in') {
       conv.lastMessage.unread = false;
@@ -184,6 +185,29 @@
     thread = [];
     sendError = '';
     loadThread(respondentId);
+  }
+
+  async function openTargetUser(target: { id?: string; username?: string }) {
+    if (!session.api) return;
+    let user: ChatUser | undefined;
+    if (target.id && usersMap[target.id]) {
+      user = usersMap[target.id];
+    } else if (target.id) {
+      const res = await session.api.userFind({ id: target.id }).catch(() => null);
+      user = res?.user;
+    } else if (target.username) {
+      const res = await session.api.userFind({ username: target.username }).catch(() => null);
+      user = res?.user;
+    }
+    if (!user?._id) return;
+    usersMap = { ...usersMap, [user._id]: user };
+    if (!conversations.some((c) => c.respondentId === user!._id)) {
+      conversations = [{ respondentId: user._id, lastMessage: null }, ...conversations];
+    }
+    activeId = user._id;
+    await loadThread(user._id);
+    await tick();
+    composeEl?.focus();
   }
 
   async function startNewConversation(e: Event) {
@@ -241,7 +265,6 @@
     }
   }
 
-  // Subscribe to per-respondent channel while a thread is open for live delivery & read receipts
   $effect(() => {
     const rid = activeId;
     const uid = session.userId;
@@ -261,7 +284,6 @@
           markUnreadIncoming(thread, rid);
         }
       }
-      // Update sidebar preview
       const conv = conversations.find((c) => c.respondentId === rid);
       if (conv && (!conv.lastMessage || !existing || conv.lastMessage._id === msg._id)) {
         conv.lastMessage = existing ? { ...conv.lastMessage, ...msg } : msg;
@@ -274,6 +296,11 @@
   onMount(async () => {
     await loadIndex();
     await refreshUnreadCount();
+    if (ui.messageTarget) {
+      const target = ui.messageTarget;
+      ui.messageTarget = null;
+      await openTargetUser(target);
+    }
     if (session.userId && session.socket) {
       unsubNewMsg = session.socket.subscribe(`user:${session.userId}/newMessage`, () => {
         loadIndex();
@@ -293,15 +320,16 @@
   }
 </script>
 
-<div class="page">
+<div class="messages-page">
   <PageBar
     title="Messages"
     subtitle={session.unreadMessages > 0 ? `${session.unreadMessages} unread` : 'Private player messaging'}
-    maxWidth="960px"
+    maxWidth="900px"
   >
     {#snippet actions()}
       <button
-        class="ui-ghost-btn"
+        type="button"
+        class="md-btn"
         onclick={() => {
           loadIndex();
           if (activeId) loadThread(activeId);
@@ -313,175 +341,198 @@
   </PageBar>
 
   <div class="split-shell">
-  <div class="split">
-    <!-- Left Pane: New Message + Conversation Index -->
-    <aside class="sidebar">
-      <form class="new-msg-form" onsubmit={startNewConversation}>
-        <div class="form-label">New message</div>
-        <div class="lookup-row">
-          <input
-            class="ui-input"
-            type="text"
-            placeholder="Username…"
-            bind:value={newUsername}
-            disabled={lookingUp}
-          />
-          <button class="ui-accent-btn" type="submit" disabled={lookingUp || !newUsername.trim()}>
-            {lookingUp ? '…' : 'Chat'}
-          </button>
-        </div>
-        {#if lookupError}
-          <div class="lookup-err">{lookupError}</div>
-        {/if}
-      </form>
+    <div class="split">
+      <!-- Left Pane: Official section.messages-index conversation list -->
+      <aside class="sidebar">
+        <form class="new-msg-form" onsubmit={startNewConversation}>
+          <div class="form-label">New conversation</div>
+          <div class="lookup-row">
+            <input
+              class="off-input"
+              type="text"
+              placeholder="Player username…"
+              bind:value={newUsername}
+              disabled={lookingUp}
+            />
+            <button class="md-btn primary sm" type="submit" disabled={lookingUp || !newUsername.trim()}>
+              {lookingUp ? '…' : 'Open'}
+            </button>
+          </div>
+          {#if lookupError}
+            <div class="lookup-err">{lookupError}</div>
+          {/if}
+        </form>
 
-      <div class="conv-list">
-        {#if indexLoading && conversations.length === 0}
-          <div class="side-empty">Loading conversations…</div>
-        {:else if indexError}
-          <div class="side-empty err">{indexError}</div>
-        {:else if conversations.length === 0}
-          <div class="side-empty">
-            No conversations yet. Enter a player's username above to send a message.
+        <div class="conv-list">
+          {#if indexLoading && conversations.length === 0}
+            <div class="side-empty">Loading conversations…</div>
+          {:else if indexError}
+            <div class="side-empty err">{indexError}</div>
+          {:else if conversations.length === 0}
+            <div class="side-empty">
+              No messages yet. Enter a player's username above to start a conversation.
+            </div>
+          {:else}
+            {#each conversations as conv (conv.respondentId)}
+              {@const uname = displayName(conv.respondentId)}
+              {@const bUrl = usersMap[conv.respondentId]?.username ? badgeUrl(uname) : ''}
+              {@const isUnread = conv.lastMessage?.type === 'in' && Boolean(conv.lastMessage?.unread)}
+              <button
+                type="button"
+                class="conv-item"
+                class:active={activeId === conv.respondentId}
+                class:unread={isUnread}
+                onclick={() => selectConversation(conv.respondentId)}
+              >
+                <div class="message-badge">
+                  {#if bUrl && !failedBadges[uname]}
+                    <img src={bUrl} alt={uname} onerror={() => (failedBadges[uname] = true)} />
+                  {:else}
+                    <span>{uname.slice(0, 2).toUpperCase()}</span>
+                  {/if}
+                </div>
+                <div class="conv-meta">
+                  <div class="conv-top">
+                    <span class="conv-name">{uname}</span>
+                    {#if conv.lastMessage?.date}
+                      <span class="message-date">{fmtRelTime(conv.lastMessage.date)}</span>
+                    {/if}
+                  </div>
+                  <div class="conv-preview">
+                    {#if conv.lastMessage}
+                      {#if conv.lastMessage.type === 'out'}
+                        {#if myBadgeUrl && !failedBadges[myUsername]}
+                          <img class="out-mini-badge" src={myBadgeUrl} alt="" onerror={() => (failedBadges[myUsername] = true)} />
+                        {/if}
+                      {/if}
+                      <span>{conv.lastMessage.text}</span>
+                    {:else}
+                      <span class="draft-note">New conversation</span>
+                    {/if}
+                  </div>
+                </div>
+                {#if isUnread}
+                  <span class="unread-dot" title="Unread"></span>
+                {/if}
+              </button>
+            {/each}
+          {/if}
+        </div>
+      </aside>
+
+      <!-- Right Pane: Official section.messages-respondent thread -->
+      <main class="thread-pane">
+        {#if !activeId}
+          <div class="empty-thread">
+            <div class="empty-icon">✉</div>
+            <div class="empty-title">Select a conversation</div>
+            <div class="empty-sub">Choose a thread on the left or look up a player username to send a message.</div>
           </div>
         {:else}
-          {#each conversations as conv (conv.respondentId)}
-            {@const uname = displayName(conv.respondentId)}
-            {@const bUrl = usersMap[conv.respondentId]?.username && usersMap[conv.respondentId]?.badge ? badgeUrl(uname) : ''}
-            {@const isUnread = conv.lastMessage?.type === 'in' && Boolean(conv.lastMessage?.unread)}
-            <button
-              class="conv-item"
-              class:active={activeId === conv.respondentId}
-              class:unread={isUnread}
-              onclick={() => selectConversation(conv.respondentId)}
-            >
-              <div class="avatar">
+          {@const uname = displayName(activeId)}
+          {@const bUrl = activeUser?.username ? badgeUrl(activeUser.username) : ''}
+          <div class="thread-head">
+            <div class="thread-user">
+              <div class="message-badge sm">
                 {#if bUrl && !failedBadges[uname]}
                   <img src={bUrl} alt={uname} onerror={() => (failedBadges[uname] = true)} />
                 {:else}
                   <span>{uname.slice(0, 2).toUpperCase()}</span>
                 {/if}
               </div>
-              <div class="conv-meta">
-                <div class="conv-top">
-                  <span class="conv-name">{uname}</span>
-                  {#if conv.lastMessage?.date}
-                    <span class="conv-time">{fmtRelTime(conv.lastMessage.date)}</span>
-                  {/if}
-                </div>
-                <div class="conv-preview">
-                  {#if conv.lastMessage}
-                    {#if conv.lastMessage.type === 'out'}<span class="you-prefix">You: </span>{/if}
-                    {conv.lastMessage.text}
-                  {:else}
-                    <span class="draft-note">New conversation</span>
-                  {/if}
-                </div>
+              <div>
+                <button type="button" class="thread-name-btn" onclick={() => ui.openProfile(uname)}>
+                  {uname}
+                </button>
+                <div class="thread-sub">{thread.length} {thread.length === 1 ? 'message' : 'messages'}</div>
               </div>
-              {#if isUnread}
-                <span class="unread-dot" title="Unread"></span>
-              {/if}
-            </button>
-          {/each}
-        {/if}
-      </div>
-    </aside>
-
-    <!-- Right Pane: Active Thread -->
-    <main class="thread-pane">
-      {#if !activeId}
-        <div class="empty-thread">
-          <div class="empty-icon">✉</div>
-          <div class="empty-title">Select a conversation</div>
-          <div class="empty-sub">Choose an existing thread on the left or look up a player username to start chatting.</div>
-        </div>
-      {:else}
-        {@const uname = displayName(activeId)}
-        {@const bUrl = activeUser?.username && activeUser?.badge ? badgeUrl(activeUser.username) : ''}
-        <div class="thread-head">
-          <div class="thread-user">
-            <div class="avatar">
-              {#if bUrl && !failedBadges[uname]}
-                <img src={bUrl} alt={uname} onerror={() => (failedBadges[uname] = true)} />
-              {:else}
-                <span>{uname.slice(0, 2).toUpperCase()}</span>
-              {/if}
             </div>
-            <div>
-              <div class="thread-name">{uname}</div>
-              <div class="thread-sub">{thread.length} {thread.length === 1 ? 'message' : 'messages'}</div>
+            <div class="thread-head-actions">
+              <button type="button" class="md-btn sm" onclick={() => ui.openProfile(uname)}>Profile</button>
+              <button type="button" class="md-btn sm" onclick={() => activeId && loadThread(activeId)} disabled={threadLoading}>
+                {threadLoading ? 'Loading…' : 'Reload'}
+              </button>
             </div>
           </div>
-          <button class="ui-ghost-btn small" onclick={() => activeId && loadThread(activeId)} disabled={threadLoading}>
-            {threadLoading ? 'Loading…' : 'Reload'}
-          </button>
-        </div>
 
-        <div class="messages-scroll" bind:this={msgListEl}>
-          {#if threadError}
-            <div class="banner warn">{threadError}</div>
-          {/if}
-          {#if threadLoading && thread.length === 0}
-            <div class="thread-empty-note">Loading messages…</div>
-          {:else if thread.length === 0}
-            <div class="thread-empty-note">No messages with {uname} yet. Say hello below!</div>
-          {:else}
-            {#each thread as msg (msg._id)}
-              <div class="bubble-row" class:out={msg.type === 'out'} class:in={msg.type === 'in'}>
-                <div class="bubble">
-                  <div class="bubble-text">{msg.text}</div>
-                  <div class="bubble-meta">
-                    <span>{fmtDate(msg.date)}</span>
-                    {#if msg.type === 'out'}
-                      <span class="read-state" class:seen={!msg.unread}>
-                        {msg.unread ? '· Sent' : '· Read'}
-                      </span>
+          <div class="messages-list" bind:this={msgListEl}>
+            {#if threadError}
+              <div class="banner warn">{threadError}</div>
+            {/if}
+            {#if threadLoading && thread.length === 0}
+              <div class="thread-empty-note">Loading messages…</div>
+            {:else if thread.length === 0}
+              <div class="thread-empty-note">No messages with {uname} yet. Write below to start chatting.</div>
+            {:else}
+              {#each thread as msg (msg._id)}
+                {@const isOut = msg.type === 'out'}
+                {@const senderName = isOut ? (myUsername || 'You') : uname}
+                {@const senderBadge = isOut ? myBadgeUrl : bUrl}
+                <div class="message-item" class:is-out={isOut} class:is-unread={msg.type === 'in' && msg.unread}>
+                  <div class="item-badge">
+                    {#if senderBadge && !failedBadges[senderName]}
+                      <img src={senderBadge} alt="" onerror={() => (failedBadges[senderName] = true)} />
+                    {:else}
+                      <span>{senderName.slice(0, 1).toUpperCase()}</span>
                     {/if}
                   </div>
+                  <div class="item-body">
+                    <div class="item-head">
+                      <span class="item-sender" class:me={isOut}>{senderName}</span>
+                      <span class="item-date">{fmtDate(msg.date)}</span>
+                      {#if isOut}
+                        <span class="read-state" class:seen={!msg.unread}>
+                          {msg.unread ? 'Sent' : 'Read'}
+                        </span>
+                      {/if}
+                    </div>
+                    <div class="message-text">{msg.text}</div>
+                  </div>
                 </div>
-              </div>
-            {/each}
-          {/if}
-        </div>
-
-        <form class="composer" onsubmit={sendMessage}>
-          {#if sendError}
-            <div class="send-err">{sendError}</div>
-          {/if}
-          <div class="composer-row">
-            <textarea
-              bind:this={composeEl}
-              bind:value={draft}
-              rows="2"
-              placeholder="Write a message to {uname}… (Enter to send, Shift+Enter for newline)"
-              disabled={sending}
-              onkeydown={onComposerKeydown}
-            ></textarea>
-            <button class="ui-accent-btn send-btn" type="submit" disabled={sending || !draft.trim()}>
-              {sending ? 'Sending…' : 'Send'}
-            </button>
+              {/each}
+            {/if}
           </div>
-        </form>
-      {/if}
-    </main>
-  </div>
+
+          <form class="composer" onsubmit={sendMessage}>
+            {#if sendError}
+              <div class="send-err">{sendError}</div>
+            {/if}
+            <div class="composer-row">
+              <textarea
+                bind:this={composeEl}
+                bind:value={draft}
+                rows="2"
+                placeholder="Write a message to {uname}… (Enter to send, Shift+Enter for newline)"
+                disabled={sending}
+                onkeydown={onComposerKeydown}
+              ></textarea>
+              <button class="md-btn primary send-btn" type="submit" disabled={sending || !draft.trim()}>
+                {sending ? 'Sending…' : 'Send'}
+              </button>
+            </div>
+          </form>
+        {/if}
+      </main>
+    </div>
   </div>
 </div>
 
 <style>
-  .page {
+  .messages-page {
     display: flex;
     flex-direction: column;
     height: 100%;
     min-height: 0;
+    color: #ccc;
+    font-family: Roboto, sans-serif;
   }
 
   .split-shell {
     flex: 1;
     min-height: 0;
     width: 100%;
-    max-width: 960px;
-    margin: 16px auto 24px auto;
+    max-width: 900px;
+    margin: 18px auto 24px auto;
     padding: 0 24px;
     display: flex;
   }
@@ -491,23 +542,24 @@
     min-height: 0;
     display: flex;
     background: #222;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
-    border: 1px solid #2e2e2e;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.35);
+    border: 1px solid #303030;
     overflow: hidden;
   }
 
+  /* Left sidebar — official section.messages-index */
   .sidebar {
     width: 300px;
     flex: 0 0 300px;
-    background: rgba(19, 20, 22, 0.68);
-    border-right: 1px solid rgba(236, 239, 255, 0.08);
+    background: #1e1e1e;
+    border-right: 1px solid #333;
     display: flex;
     flex-direction: column;
     min-height: 0;
   }
   .new-msg-form {
     padding: 12px;
-    border-bottom: 1px solid rgba(236, 239, 255, 0.08);
+    border-bottom: 1px solid #333;
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -515,96 +567,96 @@
   .form-label {
     font-size: 10px;
     text-transform: uppercase;
-    letter-spacing: 0.6px;
-    color: var(--ui-text-40);
-    font-weight: 600;
+    letter-spacing: 0.5px;
+    color: #888;
+    font-weight: 500;
   }
   .lookup-row {
     display: flex;
     gap: 6px;
   }
-  .ui-input {
+  .off-input {
     flex: 1;
     min-width: 0;
-    height: 32px;
-    background: #17191f;
-    border: 1px solid rgba(236, 239, 255, 0.14);
-    border-radius: 3px;
-    padding: 0 10px;
-    color: var(--ui-text);
-    font-size: 12px;
+    height: 30px;
+    background: #161616;
+    border: 1px solid #3a3a3a;
+    border-radius: 2px;
+    padding: 0 9px;
+    color: #ddd;
+    font-size: 12.5px;
   }
-  .ui-input:focus {
-    border-color: var(--ui-accent);
-    box-shadow: none;
+  .off-input:focus {
+    outline: none;
+    border-color: #3f51b5;
   }
   .lookup-err {
     font-size: 11px;
-    color: var(--ui-warning);
+    color: #ef9a9a;
   }
 
   .conv-list {
     flex: 1;
     overflow-y: auto;
-    padding: 6px;
     display: flex;
     flex-direction: column;
-    gap: 3px;
   }
   .side-empty {
-    padding: 24px 14px;
+    padding: 26px 14px;
     text-align: center;
-    font-size: 12px;
-    color: var(--ui-text-40);
+    font-size: 13px;
+    color: #777;
     line-height: 1.5;
   }
   .side-empty.err {
-    color: var(--ui-warning);
+    color: #ef9a9a;
   }
   .conv-item {
     width: 100%;
     text-align: left;
-    background: none;
-    border: 1px solid transparent;
-    border-radius: 4px;
-    padding: 9px 10px;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid #2e2e2e;
+    padding: 10px 12px;
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
     cursor: pointer;
     position: relative;
-    transition: background 0.15s, border-color 0.15s;
+    transition: background 0.12s;
   }
   .conv-item:hover {
-    background: rgba(236, 239, 255, 0.05);
+    background: #262626;
+  }
+  .conv-item.unread {
+    background: rgba(255, 209, 128, 0.06);
   }
   .conv-item.active {
-    background: rgba(89, 115, 255, 0.16);
-    border-color: rgba(89, 115, 255, 0.45);
+    background: #2c2f3f;
+    border-left: 3px solid #3f51b5;
+    padding-left: 9px;
   }
-  .conv-item.unread .conv-name {
-    color: var(--ui-text);
-    font-weight: 600;
-  }
-  .conv-item.unread .conv-preview {
-    color: var(--ui-text-80);
-  }
-  .avatar {
-    width: 34px;
-    height: 34px;
+  /* Exact official 40x40 circular badge */
+  .message-badge {
+    width: 40px;
+    height: 40px;
     border-radius: 50%;
     overflow: hidden;
-    background: #131416;
-    border: 1px solid rgba(236, 239, 255, 0.14);
+    background: #333;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
-    color: var(--ui-accent);
+    color: #ddd;
     flex-shrink: 0;
   }
-  .avatar img {
+  .message-badge.sm {
+    width: 34px;
+    height: 34px;
+  }
+  .message-badge img {
     width: 100%;
     height: 100%;
     object-fit: cover;
@@ -615,56 +667,73 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 4px;
   }
   .conv-top {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
-    gap: 6px;
+    gap: 8px;
   }
   .conv-name {
-    font-size: 13px;
+    font-size: 13.5px;
     font-weight: 500;
-    color: var(--ui-text-80);
+    color: #ddd;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .conv-time {
-    font-size: 10px;
-    color: var(--ui-text-40);
+  .conv-item.unread .conv-name {
+    color: #ffd180;
+    font-weight: 600;
+  }
+  .message-date {
+    font-size: 11px;
+    color: #666;
     flex-shrink: 0;
   }
   .conv-preview {
-    font-size: 11px;
-    color: var(--ui-text-40);
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 300;
+    color: #999;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .you-prefix {
-    color: var(--ui-accent);
+  .conv-preview span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .out-mini-badge {
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+    flex-shrink: 0;
   }
   .draft-note {
     font-style: italic;
-    color: var(--amber);
+    color: #ffd180;
   }
   .unread-dot {
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--ui-dot);
+    background: #ffd180;
     flex-shrink: 0;
   }
 
-  /* Thread pane */
+  /* Right thread pane — official section.messages-respondent */
   .thread-pane {
     flex: 1;
     min-width: 0;
     display: flex;
     flex-direction: column;
     min-height: 0;
+    background: #222;
   }
   .empty-thread {
     flex: 1;
@@ -678,18 +747,18 @@
   }
   .empty-icon {
     font-size: 38px;
-    color: rgba(89, 115, 255, 0.35);
+    color: #444;
     line-height: 1;
   }
   .empty-title {
     font-size: 16px;
-    font-weight: 500;
-    color: var(--ui-text);
+    font-weight: 400;
+    color: #ccc;
   }
   .empty-sub {
-    max-width: 380px;
+    max-width: 360px;
     font-size: 13px;
-    color: var(--ui-text-40);
+    color: #777;
     line-height: 1.5;
   }
 
@@ -698,97 +767,142 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 12px 20px;
-    background: rgba(19, 20, 22, 0.5);
-    border-bottom: 1px solid rgba(236, 239, 255, 0.07);
+    padding: 12px 18px;
+    background: #292929;
+    border-bottom: 1px solid #353535;
   }
   .thread-user {
     display: flex;
     align-items: center;
     gap: 10px;
   }
-  .thread-name {
-    font-size: 15px;
-    font-weight: 500;
-    color: var(--ui-text);
+  .thread-name-btn {
+    background: none;
+    border: none;
+    padding: 0;
+    color: #ffd180;
+    font-size: 16px;
+    font-weight: 400;
+    cursor: pointer;
+    text-align: left;
+  }
+  .thread-name-btn:hover {
+    text-decoration: underline;
   }
   .thread-sub {
     font-size: 11px;
-    color: var(--ui-text-40);
+    color: #777;
+  }
+  .thread-head-actions {
+    display: flex;
+    gap: 6px;
   }
 
-  .messages-scroll {
+  /* Official message feed list */
+  .messages-list {
     flex: 1;
     overflow-y: auto;
-    padding: 20px 24px;
+    padding: 14px 20px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 4px;
   }
   .thread-empty-note {
     margin: auto;
-    color: var(--ui-text-40);
+    color: #777;
     font-size: 13px;
     text-align: center;
   }
-  .bubble-row {
+  .message-item {
     display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 7px 10px;
+    border-radius: 2px;
+    transition: background 0.1s;
   }
-  .bubble-row.in {
-    justify-content: flex-start;
+  .message-item:hover {
+    background: rgba(255, 255, 255, 0.025);
   }
-  .bubble-row.out {
-    justify-content: flex-end;
+  .message-item.is-out {
+    background: rgba(255, 255, 255, 0.015);
   }
-  .bubble {
-    max-width: min(640px, 78%);
-    padding: 10px 14px 8px;
-    border-radius: 6px;
+  .message-item.is-unread {
+    background: rgba(255, 209, 128, 0.06);
+  }
+  /* Exact official 16x16 inline sender badge */
+  .item-badge {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    overflow: hidden;
+    background: #333;
+    box-shadow: 0 2px 2px rgba(0, 0, 0, 0.4);
+    margin-top: 2px;
+    flex-shrink: 0;
     display: flex;
-    flex-direction: column;
-    gap: 5px;
+    align-items: center;
+    justify-content: center;
+    font-size: 9px;
+    color: #bbb;
   }
-  .bubble-row.in .bubble {
-    background: var(--ui-card);
-    border: 1px solid rgba(236, 239, 255, 0.07);
-    border-bottom-left-radius: 2px;
+  .item-badge img {
+    width: 100%;
+    height: 100%;
+    display: block;
   }
-  .bubble-row.out .bubble {
-    background: rgba(63, 68, 202, 0.38);
-    border: 1px solid rgba(89, 115, 255, 0.42);
-    border-bottom-right-radius: 2px;
+  .item-body {
+    flex: 1;
+    min-width: 0;
   }
-  .bubble-text {
-    font-size: 13px;
+  .item-head {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin-bottom: 2px;
+  }
+  .item-sender {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: #ddd;
+  }
+  .item-sender.me {
+    color: #a7ffeb;
+  }
+  .item-date {
+    font-size: 11px;
+    color: #575757;
+  }
+  .read-state {
+    font-size: 10px;
+    color: #666;
+  }
+  .read-state.seen {
+    color: #4db6ac;
+  }
+  .message-text {
+    font-size: 13.5px;
     line-height: 1.5;
-    color: var(--ui-text);
+    color: #ccc;
+    font-weight: 300;
     white-space: pre-wrap;
     word-break: break-word;
     user-select: text;
   }
-  .bubble-meta {
-    display: flex;
-    justify-content: flex-end;
-    gap: 6px;
-    font-size: 10px;
-    color: var(--ui-text-40);
-  }
-  .read-state.seen {
-    color: var(--ui-success);
-  }
 
+  /* Official #1A1A1A composer */
   .composer {
     flex: 0 0 auto;
-    padding: 12px 20px 16px;
-    background: rgba(19, 20, 22, 0.72);
-    border-top: 1px solid rgba(236, 239, 255, 0.08);
+    padding: 12px 18px 14px;
+    background: #1e1e1e;
+    border-top: 1px solid #333;
     display: flex;
     flex-direction: column;
     gap: 6px;
   }
   .send-err {
-    font-size: 11px;
-    color: var(--ui-warning);
+    font-size: 11.5px;
+    color: #ef9a9a;
   }
   .composer-row {
     display: flex;
@@ -798,67 +912,63 @@
   .composer textarea {
     flex: 1;
     resize: none;
-    min-height: 44px;
+    min-height: 54px;
     max-height: 140px;
-    background: #17191f;
-    border: 1px solid rgba(236, 239, 255, 0.14);
-    border-radius: 4px;
-    padding: 10px 12px;
-    color: var(--ui-text);
+    padding: 9px 11px;
+    background: #1a1a1a;
+    border: 1px solid #383838;
+    border-radius: 2px;
+    color: #ddd;
+    font-family: Roboto, sans-serif;
     font-size: 13px;
     line-height: 1.45;
   }
   .composer textarea:focus {
-    border-color: var(--ui-accent);
-    box-shadow: none;
+    outline: none;
+    border-color: #3f51b5;
   }
   .send-btn {
-    height: 44px;
-    padding: 0 20px;
+    height: 36px;
+    padding: 0 18px;
   }
 
   .banner.warn {
-    padding: 10px 14px;
-    border-radius: 4px;
+    padding: 8px 12px;
+    margin-bottom: 8px;
+    background: rgba(244, 67, 54, 0.14);
+    border-left: 3px solid #ef5350;
+    color: #ff9e9e;
     font-size: 12px;
-    background: rgba(255, 115, 120, 0.12);
-    border: 1px solid rgba(255, 115, 120, 0.3);
-    color: var(--ui-warning);
   }
 
-  .ui-ghost-btn,
-  .ui-accent-btn {
-    height: 32px;
-    padding: 0 12px;
-    border-radius: 3px;
+  .md-btn {
+    padding: 7px 14px;
+    border: none;
+    border-radius: 2px;
+    background: #3a3a3a;
+    color: #ddd;
     font-size: 12px;
     font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
     cursor: pointer;
-    white-space: nowrap;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
   }
-  .ui-ghost-btn.small {
-    height: 28px;
-    padding: 0 10px;
+  .md-btn.sm {
+    padding: 5px 10px;
     font-size: 11px;
   }
-  .ui-ghost-btn {
-    border: 1px solid rgba(236, 239, 255, 0.14);
-    background: rgba(236, 239, 255, 0.04);
-    color: var(--ui-text-80);
+  .md-btn:hover:not(:disabled) {
+    background: #484848;
   }
-  .ui-ghost-btn:hover:not(:disabled) {
-    background: rgba(236, 239, 255, 0.1);
-  }
-  .ui-accent-btn {
-    border: 1px solid var(--ui-accent);
-    background: var(--ui-primary);
+  .md-btn.primary {
+    background: #3f51b5;
     color: #fff;
   }
-  .ui-accent-btn:hover:not(:disabled) {
-    background: #4a50db;
-    box-shadow: 0 0 16px rgba(89, 115, 255, 0.32);
+  .md-btn.primary:hover:not(:disabled) {
+    background: #4d5ec1;
   }
-  button:disabled {
+  .md-btn:disabled {
     opacity: 0.45;
     cursor: not-allowed;
   }

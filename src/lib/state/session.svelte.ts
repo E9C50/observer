@@ -132,7 +132,9 @@ class SessionState {
       if (server.kind === 'official' || this.serverVersion?.serverData?.shards) {
         try {
           const info = await api.shardsInfo();
-          this.shards = (info.shards || []).map((s) => ({ name: s.name, tick: s.tick, rooms: s.rooms, users: s.users }));
+          this.shards = (info.shards || [])
+            .filter((s) => Boolean(s && typeof s.name === 'string' && s.name.trim()))
+            .map((s) => ({ name: s.name, tick: s.tick, rooms: s.rooms, users: s.users }));
         } catch {
           this.shards = [];
         }

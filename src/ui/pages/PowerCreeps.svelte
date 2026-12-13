@@ -3,16 +3,7 @@
   import { session } from '../../lib/state/session.svelte';
   import { ui } from '../../lib/state/ui.svelte';
   import { gplLevel, fmtNum, fmtRound } from '../../lib/game/format';
-  import {
-    OPERATOR_POWERS,
-    POWER_MAP,
-    fmtPowerEffect,
-    powerSpecsLine,
-    powersAreValid,
-    type PowerMeta,
-  } from '../../lib/game/powers';
-  import ResourceBadge from '../aside/ResourceBadge.svelte';
-  import PageBar from './PageBar.svelte';
+  import { OPERATOR_POWERS, POWER_MAP, powersAreValid, type PowerMeta } from '../../lib/game/powers';
   import { badgeUrl, jumpToRoom } from './helpers';
 
   interface PowerCreepPower {
@@ -39,46 +30,48 @@
     powers?: Record<string, PowerCreepPower>;
   }
 
-  const TIER_GROUPS: { tier: 0 | 10 | 20; title: string; powers: PowerMeta[] }[] = [
-    { tier: 0, title: 'Core Powers (Unlock Lv 0)', powers: OPERATOR_POWERS.filter((p) => p.tier === 0) },
-    { tier: 10, title: 'Advanced Powers (Unlock Lv 10)', powers: OPERATOR_POWERS.filter((p) => p.tier === 10) },
-    { tier: 20, title: 'Master Powers (Unlock Lv 20)', powers: OPERATOR_POWERS.filter((p) => p.tier === 20) },
-  ];
+  type ViewMode = 'list' | 'create-type' | 'tool';
 
-  const RING_R = 23;
-  const RING_C = 2 * Math.PI * RING_R;
-
+  let mode = $state<ViewMode>('list');
   let creeps = $state<PowerCreep[]>([]);
   let loading = $state(true);
+  let refreshing = $state(false);
   let error = $state('');
   let now = $state(Date.now());
   let clockTimer: ReturnType<typeof setInterval> | null = null;
   let badgeFailed = $state(false);
 
-  // Create form
-  let createOpen = $state(false);
-  let createName = $state('');
-  let creating = $state(false);
-  let createErr = $state('');
+  // Official expand/collapse toggle in app-power-level-tool
+  let expanded = $state(true);
 
-  // Upgrade tree editor (one expanded creep at a time)
-  let expandedId = $state<string | null>(null);
-  let draftPowers = $state<Record<number, number>>({});
-  let upgrading = $state(false);
-  let upgradeErr = $state('');
+  // List inline actions (official inline _confirm bars)
+  let confirmDeleteId = $state<string | null>(null);
+  let deletingId = $state<string | null>(null);
 
-  // Inline rename
   let renamingId = $state<string | null>(null);
   let renameValue = $state('');
-  let renaming = $state(false);
-  let renameErr = $state('');
+  let confirmRenameId = $state<string | null>(null);
+  let pendingRenameValue = $state('');
+  let renamingBusy = $state(false);
 
-  // Delete confirmation modal
-  let deleteTarget = $state<PowerCreep | null>(null);
-  let deleting = $state(false);
-  let deleteErr = $state('');
+  // Create class selection (app-power-creep-types)
+  let createName = $state('');
+  let hoveredClass = $state<'operator' | 'commander' | 'executor' | null>(null);
 
-  // Experimentation confirmation modal
+  // Create / Upgrade tool (app-power-creep-tool)
+  let isNewCreep = $state(false);
+  let toolCreep = $state<PowerCreep | null>(null);
+  let draftPowers = $state<Record<number, number>>({});
+  let undoStack = $state<number[]>([]);
+  let confirmSaveOpen = $state(false);
+  let confirmResetOpen = $state(false);
+  let savingTool = $state(false);
+  let toolError = $state('');
+
+  // Hovered power tooltip
+  let hoveredPowerKey = $state<string | null>(null);
+
+  // Experimentation modal
   let expConfirmOpen = $state(false);
   let expStarting = $state(false);
   let expErr = $state('');
@@ -88,31 +81,37 @@
   let sumLevels = $derived(creeps.reduce((s, c) => s + (Number(c.level) || 0), 0));
   let usedLevels = $derived(creeps.length + sumLevels);
   let freeLevels = $derived(Math.max(0, gpl.level - usedLevels));
-  let spawnedCount = $derived(creeps.filter((c) => isSpawned(c)).length);
 
   let expEndTime = $derived(Number(session.user?.powerExperimentationTime) || 0);
   let expActive = $derived(expEndTime > now);
   let expCredits = $derived(Number(session.user?.powerExperimentations) || 0);
 
+  // Create name validation
+  let createNameTrim = $derived(createName.trim());
+  let createNameError = $derived.by(() => {
+    if (!createNameTrim) return '';
+    if (createNameTrim.length > 50) return 'Name is too long (max 50 chars)';
+    if (creeps.some((c) => c.name.toLowerCase() === createNameTrim.toLowerCase())) {
+      return 'A Power Creep with this name already exists';
+    }
+    return '';
+  });
+  let canSelectCreateClass = $derived(Boolean(createNameTrim) && !createNameError && freeLevels > 0);
+
+  // Tool live calculations
+  let baseLevel = $derived(isNewCreep ? 0 : (Number(toolCreep?.level) || 0));
+  let draftLevel = $derived.by(() => {
+    let sum = 0;
+    for (const v of Object.values(draftPowers)) sum += v;
+    return sum;
+  });
+  let draftAdded = $derived(draftLevel - baseLevel);
+  let totalGplCost = $derived((isNewCreep ? 1 : 0) + draftAdded);
+  let remainingFreeInTool = $derived(Math.max(0, freeLevels - totalGplCost));
+  let canSaveTool = $derived(isNewCreep ? freeLevels >= totalGplCost : draftAdded > 0);
+
   function isSpawned(pc: PowerCreep): boolean {
     return pc.spawnCooldownTime === null || Boolean(pc.shard) || Boolean(pc.room);
-  }
-
-  function storeUsed(pc: PowerCreep): number {
-    if (!pc.store) return 0;
-    let total = 0;
-    for (const v of Object.values(pc.store)) total += Number(v) || 0;
-    return total;
-  }
-
-  function operatorIcon(pc: PowerCreep): string {
-    const cls = pc.className || 'operator';
-    const tier = Math.min(4, Math.ceil((Number(pc.level) || 0) / 6));
-    return `/renderer/${cls}-lvl${tier}.svg`;
-  }
-
-  function ringOffset(pct: number): number {
-    return RING_C * (1 - Math.max(0, Math.min(100, pct)) / 100);
   }
 
   function fmtCountdown(targetMs: number): string {
@@ -121,114 +120,202 @@
     const h = Math.floor(totalSec / 3600);
     const m = Math.floor((totalSec % 3600) / 60);
     const s = totalSec % 60;
-    if (h > 0) return `${h}h ${m}m`;
+    if (h > 0) return `${h}h ${m}m ${s}s`;
     if (m > 0) return `${m}m ${s}s`;
     return `${s}s`;
+  }
+
+  function powerConstShort(p: PowerMeta): string {
+    return p.constName.replace(/^PWR_/, '');
   }
 
   function learnedPowers(pc: PowerCreep): { meta: PowerMeta; level: number }[] {
     if (!pc.powers) return [];
     const out: { meta: PowerMeta; level: number }[] = [];
-    for (const [k, v] of Object.entries(pc.powers)) {
-      const lvl = Number(v?.level) || 0;
-      if (lvl <= 0) continue;
-      const meta = POWER_MAP.get(Number(k));
-      if (meta) out.push({ meta, level: lvl });
+    for (const p of OPERATOR_POWERS) {
+      const lvl = Number(pc.powers[String(p.id)]?.level) || 0;
+      if (lvl > 0) out.push({ meta: p, level: lvl });
     }
-    out.sort((a, b) => b.level - a.level || a.meta.id - b.meta.id);
     return out;
   }
 
-  function initDraft(pc: PowerCreep) {
+  function formatEffectValue(p: PowerMeta, v: number): string {
+    if (p.id === 2 || p.id === 3 || p.id === 8 || p.id === 10) {
+      return `${Math.round(v * 100)}%`;
+    }
+    if (p.id === 6) return `${Math.round(v * 100)}%`;
+    if (v >= 1000) return fmtRound(v);
+    return String(v);
+  }
+
+  function powerValuesList(p: PowerMeta): string[] | null {
+    if (p.effect) return p.effect.map((v) => formatEffectValue(p, v));
+    if (Array.isArray(p.duration)) return p.duration.map((d) => `${d}`);
+    if (Array.isArray(p.ops)) return p.ops.map((o) => `${o}`);
+    return null;
+  }
+
+  function powerDescriptionParts(p: PowerMeta): { before: string; after: string; vals: string[] | null } {
+    const vals = powerValuesList(p);
+    switch (p.id) {
+      case 1: return { before: 'Generate ', after: ' ops resource units.', vals };
+      case 2: return { before: 'Set spawn time multiplier to ', after: '.', vals };
+      case 3: return { before: 'Set damage, repair and heal effectiveness to ', after: '.', vals };
+      case 4: return { before: 'Increase capacity by ', after: ' units.', vals };
+      case 5: return { before: 'Increase reaction amount by ', after: ' units.', vals };
+      case 6: return { before: 'Instantly fill ', after: ' of all extensions in the room using energy from target structure.', vals };
+      case 7: return { before: 'Grant unlimited range for ', after: ' ticks.', vals };
+      case 8: return { before: 'Set transfer energy cost & cooldown multiplier to ', after: '.', vals };
+      case 9: return { before: 'Pause spawning process for ', after: ' ticks.', vals };
+      case 10: return { before: 'Reduce hostile tower effectiveness to ', after: '.', vals };
+      case 11: return { before: 'Pause energy regeneration for ', after: ' ticks.', vals };
+      case 12: return { before: 'Create a temporary non-repairable rampart with ', after: ' hits.', vals };
+      case 13: return { before: 'Regenerate ', after: ' energy in a Source every 15 ticks.', vals };
+      case 14: return { before: 'Regenerate ', after: ' mineral units in a deposit every 10 ticks.', vals };
+      case 15: return { before: 'Block withdrawals from a hostile Terminal (costs ', after: ' ops).', vals };
+      case 16: return { before: 'Increase Power Spawn processing speed by ', after: ' power/tick.', vals };
+      case 17: return { before: 'Make a Wall or Rampart invulnerable for ', after: ' ticks.', vals };
+      case 18: return { before: 'Increase RCL 8 Controller upgrade cap by ', after: ' energy/tick.', vals };
+      case 19: return { before: 'Set Factory to level ', after: ' for producing commodities.', vals };
+      default: return { before: p.desc, after: '', vals: null };
+    }
+  }
+
+  function nextRequiredLevel(p: PowerMeta, curLvl: number): number {
+    if (curLvl >= 5) return p.levels[4];
+    return p.levels[curLvl];
+  }
+
+  function isPowerAvailableInTool(p: PowerMeta): boolean {
+    const cur = draftPowers[p.id] || 0;
+    if (cur >= 5) return false;
+    if (draftLevel >= 25) return false;
+    if (remainingFreeInTool <= 0) return false;
+    const req = p.levels[cur];
+    if (draftLevel < req) return false;
+    const next = { ...draftPowers, [p.id]: cur + 1 };
+    return powersAreValid(next);
+  }
+
+  function clickPowerInTool(p: PowerMeta) {
+    if (!isPowerAvailableInTool(p) || savingTool) return;
+    draftPowers = { ...draftPowers, [p.id]: (draftPowers[p.id] || 0) + 1 };
+    undoStack = [...undoStack, p.id];
+    toolError = '';
+  }
+
+  function undoLastStep() {
+    if (undoStack.length === 0 || savingTool) return;
+    const lastId = undoStack[undoStack.length - 1];
+    const nextStack = undoStack.slice(0, -1);
+    const cur = draftPowers[lastId] || 0;
+    if (cur > 0) {
+      draftPowers = { ...draftPowers, [lastId]: cur - 1 };
+    }
+    undoStack = nextStack;
+    toolError = '';
+  }
+
+  function resetToolDraft() {
+    confirmResetOpen = false;
+    undoStack = [];
+    toolError = '';
+    const map: Record<number, number> = {};
+    for (const p of OPERATOR_POWERS) {
+      map[p.id] = isNewCreep ? 0 : (Number(toolCreep?.powers?.[String(p.id)]?.level) || 0);
+    }
+    draftPowers = map;
+  }
+
+  function openCreateFlow() {
+    createName = '';
+    hoveredClass = null;
+    mode = 'create-type';
+  }
+
+  function selectOperatorForCreate() {
+    if (!canSelectCreateClass) return;
+    isNewCreep = true;
+    toolCreep = {
+      _id: '__new__',
+      name: createNameTrim,
+      className: 'operator',
+      level: 0,
+      powers: {},
+    };
+    const map: Record<number, number> = {};
+    for (const p of OPERATOR_POWERS) map[p.id] = 0;
+    draftPowers = map;
+    undoStack = [];
+    confirmSaveOpen = false;
+    confirmResetOpen = false;
+    toolError = '';
+    mode = 'tool';
+  }
+
+  function openUpgradeTool(pc: PowerCreep) {
+    isNewCreep = false;
+    toolCreep = pc;
     const map: Record<number, number> = {};
     for (const p of OPERATOR_POWERS) {
       map[p.id] = Number(pc.powers?.[String(p.id)]?.level) || 0;
     }
     draftPowers = map;
-    upgradeErr = '';
+    undoStack = [];
+    confirmSaveOpen = false;
+    confirmResetOpen = false;
+    toolError = '';
+    mode = 'tool';
   }
 
-  function toggleExpand(pc: PowerCreep) {
-    if (expandedId === pc._id) {
-      expandedId = null;
-      return;
-    }
-    expandedId = pc._id;
-    initDraft(pc);
+  function backToList() {
+    confirmSaveOpen = false;
+    confirmResetOpen = false;
+    toolError = '';
+    mode = 'list';
   }
 
-  let expandedCreep = $derived(creeps.find((c) => c._id === expandedId) ?? null);
-  let draftLevel = $derived.by(() => {
-    let sum = 0;
-    for (const v of Object.values(draftPowers)) sum += v;
-    return sum;
-  });
-  let draftAdded = $derived(expandedCreep ? draftLevel - (Number(expandedCreep.level) || 0) : 0);
-
-  function canIncrement(pc: PowerCreep, p: PowerMeta): { ok: boolean; reason: string } {
-    const cur = draftPowers[p.id] || 0;
-    if (cur >= 5) return { ok: false, reason: 'Already at max power level (5)' };
-    if (draftLevel >= 25) return { ok: false, reason: 'Power Creep max level (25) reached' };
-    if (draftAdded >= freeLevels) return { ok: false, reason: 'No free Power Levels remaining' };
-    const reqLevel = p.levels[cur];
-    if (draftLevel < reqLevel) return { ok: false, reason: `Requires Power Creep Level ${reqLevel}` };
-    const next = { ...draftPowers, [p.id]: cur + 1 };
-    if (!powersAreValid(next)) return { ok: false, reason: `Requires Power Creep Level ${reqLevel}` };
-    return { ok: true, reason: `Upgrade ${p.name} to Lv ${cur + 1}` };
-  }
-
-  function canDecrement(pc: PowerCreep, p: PowerMeta): { ok: boolean; reason: string } {
-    const persisted = Number(pc.powers?.[String(p.id)]?.level) || 0;
-    const cur = draftPowers[p.id] || 0;
-    if (cur <= persisted) return { ok: false, reason: 'Committed levels cannot be downgraded' };
-    const next = { ...draftPowers, [p.id]: cur - 1 };
-    if (!powersAreValid(next)) return { ok: false, reason: 'Required to keep a higher-tier draft power valid' };
-    return { ok: true, reason: `Undo ${p.name} Lv ${cur}` };
-  }
-
-  function stepPower(pc: PowerCreep, p: PowerMeta, delta: 1 | -1) {
-    if (delta === 1) {
-      const check = canIncrement(pc, p);
-      if (!check.ok) return;
-      draftPowers = { ...draftPowers, [p.id]: (draftPowers[p.id] || 0) + 1 };
-    } else {
-      const check = canDecrement(pc, p);
-      if (!check.ok) return;
-      draftPowers = { ...draftPowers, [p.id]: (draftPowers[p.id] || 0) - 1 };
-    }
-    upgradeErr = '';
-  }
-
-  function setPowerTarget(pc: PowerCreep, p: PowerMeta, targetLvl: number) {
-    const cur = draftPowers[p.id] || 0;
-    if (targetLvl === cur) return;
-    if (targetLvl > cur) {
-      let next = { ...draftPowers };
-      let added = draftAdded;
-      let lvl = draftLevel;
-      for (let t = cur + 1; t <= targetLvl; t++) {
-        if (lvl >= 25 || added >= freeLevels) break;
-        const cand = { ...next, [p.id]: t };
-        if (!powersAreValid(cand)) break;
-        next = cand;
-        added++;
-        lvl++;
+  async function commitToolSave() {
+    if (!session.api || !toolCreep || savingTool || !canSaveTool) return;
+    savingTool = true;
+    toolError = '';
+    try {
+      const payload: Record<number, number> = {};
+      for (const [k, v] of Object.entries(draftPowers)) {
+        if (v > 0) payload[Number(k)] = v;
       }
-      draftPowers = next;
-    } else {
-      const persisted = Number(pc.powers?.[String(p.id)]?.level) || 0;
-      const clamped = Math.max(persisted, targetLvl);
-      const cand = { ...draftPowers, [p.id]: clamped };
-      if (powersAreValid(cand)) {
-        draftPowers = cand;
+
+      if (isNewCreep) {
+        const name = toolCreep.name;
+        await session.api.powerCreepsCreate(name, 'operator');
+        if (Object.keys(payload).length > 0) {
+          const listRes = await session.api.powerCreepsList();
+          const created = (listRes?.list || []).find((c: any) => c.name === name);
+          if (created?._id) {
+            await session.api.powerCreepsUpgrade(created._id, payload);
+          }
+        }
+        ui.showToast(`Created Operator "${name}" (Lvl ${draftLevel})`);
+      } else {
+        await session.api.powerCreepsUpgrade(toolCreep._id, payload);
+        ui.showToast(`Upgraded "${toolCreep.name}" to Lvl ${draftLevel}`);
       }
+
+      confirmSaveOpen = false;
+      mode = 'list';
+      await loadAll();
+    } catch (e: any) {
+      toolError = e?.message || 'Operation failed';
+      confirmSaveOpen = false;
+    } finally {
+      savingTool = false;
     }
-    upgradeErr = '';
   }
 
-  async function loadAll() {
+  async function loadAll(spin = false) {
     if (!session.api) return;
-    loading = true;
+    if (spin) refreshing = true;
+    else loading = true;
     error = '';
     try {
       const [listRes, meRes] = await Promise.all([
@@ -239,107 +326,61 @@
       const list: PowerCreep[] = Array.isArray(listRes?.list) ? listRes.list : [];
       list.sort((a, b) => (b.level || 0) - (a.level || 0) || a.name.localeCompare(b.name));
       creeps = list;
-      if (expandedId) {
-        const updated = list.find((c) => c._id === expandedId);
-        if (updated) initDraft(updated);
-        else expandedId = null;
-      }
     } catch (e: any) {
       error = e?.message || 'Power Creeps endpoint unavailable on this server';
     } finally {
       loading = false;
+      refreshing = false;
     }
   }
 
-  async function submitCreate(e: Event) {
-    e.preventDefault();
-    if (!session.api || creating) return;
-    const name = createName.trim();
-    if (!name) {
-      createErr = 'Please enter a name.';
-      return;
-    }
-    if (creeps.some((c) => c.name === name)) {
-      createErr = 'A Power Creep with that name already exists.';
-      return;
-    }
-    creating = true;
-    createErr = '';
-    try {
-      await session.api.powerCreepsCreate(name, 'operator');
-      createName = '';
-      createOpen = false;
-      ui.showToast(`Created Operator "${name}"`);
-      await loadAll();
-    } catch (err: any) {
-      createErr = err?.message || 'Failed to create Power Creep';
-    } finally {
-      creating = false;
-    }
-  }
-
-  async function commitUpgrade(pc: PowerCreep) {
-    if (!session.api || upgrading || draftAdded <= 0) return;
-    upgrading = true;
-    upgradeErr = '';
-    try {
-      const payload: Record<number, number> = {};
-      for (const [k, v] of Object.entries(draftPowers)) {
-        if (v > 0) payload[Number(k)] = v;
-      }
-      await session.api.powerCreepsUpgrade(pc._id, payload);
-      ui.showToast(`Upgraded ${pc.name} to Level ${draftLevel}`);
-      await loadAll();
-    } catch (err: any) {
-      upgradeErr = err?.message || 'Upgrade failed';
-    } finally {
-      upgrading = false;
-    }
-  }
-
-  function startRename(pc: PowerCreep) {
+  function startInlineRename(pc: PowerCreep) {
     renamingId = pc._id;
     renameValue = pc.name;
-    renameErr = '';
+    confirmRenameId = null;
+    confirmDeleteId = null;
   }
 
-  async function commitRename(e: Event, pc: PowerCreep) {
-    e.preventDefault();
-    if (!session.api || renaming) return;
-    const name = renameValue.trim();
-    if (!name || name === pc.name) {
-      renamingId = null;
+  function requestConfirmRename(pc: PowerCreep, e?: Event) {
+    e?.preventDefault();
+    const trimmed = renameValue.trim();
+    renamingId = null;
+    if (!trimmed || trimmed === pc.name) return;
+    if (creeps.some((c) => c._id !== pc._id && c.name.toLowerCase() === trimmed.toLowerCase())) {
+      ui.showToast('A Power Creep with that name already exists', 'error');
       return;
     }
-    renaming = true;
-    renameErr = '';
+    pendingRenameValue = trimmed;
+    confirmRenameId = pc._id;
+  }
+
+  async function executeRename(pc: PowerCreep) {
+    if (!session.api || renamingBusy) return;
+    renamingBusy = true;
     try {
-      await session.api.powerCreepsRename(pc._id, name);
-      renamingId = null;
-      ui.showToast(`Renamed to "${name}"`);
-      await loadAll();
-    } catch (err: any) {
-      renameErr = err?.message || 'Rename failed';
+      await session.api.powerCreepsRename(pc._id, pendingRenameValue);
+      confirmRenameId = null;
+      ui.showToast(`Renamed to "${pendingRenameValue}"`);
+      await loadAll(true);
+    } catch (e: any) {
+      ui.showToast(e?.message || 'Rename failed', 'error');
     } finally {
-      renaming = false;
+      renamingBusy = false;
     }
   }
 
-  async function confirmDelete() {
-    if (!session.api || !deleteTarget || deleting) return;
-    deleting = true;
-    deleteErr = '';
+  async function executeDelete(pc: PowerCreep) {
+    if (!session.api || deletingId) return;
+    deletingId = pc._id;
     try {
-      await session.api.powerCreepsDelete(deleteTarget._id);
-      const name = deleteTarget.name;
-      if (expandedId === deleteTarget._id) expandedId = null;
-      deleteTarget = null;
-      ui.showToast(expActive ? `Deleted "${name}"` : `Scheduled "${name}" for deletion (24h)`);
-      await loadAll();
-    } catch (err: any) {
-      deleteErr = err?.message || 'Delete failed';
+      await session.api.powerCreepsDelete(pc._id);
+      confirmDeleteId = null;
+      ui.showToast(expActive ? `Deleted "${pc.name}"` : `Scheduled "${pc.name}" for deletion`);
+      await loadAll(true);
+    } catch (e: any) {
+      ui.showToast(e?.message || 'Delete failed', 'error');
     } finally {
-      deleting = false;
+      deletingId = null;
     }
   }
 
@@ -348,9 +389,9 @@
     try {
       await session.api.powerCreepsCancelDelete(pc._id);
       ui.showToast(`Cancelled deletion of "${pc.name}"`);
-      await loadAll();
-    } catch (err: any) {
-      ui.showToast(err?.message || 'Failed to cancel deletion', 'error');
+      await loadAll(true);
+    } catch (e: any) {
+      ui.showToast(e?.message || 'Failed to cancel deletion', 'error');
     }
   }
 
@@ -361,10 +402,10 @@
     try {
       await session.api.powerCreepsExperimentation();
       expConfirmOpen = false;
-      ui.showToast('24h Power Experimentation mode activated');
-      await loadAll();
-    } catch (err: any) {
-      expErr = err?.message || 'Failed to activate experimentation mode';
+      ui.showToast('24h Power Experimentation period activated');
+      await loadAll(true);
+    } catch (e: any) {
+      expErr = e?.message || 'Failed to activate experimentation period';
     } finally {
       expStarting = false;
     }
@@ -382,500 +423,621 @@
   });
 </script>
 
-<div class="page-scroll">
-  <section class="power-creeps">
-    <PageBar
-      title="Power Creeps"
-      subtitle="GPL {gpl.level} · {fmtNum(session.user?.power ?? 0)} power · {freeLevels} free {freeLevels === 1 ? 'level' : 'levels'}"
-      maxWidth="960px"
+<!-- Official Operator / Commander / Executor vector silhouettes from app2/main.js -->
+{#snippet operatorSvg(lvl: number | null, showBadge = false)}
+  <span class="cls-svg operator">
+    {#if showBadge && myBadge && !badgeFailed}
+      <img class="cls-badge" src={myBadge} alt="" onerror={() => (badgeFailed = true)} />
+    {/if}
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28.32 29.97" aria-hidden="true">
+      <g>
+        {#if lvl !== null}
+          <text x="50%" y="59%" dominant-baseline="middle" text-anchor="middle" class="lvl-txt">{lvl}</text>
+        {/if}
+        <polygon points="7.7 0 7.7 1.98 10.48 7.76 13.08 7.76 13.08 8.21 15.24 8.21 15.24 7.76 17.83 7.76 20.62 1.98 20.62 0 7.7 0" />
+        <polygon points="8.04 25.05 10.84 27.24 11.52 29.72 7.59 27.45 8.04 25.05" />
+        <polygon points="20.27 25.05 17.48 27.24 16.8 29.72 20.73 27.45 20.27 25.05" />
+        <polygon points="15.77 27.27 14.68 27.27 13.64 27.27 12.55 27.27 13.22 29.97 14.16 29.37 15.1 29.97 15.77 27.27" />
+        <path d="M28.32,14.28,21.24,2H20.6L19.74,3.8h.9l6.48,9.84-4.66,5.08-.93,2.35a8,8,0,0,1-14.9-.36h0l-.75-2L1.19,13.64,7.68,3.8h.9L7.72,2H7.08L0,14.28l7.32,8.64A8.42,8.42,0,0,0,21,22.85Z" />
+        <polygon points="6.4 26.06 0 17.74 0 15.79 6.86 23.66 6.4 26.06" />
+        <polygon points="21.92 26.06 28.32 17.74 28.32 15.79 21.46 23.66 21.92 26.06" />
+        <circle cx="14.14" cy="17.949" r="8.017" class="core-ring" />
+      </g>
+    </svg>
+  </span>
+{/snippet}
+
+{#snippet commanderSvg(showBadge = false)}
+  <span class="cls-svg commander">
+    {#if showBadge && myBadge && !badgeFailed}
+      <img class="cls-badge" src={myBadge} alt="" onerror={() => (badgeFailed = true)} />
+    {/if}
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 34.53 33.3" aria-hidden="true">
+      <g>
+        <polygon points="17.27 0.18 18.64 5.12 24.01 5.08 19.3 7.66 21.43 13.01 17.27 8.77 13.09 13.01 15.23 7.66 10.52 5.08 15.89 5.12 17.27 0.18" />
+        <path d="M4.93,16H0s4.11-1.23,4.11-2.47c0-3.39,3.7-4.93,3.7-4.93a10,10,0,0,0-2.47,4.11C5.19,13.49,4.93,16,4.93,16Z" />
+        <path d="M15.21,30.42c-1.26-1.34-6.58-3.29-6.58-3.29l-2.06.41V24.66S4.39,19.6,3.7,18.91,0,17.68,0,17.68H4.93s1,5.54,3.29,7.81a14.68,14.68,0,0,0,8.22,3.7V33.3A11.81,11.81,0,0,0,15.21,30.42Z" />
+        <path d="M29.6,16h4.93s-4.11-1.23-4.11-2.47c0-3.39-3.7-4.93-3.7-4.93a10,10,0,0,1,2.47,4.11C29.34,13.49,29.6,16,29.6,16Z" />
+        <path d="M19.32,30.42c1.26-1.34,6.58-3.29,6.58-3.29l2.06.41V24.66s2.19-5.07,2.88-5.75,3.7-1.23,3.7-1.23H29.6s-1,5.54-3.29,7.81a14.68,14.68,0,0,1-8.22,3.7V33.3A11.81,11.81,0,0,1,19.32,30.42Z" />
+        <path d="M28.91,17.37h-.82a10.64,10.64,0,0,1-2.43,6.19c-.3.37-1.81.22-1.81.22s0,1.49-.38,1.78A10.63,10.63,0,0,1,18,27.42v.82A11.51,11.51,0,0,0,28.91,17.37Z" />
+        <path d="M25.47,9.81a10.64,10.64,0,0,1,2.62,6.41h.82a11.47,11.47,0,0,0-3.36-7.53l-.25-.24L23.84,9.87C24.27,10.22,25.1,9.39,25.47,9.81Z" />
+        <path d="M10.76,23.77s-1.5.15-1.81-.22a10.64,10.64,0,0,1-2.43-6.19H5.7A11.51,11.51,0,0,0,16.58,28.24v-.82a10.63,10.63,0,0,1-5.44-1.86C10.72,25.27,10.76,23.77,10.76,23.77Z" />
+        <path d="M9.15,9.81c.37-.42,1.2.42,1.63.06L9.31,8.45l-.25.24A11.47,11.47,0,0,0,5.7,16.22h.82A10.64,10.64,0,0,1,9.15,9.81Z" />
+        <path d="M20.14,8.71s3.75-1.09,5.34-.9a23.28,23.28,0,0,1,7,2.47s-2.77-3.55-4.11-4.11c-.76-.31-2.88.41-3.7.41C22.61,6.58,20.14,8.71,20.14,8.71Z" />
+        <path d="M14,8.71s-3.75-1.09-5.34-.9a23.28,23.28,0,0,0-7,2.47S4.41,6.72,5.75,6.17c.76-.31,2.88.41,3.7.41C11.51,6.58,14,8.71,14,8.71Z" />
+        <circle cx="17.24" cy="16.649" r="8.017" class="core-ring" />
+      </g>
+    </svg>
+  </span>
+{/snippet}
+
+{#snippet executorSvg(showBadge = false)}
+  <span class="cls-svg executor">
+    {#if showBadge && myBadge && !badgeFailed}
+      <img class="cls-badge" src={myBadge} alt="" onerror={() => (badgeFailed = true)} />
+    {/if}
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20.25 27.57" aria-hidden="true">
+      <g>
+        <path d="M12.1,17.88s3.48.74,4.11-2.61C17.11,10.54,11.94,0,11.94,0s4.31,9.45,3.48,14.26A5,5,0,0,1,12.1,17.88Z" />
+        <path d="M8.15,17.88S4.67,18.63,4,15.27C3.14,10.54,8.31,0,8.31,0S4,9.45,4.84,14.26A5,5,0,0,0,8.15,17.88Z" />
+        <path d="M7.35,24.8c0-1.28,1.5-6,2.77-6s2.77,4.73,2.77,6a3.18,3.18,0,0,1-2.77,2.77A3.18,3.18,0,0,1,7.35,24.8Z" />
+        <path d="M16.37,17c-1.56,2.55-5.17,1.36-5.17,1.36A11.79,11.79,0,0,1,13,20.64,33.39,33.39,0,0,1,14,24.8s1.43-2.16,2.28-3.66C16.46,20.76,17,18.31,16.37,17Z" />
+        <path d="M3.88,17c1.56,2.55,5.17,1.36,5.17,1.36A11.79,11.79,0,0,0,7.2,20.64a33.39,33.39,0,0,0-.92,4.16S4.85,22.64,4,21.14C3.79,20.76,3.21,18.31,3.88,17Z" />
+        <polygon points="18.05 15.67 20.25 13.76 18.05 12.37 18.05 15.67" />
+        <path d="M18.08,12.42c-.29-2.72-3-6.62-3-6.62s2,4.82,2,8A5.83,5.83,0,0,1,16.37,17a6,6,0,0,1-.12,4.17,10.73,10.73,0,0,0,.5-1,24.15,24.15,0,0,0,1.39-5.08A17.29,17.29,0,0,0,18.08,12.42Z" />
+        <polygon points="2.2 15.67 0 13.76 2.2 12.37 2.2 15.67" />
+        <path d="M2.17,12.42c.29-2.72,3-6.62,3-6.62s-2,4.82-2,8A5.83,5.83,0,0,0,3.88,17,6,6,0,0,0,4,21.14a10.73,10.73,0,0,1-.5-1,24.15,24.15,0,0,1-1.39-5.08A17.29,17.29,0,0,1,2.17,12.42Z" />
+        <circle cx="10.14" cy="12.536" r="4.734" class="core-ring" />
+      </g>
+    </svg>
+  </span>
+{/snippet}
+
+<!-- Official app-power circular tile with 5-segment crimson ring & app-power-info hover card -->
+{#snippet powerTileInner(p: PowerMeta, lvl: number, readonly: boolean, available: boolean, compact: boolean, showTip: boolean)}
+  {@const reqLvl = nextRequiredLevel(p, lvl)}
+  {@const desc = powerDescriptionParts(p)}
+  <div class="pwr-icon-box">
+    {#if !readonly && !available && lvl < 5}
+      <img class="pwr-lock" src="/powers/lock.svg" alt="Locked" />
+    {/if}
+    <img class="pwr-img" src={p.icon} alt={powerConstShort(p)} />
+    <!-- Exact official 5-segment crimson progress arc SVG -->
+    <svg class="pwr-ring" xmlns="http://www.w3.org/2000/svg" viewBox="-1 -1 51 51" aria-hidden="true">
+      <path class:lit={lvl >= 1} d="M27.28.5a24,24,0,0,1,19,13.83" />
+      <path class:lit={lvl >= 2} d="M48,19.57A24,24,0,0,1,40.79,42" />
+      <path class:lit={lvl >= 3} d="M36.34,45.22a24,24,0,0,1-23.67,0" />
+      <path class:lit={lvl >= 4} d="M8.27,42A24,24,0,0,1,.94,19.75" />
+      <path class:lit={lvl >= 5} d="M2.68,14.33A24,24,0,0,1,21.72.5" />
+    </svg>
+
+    {#if !readonly && lvl < 5}
+      {#if available}
+        <div class="pwr-plus" aria-hidden="true">+</div>
+      {:else}
+        <div class="pwr-req">
+          <div class="req-num">{reqLvl}</div>
+          <div class="req-lbl">Required level</div>
+        </div>
+      {/if}
+    {/if}
+  </div>
+
+  <div class="pwr-glow" aria-hidden="true"></div>
+
+  {#if !compact}
+    <div class="pwr-name">{powerConstShort(p)}</div>
+    <div class="pwr-lvl">{lvl > 0 ? `lvl ${lvl}` : ''}</div>
+  {/if}
+
+  <!-- Exact official app-power-info hover popover -->
+  {#if showTip}
+    <div class="power-info-pop">
+      <div class="pi-head">
+        <span class="pi-name">{powerConstShort(p)}</span>
+        <span class="pi-lvl">lvl {lvl}</span>
+        {#if !readonly && !available && lvl < 5}
+          <img class="pi-lock" src="/powers/lock.svg" alt="" />
+        {/if}
+      </div>
+      <div class="pi-desc">
+        {desc.before}{#if desc.vals}{#each desc.vals as v, idx}<b class:cur={lvl === idx + 1}>{v}</b>{#if idx < desc.vals.length - 1}<span class="sl">/</span>{/if}{/each}{/if}{desc.after}
+      </div>
+      <div class="pi-specs">
+        {#if p.ops !== undefined}<span>Ops: <em>{Array.isArray(p.ops) ? p.ops.join('/') : p.ops}</em></span>{/if}
+        {#if p.energy !== undefined}<span>Energy: <em>{p.energy}</em></span>{/if}
+        {#if p.cooldown > 0}<span>Cooldown: <em>{p.cooldown}</em></span>{/if}
+        {#if p.range !== undefined}<span>Range: <em>{p.range}</em></span>{/if}
+        {#if p.duration !== undefined && !Array.isArray(p.duration)}<span>Duration: <em>{p.duration}</em></span>{/if}
+      </div>
+      {#if !readonly && lvl < 5}
+        <div class="pi-req">
+          Required creep level:
+          {#each p.levels as r, idx}
+            <b class:next={lvl === idx}>{r}</b>{#if idx < 4}<span class="sl">/</span>{/if}
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet powerTile(p: PowerMeta, lvl: number, readonly: boolean, available: boolean, keyId: string, compact: boolean)}
+  {@const showTip = hoveredPowerKey === keyId}
+  {#if readonly}
+    <div
+      class="app-power readonly"
+      class:selected={lvl > 0}
+      class:maxed={lvl >= 5}
+      class:compact
+      role="presentation"
+      onmouseenter={() => (hoveredPowerKey = keyId)}
+      onmouseleave={() => hoveredPowerKey === keyId && (hoveredPowerKey = null)}
     >
-      {#snippet leading()}
-        <div class="jumbo-gpl" title="Global Power Level {gpl.level} ({gpl.progressPct.toFixed(1)}%)">
-          <svg viewBox="0 0 56 56" aria-hidden="true">
-            <circle cx="28" cy="28" r={RING_R} class="ring-track" />
-            <circle
-              cx="28"
-              cy="28"
-              r={RING_R}
-              class="ring-fill"
-              stroke-dasharray={RING_C}
-              stroke-dashoffset={ringOffset(gpl.progressPct)}
+      {@render powerTileInner(p, lvl, true, false, compact, showTip)}
+    </div>
+  {:else}
+    <button
+      type="button"
+      class="app-power interactive"
+      class:selected={lvl > 0}
+      class:available={available}
+      class:maxed={lvl >= 5}
+      class:compact
+      onmouseenter={() => (hoveredPowerKey = keyId)}
+      onmouseleave={() => hoveredPowerKey === keyId && (hoveredPowerKey = null)}
+      onclick={() => clickPowerInTool(p)}
+    >
+      {@render powerTileInner(p, lvl, false, available, compact, showTip)}
+    </button>
+  {/if}
+{/snippet}
+
+<div class="power-base">
+  <div class="power-shell">
+    {#if error}
+      <div class="power-header">
+        <button type="button" class="back-link" onclick={() => (ui.page = 'overview')}>Back to Overview</button>
+        <h2>Power creeps</h2>
+      </div>
+      <div class="err-box">{error}</div>
+    {:else if loading && creeps.length === 0}
+      <div class="power-header">
+        <button type="button" class="back-link" onclick={() => (ui.page = 'overview')}>Back to Overview</button>
+        <h2>Power creeps</h2>
+      </div>
+      <div class="loading-msg">Loading Power Creeps…</div>
+    {:else if mode === 'create-type'}
+      <!-- Official app-power-creep-types (Create creep -> Name + 3 class cards) -->
+      <section class="create-type-section">
+        <header class="power-header">
+          <button type="button" class="back-link" onclick={backToList}>Back to Power Creeps</button>
+          <h2 class="upper">Create creep</h2>
+        </header>
+
+        <div class="create-form-box">
+          <div class="name-field-wrap">
+            <input
+              type="text"
+              class="creep-name-input"
+              maxlength="50"
+              placeholder="Enter creep name"
+              bind:value={createName}
             />
-          </svg>
-          <div class="ring-text">
-            <div class="ring-num">{gpl.level}</div>
-            <div class="ring-lbl">GPL</div>
+            {#if createNameError}
+              <div class="field-err">{createNameError}</div>
+            {:else if freeLevels <= 0}
+              <div class="field-err">You need at least 1 free Power Level (GPL) to create a Power Creep.</div>
+            {/if}
+          </div>
+
+          <fieldset class="class-fieldset" class:dimmed={!canSelectCreateClass}>
+            <legend>Select class</legend>
+
+            <div class="class-cards">
+              <button
+                type="button"
+                class="btn-creep btn-operator"
+                disabled={!canSelectCreateClass}
+                onmouseenter={() => (hoveredClass = 'operator')}
+                onmouseleave={() => hoveredClass === 'operator' && (hoveredClass = null)}
+                onclick={selectOperatorForCreate}
+              >
+                {@render operatorSvg(null, true)}
+                <span>OPERATOR</span>
+              </button>
+
+              <button
+                type="button"
+                class="btn-creep btn-commander"
+                disabled
+                onmouseenter={() => (hoveredClass = 'commander')}
+                onmouseleave={() => hoveredClass === 'commander' && (hoveredClass = null)}
+              >
+                {@render commanderSvg(true)}
+                <span>COMMANDER</span>
+              </button>
+
+              <button
+                type="button"
+                class="btn-creep btn-executor"
+                disabled
+                onmouseenter={() => (hoveredClass = 'executor')}
+                onmouseleave={() => hoveredClass === 'executor' && (hoveredClass = null)}
+              >
+                {@render executorSvg(true)}
+                <span>EXECUTOR</span>
+              </button>
+            </div>
+
+            <div class="class-hints">
+              {#if hoveredClass === 'commander'}
+                <p>
+                  This power creep is not very useful on its own, but it's a team player. It influences and affects regular creeps, both friendly and hostile.
+                  <br /><strong class="white">(Under development)</strong>
+                </p>
+              {:else if hoveredClass === 'executor'}
+                <p>
+                  This creep class prefers working alone. Due to its skills, it's a very effective performer in your economy or as a war machine when defending or attacking.
+                  <br /><strong class="white">(Under development)</strong>
+                </p>
+              {:else}
+                <p>
+                  A creep working mainly in the rear, at your base, though it can be used as a saboteur in offensive operations.
+                </p>
+              {/if}
+            </div>
+          </fieldset>
+        </div>
+      </section>
+    {:else if mode === 'tool' && toolCreep}
+      <!-- Official app-power-creep-tool (Full-page Create / Upgrade Power Creep tool) -->
+      <section class="creep-tool-section">
+        <header class="power-header">
+          <button type="button" class="back-link" onclick={backToList}>Back to Power Creeps</button>
+          <h2>{isNewCreep ? 'Create creep' : 'Upgrade creep'}</h2>
+        </header>
+
+        <!-- Official floating pill app-power-level-tool -->
+        <div class="level-tool-pill">
+          <div class="lt-left">
+            <div class="lt-actions-left">
+              <button
+                type="button"
+                class="ico-undo"
+                title="Undo last power upgrade"
+                disabled={undoStack.length === 0 || savingTool}
+                onclick={undoLastStep}
+              >
+                ↶
+              </button>
+              <button
+                type="button"
+                class="text-link"
+                disabled={undoStack.length === 0 || savingTool}
+                onclick={() => (confirmResetOpen = true)}
+              >
+                Reset
+              </button>
+            </div>
+            <span class="lt-sep"></span>
+            <p class="lt-gpl">
+              Global Power Level:
+              <b class:warn={remainingFreeInTool === 0}>{remainingFreeInTool}</b>/<span>{gpl.level}</span>
+            </p>
+          </div>
+
+          <div class="lt-right">
+            <button
+              type="button"
+              class="btn-save"
+              disabled={!canSaveTool || savingTool}
+              onclick={() => (confirmSaveOpen = true)}
+            >
+              {savingTool ? 'Saving…' : 'Save'}
+            </button>
           </div>
         </div>
-      {/snippet}
 
-      {#snippet actions()}
-        <button type="button" class="md-btn" onclick={loadAll} disabled={loading}>
-          {loading ? 'Loading…' : '↻ Refresh'}
-        </button>
-        <button
-          type="button"
-          class="md-btn primary"
-          onclick={() => {
-            createOpen = !createOpen;
-            createErr = '';
-          }}
-        >
-          {createOpen ? 'Close' : '+ Create Power Creep'}
-        </button>
-      {/snippet}
-    </PageBar>
+        {#if toolError}
+          <div class="tool-err">{toolError}</div>
+        {/if}
 
-    <div class="pc-body">
-      <!-- Official Summary Strip -->
-      <div class="pc-block summary-grid">
-        <div class="sum-cell">
-          <div class="sum-lbl">Global Power Level</div>
-          <div class="sum-val crimson">GPL {gpl.level}</div>
-          <div class="sum-sub" title="{fmtNum(gpl.progress)} / {fmtNum(gpl.total)}">
-            {fmtRound(gpl.progress)} / {fmtRound(gpl.total)} ({gpl.progressPct.toFixed(1)}%)
+        <!-- Active Creep Summary Bar -->
+        <div class="tool-creep-bar">
+          <div class="tc-left">
+            <div class="tc-icon-lg">{@render operatorSvg(draftLevel, false)}</div>
+            <div class="tc-name">{toolCreep.name}</div>
+            <span class="tc-class">{toolCreep.className || 'operator'}</span>
+            {#if draftAdded > 0}
+              <span class="tc-delta">Lvl {baseLevel} → {draftLevel} (+{draftAdded})</span>
+            {/if}
+          </div>
+          <div class="tc-right">
+            <span class="creep-char" title="Max Hits">♥ {fmtNum((draftLevel + 1) * 1000)}</span>
+            <span class="creep-char" title="Carry Capacity">⬡ {fmtNum((draftLevel + 1) * 100)}</span>
           </div>
         </div>
 
-        <div class="sum-cell">
-          <div class="sum-lbl">Free Power Levels</div>
-          <div class="sum-val" class:teal={freeLevels > 0} class:muted={freeLevels === 0}>
-            {freeLevels}
+        <!-- Reset confirmation bar -->
+        {#if confirmResetOpen}
+          <div class="inline-confirm">
+            <span>Do you really want to reset all changes?</span>
+            <div class="ic-btns">
+              <button type="button" class="btn-primary-sm" onclick={resetToolDraft}>Yes</button>
+              <button type="button" class="btn-ghost-sm" onclick={() => (confirmResetOpen = false)}>No</button>
+            </div>
           </div>
-          <div class="sum-sub">
-            Used: {usedLevels} ({creeps.length} PC + {sumLevels} lv)
-          </div>
+        {/if}
+
+        <!-- Official centered wrap grid of all 19 circular Operator Powers -->
+        <div class="tool-powers-grid" class:blurred={confirmSaveOpen}>
+          {#each OPERATOR_POWERS as p (p.id)}
+            {@const curLvl = draftPowers[p.id] || 0}
+            {@const avail = isPowerAvailableInTool(p)}
+            {@render powerTile(p, curLvl, false, avail, `tool:${p.id}`, false)}
+          {/each}
         </div>
 
-        <div class="sum-cell">
-          <div class="sum-lbl">Power Creeps</div>
-          <div class="sum-val">{creeps.length}</div>
-          <div class="sum-sub">{spawnedCount} spawned · {creeps.length - spawnedCount} unspawned</div>
+        <!-- Official Save Confirmation Overlay (._confirm.--save) -->
+        {#if confirmSaveOpen}
+          <div class="save-overlay">
+            <div class="save-box">
+              <div class="save-icon">{@render operatorSvg(draftLevel, true)}</div>
+              <div class="save-name">{toolCreep.name}</div>
+              <div class="save-lvl">
+                {#if !isNewCreep}
+                  <span>Lvl {baseLevel}</span><b> → </b>
+                {/if}
+                <span>Lvl {draftLevel}</span>
+              </div>
+              <div class="save-warn">This action cannot be undone without deleting the creep.</div>
+              <div class="save-prompt">
+                Do you want to proceed and use <b>{totalGplCost} GPL</b> for this creep?
+              </div>
+              <div class="save-btns">
+                <button type="button" class="btn-primary-sm" disabled={savingTool} onclick={commitToolSave}>
+                  {savingTool ? 'Saving…' : 'Yes'}
+                </button>
+                <button type="button" class="btn-ghost-sm" disabled={savingTool} onclick={() => (confirmSaveOpen = false)}>
+                  No
+                </button>
+              </div>
+            </div>
+          </div>
+        {/if}
+      </section>
+    {:else if creeps.length === 0}
+      <!-- Official Empty State (--nocreeps with 3 rotated silhouettes & gradient button) -->
+      <section class="nocreeps-section">
+        <button type="button" class="back-link top-back" onclick={() => (ui.page = 'overview')}>← Back to Overview</button>
+        <div class="nocreeps-trio" aria-hidden="true">
+          <div class="trio-op">{@render operatorSvg(null, false)}</div>
+          <div class="trio-ex">{@render executorSvg(false)}</div>
+          <div class="trio-cm">{@render commanderSvg(false)}</div>
         </div>
+        <h1>Power Creeps</h1>
+        <p class="nocreeps-p">
+          You have no Power Creeps yet.<br />
+          You need 1 free Power Level in your account to create a new Power Creep.<br />
+          <span class="gpl-stat">Available GPL: <b>{freeLevels}</b> / {gpl.level}</span>
+        </p>
+        <div class="nocreeps-cta">
+          <button type="button" class="btn-create-hero" onclick={openCreateFlow}>Create creep</button>
+        </div>
+      </section>
+    {:else}
+      <!-- Official Power Creeps List View (app-power-creeps) -->
+      <section class="creeps-list-section">
+        <header class="power-header">
+          <button type="button" class="back-link" onclick={() => (ui.page = 'overview')}>Back to Overview</button>
+          <h2>Power creeps</h2>
+        </header>
 
-        <div class="sum-cell">
-          <div class="sum-lbl">Experimentation Mode</div>
-          {#if expActive}
-            <div class="sum-val amber">Active</div>
-            <div class="sum-sub">Instant free delete · {fmtCountdown(expEndTime)} left</div>
-          {:else}
-            <div class="sum-val muted">{expCredits} available</div>
-            <div class="sum-sub">
-              {#if expCredits > 0}
+        <!-- Official floating pill toolbar (app-power-level-tool) -->
+        <div class="level-tool-pill">
+          <div class="lt-left">
+            <p class="lt-gpl">
+              Global Power Level:
+              <b class:warn={freeLevels === 0}>{freeLevels}</b>/<span>{gpl.level}</span>
+            </p>
+            <span class="lt-sep"></span>
+            <div class="lt-exp">
+              {#if expActive}
+                <span>Experimentation period active: <b class="white">{fmtCountdown(expEndTime)}</b></span>
+              {:else}
                 <button
                   type="button"
-                  class="link-inline"
+                  class="text-link"
+                  disabled={expCredits <= 0}
                   onclick={() => {
                     expErr = '';
                     expConfirmOpen = true;
                   }}
                 >
-                  Activate 24h free reset →
+                  You have {expCredits} experimentation {expCredits === 1 ? 'period' : 'periods'} left
                 </button>
-              {:else}
-                Standard 24h delete cooldown
               {/if}
             </div>
-          {/if}
-        </div>
-      </div>
-
-      <!-- Create Power Creep Drawer -->
-      {#if createOpen}
-        <form class="pc-block create-card" onsubmit={submitCreate}>
-          <div class="create-head">
-            <h2>Create New Power Creep</h2>
-            <span class="cost-pill" class:insufficient={freeLevels <= 0}>
-              Cost: 1 Free Power Level ({freeLevels} available)
-            </span>
           </div>
 
-          <div class="create-row">
-            <div class="class-preview">
-              <div class="pc-avatar sm">
-                <img class="pc-sil" src="/renderer/operator-lvl0.svg" alt="Operator" />
-                {#if myBadge && !badgeFailed}
-                  <img class="pc-user-badge" src={myBadge} alt="" onerror={() => (badgeFailed = true)} />
-                {/if}
-              </div>
-              <div>
-                <div class="class-name">Operator</div>
-                <div class="class-desc">
-                  Economy, logistics &amp; defense specialist · Lv 0–25 · up to 26K hits &amp; 2.6K carry
-                </div>
-              </div>
-            </div>
-
-            <div class="create-inputs">
-              <input
-                type="text"
-                class="off-input"
-                maxlength="50"
-                placeholder="Power Creep name (e.g. Op1)…"
-                bind:value={createName}
-                disabled={creating || freeLevels <= 0}
-              />
-              <button
-                type="submit"
-                class="md-btn primary"
-                disabled={creating || freeLevels <= 0 || !createName.trim()}
-              >
-                {creating ? 'Creating…' : 'Create Operator'}
-              </button>
-              <button type="button" class="md-btn" onclick={() => (createOpen = false)}>Cancel</button>
-            </div>
-          </div>
-
-          {#if freeLevels <= 0}
-            <div class="inline-note">
-              You need at least 1 Free Power Level (increase GPL by processing Power in a Power Spawn) to create a new Power Creep.
-            </div>
-          {/if}
-          {#if createErr}
-            <div class="inline-err">{createErr}</div>
-          {/if}
-        </form>
-      {/if}
-
-      <!-- Error / Loading / Empty / List -->
-      {#if error}
-        <div class="pc-block state-box err">{error}</div>
-      {:else if loading && creeps.length === 0}
-        <div class="pc-block state-box">Loading Power Creeps…</div>
-      {:else if creeps.length === 0}
-        <div class="pc-block state-box">
-          <div class="empty-title">No Power Creeps yet</div>
-          <div class="empty-sub">
-            Process Power in your Power Spawns to raise your Global Power Level (GPL), then create and upgrade Operator Power Creeps here.
-          </div>
-          {#if freeLevels > 0 && !createOpen}
-            <button type="button" class="md-btn primary" style="margin-top: 12px" onclick={() => (createOpen = true)}>
-              + Create your first Power Creep
+          <div class="lt-right">
+            <button
+              type="button"
+              class="ico-refresh"
+              class:spinning={refreshing}
+              title="Refresh"
+              onclick={() => loadAll(true)}
+            >
+              ↻
             </button>
-          {/if}
+            <span class="lt-sep"></span>
+            <button
+              type="button"
+              class="toggle-exp-btn"
+              title={expanded ? 'Collapse powers' : 'Expand powers'}
+              onclick={() => (expanded = !expanded)}
+            >
+              {expanded ? 'Collapse' : 'Expand'}
+            </button>
+            <span class="lt-sep"></span>
+            <button type="button" class="text-link primary-link" onclick={openCreateFlow}>
+              Create new creep
+            </button>
+          </div>
         </div>
-      {:else}
-        <div class="pc-list">
+
+        <!-- Creep Cards (._creep) -->
+        <div class="creeps-stack">
           {#each creeps as pc (pc._id)}
             {@const spawned = isSpawned(pc)}
             {@const learned = learnedPowers(pc)}
-            {@const isExpanded = expandedId === pc._id}
-            {@const maxHits = pc.hitsMax ?? 1000 * ((pc.level || 0) + 1)}
-            {@const maxStore = pc.storeCapacity ?? 100 * ((pc.level || 0) + 1)}
-            {@const usedStore = storeUsed(pc)}
-            <article class="pc-block pc-card" class:expanded={isExpanded} class:deleting={Boolean(pc.deleteTime)}>
-              <div class="pc-main">
-                <!-- Crimson Operator Silhouette + Player Badge -->
-                <div class="pc-avatar">
-                  <img class="pc-sil" src={operatorIcon(pc)} alt="{pc.className} level {pc.level}" />
-                  {#if myBadge && !badgeFailed}
-                    <img class="pc-user-badge" src={myBadge} alt="" onerror={() => (badgeFailed = true)} />
-                  {/if}
-                  <span class="lv-tag">Lv {pc.level}</span>
-                </div>
-
-                <!-- Metadata & Learned Powers -->
-                <div class="pc-info">
-                  <div class="pc-title-row">
-                    {#if renamingId === pc._id}
-                      <form class="rename-form" onsubmit={(e) => commitRename(e, pc)}>
-                        <input
-                          type="text"
-                          class="off-input sm"
-                          maxlength="50"
-                          bind:value={renameValue}
-                          disabled={renaming}
-                        />
-                        <button type="submit" class="md-btn sm primary" disabled={renaming}>
-                          {renaming ? '…' : 'Save'}
-                        </button>
-                        <button type="button" class="md-btn sm" onclick={() => (renamingId = null)}>Cancel</button>
-                        {#if renameErr}<span class="rename-err">{renameErr}</span>{/if}
-                      </form>
+            {@const maxHits = pc.hitsMax ?? (Number(pc.level) + 1) * 1000}
+            {@const maxStore = pc.storeCapacity ?? (Number(pc.level) + 1) * 100}
+            {@const isDeleteConfirm = confirmDeleteId === pc._id}
+            {@const isRenameConfirm = confirmRenameId === pc._id}
+            {@const isScheduledDelete = Boolean(pc.deleteTime && pc.deleteTime > now)}
+            <article class="creep-row-card" class:collapsed={!expanded} class:no-powers={learned.length === 0}>
+              <!-- Official inline confirmation overlays -->
+              {#if isDeleteConfirm}
+                <div class="card-confirm">
+                  <div class="cc-text">
+                    <b>Do you really want to delete "{pc.name}"?</b>
+                    {#if expActive}
+                      <span>Experimentation mode active — instant deletion &amp; full GPL refund.</span>
                     {:else}
-                      <h3 class="pc-name">{pc.name}</h3>
-                      <span class="class-tag">{pc.className || 'operator'}</span>
-                    {/if}
-
-                    {#if spawned}
-                      {#if pc.room}
-                        <button
-                          type="button"
-                          class="status-pill spawned clickable"
-                          title="Jump to {pc.room}"
-                          onclick={() => jumpToRoom(pc.room!, pc.shard)}
-                        >
-                          Spawned · {pc.room}{#if pc.shard} ({pc.shard}){/if}
-                        </button>
-                      {:else}
-                        <span class="status-pill spawned">
-                          Spawned{#if pc.shard} · {pc.shard}{/if}
-                        </span>
-                      {/if}
-                      {#if pc.ticksToLive !== undefined}
-                        <span class="ttl-pill">TTL {fmtNum(pc.ticksToLive)}</span>
-                      {/if}
-                    {:else if pc.deleteTime}
-                      <span class="status-pill deleting">Deleting in {fmtCountdown(pc.deleteTime)}</span>
-                    {:else if pc.spawnCooldownTime && pc.spawnCooldownTime > now}
-                      <span class="status-pill cooldown">Cooldown · {fmtCountdown(pc.spawnCooldownTime)}</span>
-                    {:else}
-                      <span class="status-pill idle">Unspawned</span>
+                      <span>This starts a 24-hour deletion countdown before refunding {(pc.level || 0) + 1} GPL.</span>
                     {/if}
                   </div>
-
-                  <div class="pc-stats">
-                    <span>Level <b>{pc.level}</b> / 25</span>
-                    <span title="{pc.hits !== undefined ? fmtNum(pc.hits) + ' / ' : ''}{fmtNum(maxHits)}">
-                      Hits:
-                      <b>
-                        {#if pc.hits !== undefined}{fmtRound(pc.hits)} / {/if}{fmtRound(maxHits)}
-                      </b>
-                    </span>
-                    <span title="{fmtNum(usedStore)} / {fmtNum(maxStore)}">
-                      Carry: <b>{fmtRound(usedStore)} / {fmtRound(maxStore)}</b>
-                    </span>
-                    {#if pc.store?.ops}
-                      <span class="ops-chip">
-                        <b>{fmtNum(pc.store.ops)}</b>
-                        <ResourceBadge resource="ops" />
-                      </span>
-                    {/if}
-                  </div>
-
-                  <!-- Learned Powers Summary Strip -->
-                  {#if learned.length > 0}
-                    <div class="learned-strip">
-                      {#each learned as item (item.meta.id)}
-                        <div
-                          class="power-chip"
-                          title="{item.meta.name} (Lv {item.level}/5) — {item.meta.desc} [{powerSpecsLine(item.meta)}]"
-                        >
-                          {#if item.meta.icon}
-                            <img src={item.meta.icon} alt="" class="p-ico" />
-                          {:else}
-                            <svg class="p-ico" viewBox="0 0 32 32" aria-hidden="true">
-                              <circle cx="16" cy="16" r="11.5" fill="none" stroke="#cc3d3e" stroke-width="1.4" stroke-dasharray="56 16" />
-                              <path d="M16 9l2.2 2.2 3-.6.6 3L24 16l-2.2 2.2-.6 3-3-.6L16 23l-2.2-2.2-3 .6-.6-3L8 16l2.2-2.2.6-3 3 .6z" fill="#cc3d3e" />
-                              <circle cx="16" cy="16" r="3.2" fill="#f4e383" />
-                            </svg>
-                          {/if}
-                          <span class="p-chip-name">{item.meta.name}</span>
-                          <span class="p-chip-lv">{item.level}</span>
-                        </div>
-                      {/each}
-                    </div>
-                  {:else}
-                    <div class="no-powers">No powers learned yet — click "Powers / Upgrade" to assign levels.</div>
-                  {/if}
-                </div>
-
-                <!-- Right Actions -->
-                <div class="pc-actions">
-                  <button
-                    type="button"
-                    class="md-btn"
-                    class:primary={isExpanded || (freeLevels > 0 && pc.level < 25)}
-                    onclick={() => toggleExpand(pc)}
-                  >
-                    {isExpanded ? 'Hide Tree' : freeLevels > 0 && pc.level < 25 ? 'Upgrade' : 'Powers'}
-                  </button>
-
-                  {#if !spawned}
+                  <div class="ic-btns">
                     <button
                       type="button"
-                      class="md-btn"
-                      disabled={Boolean(pc.deleteTime)}
-                      onclick={() => startRename(pc)}
+                      class="btn-primary-sm"
+                      disabled={deletingId === pc._id}
+                      onclick={() => executeDelete(pc)}
                     >
-                      Rename
+                      {deletingId === pc._id ? '…' : 'Yes'}
                     </button>
-                    {#if pc.deleteTime}
-                      <button type="button" class="md-btn warn" onclick={() => cancelDelete(pc)}>
-                        Cancel Delete
+                    <button type="button" class="btn-ghost-sm" onclick={() => (confirmDeleteId = null)}>No</button>
+                  </div>
+                </div>
+              {:else if isRenameConfirm}
+                <div class="card-confirm">
+                  <div class="cc-text">
+                    <b>Do you really want to rename "{pc.name}" to "{pendingRenameValue}"?</b>
+                  </div>
+                  <div class="ic-btns">
+                    <button type="button" class="btn-primary-sm" disabled={renamingBusy} onclick={() => executeRename(pc)}>
+                      {renamingBusy ? '…' : 'Yes'}
+                    </button>
+                    <button type="button" class="btn-ghost-sm" onclick={() => (confirmRenameId = null)}>No</button>
+                  </div>
+                </div>
+              {:else if isScheduledDelete}
+                <div class="card-confirm cancel-del">
+                  <div class="cc-text">
+                    <span>This creep will be deleted soon</span>
+                    <b class="del-timer">{fmtCountdown(pc.deleteTime!)}</b>
+                  </div>
+                  <button type="button" class="text-link primary-link" onclick={() => cancelDelete(pc)}>
+                    Cancel deletion
+                  </button>
+                </div>
+              {/if}
+
+              <!-- Top Row (app-power-creep) -->
+              <div class="creep-top">
+                <div class="ct-left">
+                  <div class="ct-icon">{@render operatorSvg(pc.level || 0, false)}</div>
+
+                  {#if renamingId === pc._id}
+                    <form class="inline-rename-form" onsubmit={(e) => requestConfirmRename(pc, e)}>
+                      <input
+                        type="text"
+                        class="inline-name-input"
+                        maxlength="50"
+                        bind:value={renameValue}
+                        onblur={() => requestConfirmRename(pc)}
+                      />
+                    </form>
+                  {:else}
+                    <h6 class="ct-name">{pc.name}</h6>
+                  {/if}
+
+                  {#if !spawned && !pc.deleteTime}
+                    <button
+                      type="button"
+                      class="ico-edit"
+                      title="Rename creep"
+                      onclick={() => startInlineRename(pc)}
+                    >
+                      ✎
+                    </button>
+                  {/if}
+
+                  <div class="ct-status">
+                    {#if spawned && pc.room}
+                      <span>in</span>
+                      <button type="button" class="text-link primary-link" onclick={() => jumpToRoom(pc.room!, pc.shard)}>
+                        {pc.room}
                       </button>
+                      {#if pc.shard}<span>| {pc.shard}</span>{/if}
+                    {:else if spawned}
+                      <span>spawned{#if pc.shard} | {pc.shard}{/if}</span>
+                    {:else if pc.spawnCooldownTime && pc.spawnCooldownTime > now}
+                      <span>cannot be spawned: <b>({fmtCountdown(pc.spawnCooldownTime)} left)</b></span>
                     {:else}
+                      <span>not spawned</span>
+                    {/if}
+                  </div>
+                </div>
+
+                <div class="ct-right">
+                  <span class="creep-char" title="Hits">♥ {fmtNum(maxHits)}</span>
+                  <span class="creep-char" title="Carry">⬡ {fmtNum(maxStore)}</span>
+
+                  <div class="ct-actions">
+                    <button type="button" class="btn-upgrade-pill" onclick={() => openUpgradeTool(pc)}>
+                      Upgrade
+                    </button>
+                    {#if !spawned && !pc.deleteTime}
                       <button
                         type="button"
-                        class="md-btn danger-ghost"
+                        class="ico-remove"
+                        title="Delete creep"
                         onclick={() => {
-                          deleteErr = '';
-                          deleteTarget = pc;
+                          confirmRenameId = null;
+                          confirmDeleteId = pc._id;
                         }}
                       >
-                        Delete
+                        ✕
                       </button>
                     {/if}
-                  {/if}
+                  </div>
                 </div>
               </div>
 
-              <!-- Expandable Official Operator Power Upgrade Tree -->
-              {#if isExpanded}
-                <div class="upgrade-tree">
-                  <div class="tree-banner">
-                    <div class="tree-banner-left">
-                      <span class="tree-title">Operator Power Tree</span>
-                      <span class="tree-meta">
-                        Level: <b>{pc.level}</b>
-                        {#if draftAdded > 0}
-                          → <b class="teal">{draftLevel}</b>
-                        {/if}
-                        / 25 · Free levels:
-                        <b class:teal={freeLevels - draftAdded > 0}>{freeLevels - draftAdded}</b>
-                      </span>
-                    </div>
-                    <div class="tree-banner-actions">
-                      {#if draftAdded > 0}
-                        <button type="button" class="md-btn sm" onclick={() => initDraft(pc)} disabled={upgrading}>
-                          Reset Draft
-                        </button>
-                        <button
-                          type="button"
-                          class="md-btn sm primary"
-                          onclick={() => commitUpgrade(pc)}
-                          disabled={upgrading}
-                        >
-                          {upgrading ? 'Upgrading…' : `Apply Upgrade (+${draftAdded} lv)`}
-                        </button>
-                      {/if}
-                    </div>
-                  </div>
-
-                  {#if upgradeErr}
-                    <div class="inline-err" style="margin-bottom: 10px">{upgradeErr}</div>
-                  {/if}
-
-                  {#each TIER_GROUPS as grp (grp.tier)}
-                    <div class="tier-group">
-                      <div class="tier-head">{grp.title}</div>
-                      <div class="powers-grid">
-                        {#each grp.powers as p (p.id)}
-                          {@const baseLvl = Number(pc.powers?.[String(p.id)]?.level) || 0}
-                          {@const curLvl = draftPowers[p.id] || 0}
-                          {@const inc = canIncrement(pc, p)}
-                          {@const dec = canDecrement(pc, p)}
-                          <div class="power-row" class:learned={curLvl > 0} class:pending={curLvl > baseLvl}>
-                            <div class="pr-top">
-                              <div class="pr-icon-wrap">
-                                {#if p.icon}
-                                  <img src={p.icon} alt="" class="pr-icon" />
-                                {:else}
-                                  <svg class="pr-icon" viewBox="0 0 32 32" aria-hidden="true">
-                                    <circle cx="16" cy="16" r="11.5" fill="none" stroke="#cc3d3e" stroke-width="1.4" stroke-dasharray="56 16" />
-                                    <path d="M16 9l2.2 2.2 3-.6.6 3L24 16l-2.2 2.2-.6 3-3-.6L16 23l-2.2-2.2-3 .6-.6-3L8 16l2.2-2.2.6-3 3 .6z" fill="#cc3d3e" />
-                                    <circle cx="16" cy="16" r="3.2" fill="#f4e383" />
-                                  </svg>
-                                {/if}
-                              </div>
-                              <div class="pr-meta">
-                                <div class="pr-name-row">
-                                  <span class="pr-name">{p.name}</span>
-                                  <span class="pr-lv" class:has={curLvl > 0} class:draft={curLvl > baseLvl}>
-                                    Lv {curLvl}/5
-                                  </span>
-                                </div>
-                                <div class="pr-desc">{p.desc}</div>
-                                <div class="pr-specs">{powerSpecsLine(p)}</div>
-                              </div>
-                            </div>
-
-                            <div class="pr-bottom">
-                              <div class="pips">
-                                {#each [1, 2, 3, 4, 5] as lvl, idx}
-                                  {@const req = p.levels[idx]}
-                                  {@const committed = lvl <= baseLvl}
-                                  {@const drafted = lvl > baseLvl && lvl <= curLvl}
-                                  <button
-                                    type="button"
-                                    class="pip"
-                                    class:committed
-                                    class:drafted
-                                    title="Lv {lvl} (Req PC Lv {req}) · {fmtPowerEffect(p, idx)} {p.effectLabel}"
-                                    onclick={() => setPowerTarget(pc, p, lvl)}
-                                  >
-                                    <span class="pip-val">{fmtPowerEffect(p, idx)}</span>
-                                    <span class="pip-req">L{req}</span>
-                                  </button>
-                                {/each}
-                              </div>
-
-                              <div class="step-btns">
-                                <button
-                                  type="button"
-                                  class="step-btn"
-                                  disabled={!dec.ok || upgrading}
-                                  title={dec.reason}
-                                  onclick={() => stepPower(pc, p, -1)}
-                                >
-                                  −
-                                </button>
-                                <button
-                                  type="button"
-                                  class="step-btn plus"
-                                  disabled={!inc.ok || upgrading}
-                                  title={inc.reason}
-                                  onclick={() => stepPower(pc, p, 1)}
-                                >
-                                  +
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        {/each}
-                      </div>
-                    </div>
+              <!-- Bottom Row: Learned Powers Strip (._powers) -->
+              {#if learned.length > 0}
+                <div class="creep-powers-row" class:compact={!expanded}>
+                  {#each learned as item (item.meta.id)}
+                    {@render powerTile(item.meta, item.level, true, false, `list:${pc._id}:${item.meta.id}`, !expanded)}
                   {/each}
                 </div>
               {/if}
             </article>
           {/each}
         </div>
-      {/if}
-    </div>
-  </section>
-</div>
-
-<!-- Delete Power Creep Confirmation Modal -->
-{#if deleteTarget}
-  <div class="modal-backdrop" role="presentation" onclick={() => !deleting && (deleteTarget = null)}>
-    <div
-      class="modal"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Delete Power Creep"
-      tabindex="-1"
-      onclick={(e) => e.stopPropagation()}
-      onkeydown={(e) => e.key === 'Escape' && !deleting && (deleteTarget = null)}
-    >
-      <h3>Delete Power Creep "{deleteTarget.name}"?</h3>
-      <p>
-        {#if expActive}
-          Power Experimentation mode is active — this Power Creep will be deleted <b>immediately</b> and all
-          <b>{(deleteTarget.level || 0) + 1}</b> Power Levels will be refunded.
-        {:else}
-          This will start a <b>24-hour</b> deletion countdown (you can cancel anytime before it completes). Once
-          deleted, all <b>{(deleteTarget.level || 0) + 1}</b> Power Levels are refunded to your GPL pool.
-        {/if}
-      </p>
-      {#if deleteErr}
-        <div class="inline-err" style="margin-bottom: 10px">{deleteErr}</div>
-      {/if}
-      <div class="modal-actions">
-        <button type="button" class="md-btn" disabled={deleting} onclick={() => (deleteTarget = null)}>Cancel</button>
-        <button type="button" class="md-btn danger" disabled={deleting} onclick={confirmDelete}>
-          {deleting ? 'Deleting…' : expActive ? 'Delete Immediately' : 'Schedule Deletion (24h)'}
-        </button>
-      </div>
-    </div>
+      </section>
+    {/if}
   </div>
-{/if}
+</div>
 
 <!-- Experimentation Confirmation Modal -->
 {#if expConfirmOpen}
   <div class="modal-backdrop" role="presentation" onclick={() => !expStarting && (expConfirmOpen = false)}>
     <div
-      class="modal"
+      class="modal-box"
       role="dialog"
       aria-modal="true"
       aria-label="Activate Power Experimentation"
@@ -883,18 +1045,16 @@
       onclick={(e) => e.stopPropagation()}
       onkeydown={(e) => e.key === 'Escape' && !expStarting && (expConfirmOpen = false)}
     >
-      <h3>Activate Power Experimentation Mode?</h3>
+      <h3>Activate Power Experimentation Period?</h3>
       <p>
-        This consumes <b>1</b> Power Experimentation credit ({expCredits} remaining) and enables <b>instant</b> Power
-        Creep deletion with immediate GPL level refunds for the next <b>24 hours</b>.
+        This uses <b>1</b> experimentation credit ({expCredits} remaining) and enables <b>instant</b> Power Creep deletion
+        with immediate GPL refunds for the next <b>24 hours</b>.
       </p>
-      {#if expErr}
-        <div class="inline-err" style="margin-bottom: 10px">{expErr}</div>
-      {/if}
-      <div class="modal-actions">
-        <button type="button" class="md-btn" disabled={expStarting} onclick={() => (expConfirmOpen = false)}>Cancel</button>
-        <button type="button" class="md-btn primary" disabled={expStarting} onclick={activateExperimentation}>
-          {expStarting ? 'Activating…' : 'Activate 24h Mode'}
+      {#if expErr}<div class="tool-err">{expErr}</div>{/if}
+      <div class="modal-btns">
+        <button type="button" class="btn-ghost-sm" disabled={expStarting} onclick={() => (expConfirmOpen = false)}>Cancel</button>
+        <button type="button" class="btn-primary-sm" disabled={expStarting} onclick={activateExperimentation}>
+          {expStarting ? 'Activating…' : 'Activate'}
         </button>
       </div>
     </div>
@@ -902,782 +1062,1007 @@
 {/if}
 
 <style>
-  .page-scroll {
+  /* Exact official app-power-base background & dark sci-fi palette */
+  .power-base {
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding-bottom: 48px;
+    background: #18191d url('/powers/bg2.png') top center / cover no-repeat;
+    color: #c8c8c8;
+    font-family: Roboto, 'Open Sans', sans-serif;
   }
-  .power-creeps {
-    width: 100%;
-    color: #ccc;
-    font-family: Roboto, sans-serif;
-  }
-
-  /* Jumbotron GPL Ring */
-  .jumbo-gpl {
-    position: relative;
-    width: 56px;
-    height: 56px;
-    border-radius: 50%;
-    background: #252525;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
-  }
-  .jumbo-gpl svg {
-    position: absolute;
-    inset: 0;
-    width: 56px;
-    height: 56px;
-    transform: rotate(-90deg);
-  }
-  .ring-track {
-    fill: none;
-    stroke: #3a3a3a;
-    stroke-width: 4.5;
-  }
-  .ring-fill {
-    fill: none;
-    stroke: #c54444;
-    stroke-width: 4.5;
-    stroke-linecap: round;
-    transition: stroke-dashoffset 0.35s ease;
-  }
-  .ring-text {
-    position: absolute;
-    inset: 0;
+  .power-shell {
+    width: 900px;
+    max-width: 100%;
+    margin: 0 auto;
+    padding: 36px 20px 64px;
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
-    line-height: 1;
   }
-  .ring-num {
-    font-size: 18px;
-    font-weight: 700;
-    color: #ff9a9a;
+
+  /* Centered official headers */
+  .power-header {
+    text-align: center;
+    margin: 4px 0 26px;
   }
-  .ring-lbl {
-    font-size: 9px;
-    color: #aaa;
-    margin-top: 2px;
+  .power-header h2 {
+    margin: 4px 0 0;
+    font-size: 28px;
+    font-weight: 300;
+    color: #fff;
     letter-spacing: 0.4px;
   }
-
-  .pc-body {
-    max-width: 960px;
-    margin: 20px auto 0 auto;
-    padding: 0 24px;
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-  }
-  .pc-block {
-    background: #222;
-    box-shadow: 0 2px 2px rgba(0, 0, 0, 0.25);
-    padding: 16px 18px;
-  }
-
-  /* Summary Strip */
-  .summary-grid {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 14px;
-  }
-  @media (max-width: 780px) {
-    .summary-grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-  }
-  .sum-cell {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    padding-right: 10px;
-    border-right: 1px solid #303030;
-  }
-  .sum-cell:last-child {
-    border-right: none;
-    padding-right: 0;
-  }
-  .sum-lbl {
-    font-size: 11px;
+  .power-header h2.upper {
     text-transform: uppercase;
-    letter-spacing: 0.4px;
-    color: #888;
-  }
-  .sum-val {
     font-size: 20px;
-    font-weight: 600;
-    color: #eee;
-    font-variant-numeric: tabular-nums;
-  }
-  .sum-val.crimson {
-    color: #ff9a9a;
-  }
-  .sum-val.teal {
-    color: #a7ffeb;
-  }
-  .sum-val.amber {
-    color: #ffd180;
-  }
-  .sum-val.muted {
-    color: #777;
-  }
-  .sum-sub {
-    font-size: 11px;
-    color: #888;
-  }
-
-  /* Create Drawer */
-  .create-card {
-    border-left: 3px solid #c54444;
-  }
-  .create-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    margin-bottom: 12px;
-    flex-wrap: wrap;
-  }
-  .create-head h2 {
-    margin: 0;
-    font-size: 17px;
-    font-weight: 400;
-    color: #ffd180;
-  }
-  .cost-pill {
-    font-size: 12px;
-    padding: 3px 9px;
-    border-radius: 2px;
-    background: rgba(77, 182, 172, 0.14);
-    color: #a7ffeb;
-  }
-  .cost-pill.insufficient {
-    background: rgba(197, 68, 68, 0.18);
-    color: #ff9a9a;
-  }
-  .create-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    flex-wrap: wrap;
-  }
-  .class-preview {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-width: 0;
-  }
-  .class-name {
-    font-size: 15px;
     font-weight: 500;
-    color: #eee;
+    letter-spacing: 1px;
   }
-  .class-desc {
-    font-size: 12px;
-    color: #999;
-    margin-top: 2px;
-  }
-  .create-inputs {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-
-  /* Operator Silhouette Avatar + Composited User Badge */
-  .pc-avatar {
-    position: relative;
-    width: 66px;
-    height: 66px;
-    border-radius: 4px;
-    background: radial-gradient(circle at 50% 56%, rgba(197, 68, 68, 0.22), #181818 72%);
-    border: 1px solid rgba(197, 68, 68, 0.35);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-  }
-  .pc-avatar.sm {
-    width: 52px;
-    height: 52px;
-  }
-  .pc-sil {
-    width: 86%;
-    height: 86%;
-    object-fit: contain;
-    /* Tint white operator wings to official crimson #cc3d3e */
-    filter: sepia(1) hue-rotate(-50deg) saturate(4.5) brightness(0.82);
-  }
-  .pc-user-badge {
-    position: absolute;
-    width: 36%;
-    height: 36%;
-    top: 58.5%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    border-radius: 50%;
-    box-shadow: 0 0 0 1.5px #1d1d1d;
-    pointer-events: none;
-  }
-  .lv-tag {
-    position: absolute;
-    bottom: -6px;
-    right: -6px;
-    background: #c54444;
-    color: #fff;
-    font-size: 10px;
-    font-weight: 700;
-    padding: 1px 5px;
-    border-radius: 2px;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
-  }
-
-  /* Power Creep Cards */
-  .pc-list {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-  .pc-card {
-    border: 1px solid #2e2e2e;
-    transition: border-color 0.15s;
-  }
-  .pc-card.expanded {
-    border-color: rgba(197, 68, 68, 0.55);
-  }
-  .pc-card.deleting {
-    border-color: rgba(229, 115, 115, 0.5);
-  }
-  .pc-main {
-    display: flex;
-    align-items: flex-start;
-    gap: 16px;
-  }
-  .pc-info {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 7px;
-  }
-  .pc-title-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .pc-name {
-    margin: 0;
-    font-size: 17px;
-    font-weight: 500;
-    color: #fff;
-  }
-  .class-tag {
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.4px;
-    color: #ff9a9a;
-    background: rgba(197, 68, 68, 0.16);
-    border: 1px solid rgba(197, 68, 68, 0.32);
-    padding: 1px 6px;
-    border-radius: 2px;
-  }
-  .status-pill {
-    font-size: 11px;
-    padding: 2px 7px;
-    border-radius: 2px;
-    border: none;
-    font-family: inherit;
-  }
-  .status-pill.spawned {
-    background: rgba(77, 182, 172, 0.16);
-    color: #a7ffeb;
-  }
-  .status-pill.spawned.clickable {
-    cursor: pointer;
-  }
-  .status-pill.spawned.clickable:hover {
-    background: rgba(77, 182, 172, 0.28);
-    text-decoration: underline;
-  }
-  .status-pill.deleting {
-    background: rgba(229, 115, 115, 0.2);
-    color: #ff8a80;
-  }
-  .status-pill.cooldown {
-    background: rgba(255, 183, 77, 0.16);
-    color: #ffd180;
-  }
-  .status-pill.idle {
-    background: #2d2d2d;
-    color: #999;
-  }
-  .ttl-pill {
-    font-size: 11px;
-    color: #999;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .pc-stats {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    flex-wrap: wrap;
-    font-size: 12px;
-    color: #999;
-    font-variant-numeric: tabular-nums;
-  }
-  .pc-stats b {
-    color: #ddd;
-    font-weight: 500;
-  }
-  .ops-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-  }
-
-  .learned-strip {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 2px;
-  }
-  .power-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 2px 7px 2px 4px;
-    background: #2b2b2b;
-    border: 1px solid #3a3a3a;
-    border-radius: 3px;
-    font-size: 11px;
-    color: #ddd;
-  }
-  .p-ico {
-    width: 18px;
-    height: 18px;
-    display: block;
-    flex-shrink: 0;
-  }
-  .p-chip-name {
-    white-space: nowrap;
-  }
-  .p-chip-lv {
-    background: rgba(197, 68, 68, 0.28);
-    color: #ff9a9a;
-    font-weight: 700;
-    font-size: 10px;
-    padding: 0 4px;
-    border-radius: 2px;
-  }
-  .no-powers {
-    font-size: 12px;
-    color: #777;
-    font-style: italic;
-  }
-
-  .pc-actions {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    flex-shrink: 0;
-    min-width: 104px;
-  }
-
-  .rename-form {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-  .rename-err {
-    font-size: 11px;
-    color: #ff8a80;
-  }
-
-  /* Power Upgrade Tree */
-  .upgrade-tree {
-    margin-top: 16px;
-    padding-top: 14px;
-    border-top: 1px solid #333;
-  }
-  .tree-banner {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    flex-wrap: wrap;
-    background: #1b1b1b;
-    border: 1px solid #333;
-    padding: 10px 14px;
-    margin-bottom: 14px;
-  }
-  .tree-banner-left {
-    display: flex;
-    align-items: baseline;
-    gap: 14px;
-    flex-wrap: wrap;
-  }
-  .tree-title {
-    font-size: 14px;
-    font-weight: 500;
-    color: #ffd180;
-  }
-  .tree-meta {
-    font-size: 12px;
-    color: #aaa;
-    font-variant-numeric: tabular-nums;
-  }
-  .tree-meta b {
-    color: #eee;
-  }
-  .tree-meta .teal {
-    color: #a7ffeb;
-  }
-  .tree-banner-actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .tier-group {
-    margin-bottom: 14px;
-  }
-  .tier-group:last-child {
-    margin-bottom: 0;
-  }
-  .tier-head {
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    color: #888;
-    margin-bottom: 8px;
-    padding-bottom: 4px;
-    border-bottom: 1px solid #2e2e2e;
-  }
-  .powers-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-  }
-  @media (max-width: 780px) {
-    .powers-grid {
-      grid-template-columns: 1fr;
-    }
-  }
-  .power-row {
-    background: #1c1c1c;
-    border: 1px solid #2d2d2d;
-    padding: 9px 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .power-row.learned {
-    background: #252020;
-    border-color: rgba(197, 68, 68, 0.36);
-  }
-  .power-row.pending {
-    border-color: rgba(77, 182, 172, 0.6);
-  }
-  .pr-top {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-  }
-  .pr-icon-wrap {
-    width: 34px;
-    height: 34px;
-    border-radius: 50%;
-    background: #141414;
-    border: 1px solid #333;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-  }
-  .pr-icon {
-    width: 26px;
-    height: 26px;
-    display: block;
-  }
-  .pr-meta {
-    flex: 1;
-    min-width: 0;
-  }
-  .pr-name-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-  }
-  .pr-name {
-    font-size: 13px;
-    font-weight: 500;
-    color: #eee;
-  }
-  .pr-lv {
-    font-size: 11px;
-    color: #666;
-    font-variant-numeric: tabular-nums;
-  }
-  .pr-lv.has {
-    color: #ff9a9a;
-    font-weight: 600;
-  }
-  .pr-lv.draft {
-    color: #a7ffeb;
-  }
-  .pr-desc {
-    font-size: 11px;
-    color: #999;
-    margin-top: 2px;
-    line-height: 1.35;
-  }
-  .pr-specs {
-    font-size: 10px;
-    color: #777;
-    margin-top: 2px;
-  }
-
-  .pr-bottom {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .pips {
-    flex: 1;
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 4px;
-  }
-  .pip {
-    background: #262626;
-    border: 1px solid #343434;
-    border-radius: 2px;
-    padding: 3px 2px;
-    cursor: pointer;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    line-height: 1.15;
-    transition: border-color 0.12s, background 0.12s;
-  }
-  .pip:hover {
-    border-color: #666;
-  }
-  .pip.committed {
-    background: rgba(197, 68, 68, 0.25);
-    border-color: #c54444;
-  }
-  .pip.drafted {
-    background: rgba(77, 182, 172, 0.22);
-    border-color: #4db6ac;
-  }
-  .pip-val {
-    font-size: 10px;
-    font-weight: 600;
-    color: #ccc;
-    font-variant-numeric: tabular-nums;
-  }
-  .pip.committed .pip-val {
-    color: #ffd180;
-  }
-  .pip.drafted .pip-val {
-    color: #a7ffeb;
-  }
-  .pip-req {
-    font-size: 9px;
-    color: #6e6e6e;
-  }
-
-  .step-btns {
-    display: flex;
-    gap: 4px;
-    flex-shrink: 0;
-  }
-  .step-btn {
-    width: 24px;
-    height: 24px;
-    border: 1px solid #444;
-    border-radius: 2px;
-    background: #2b2b2b;
-    color: #ddd;
-    font-size: 14px;
-    line-height: 1;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .step-btn.plus:not(:disabled) {
-    border-color: #4db6ac;
-    color: #a7ffeb;
-  }
-  .step-btn:hover:not(:disabled) {
-    background: #3a3a3a;
-  }
-  .step-btn:disabled {
-    opacity: 0.3;
-    cursor: not-allowed;
-  }
-
-  /* Official Inputs & Buttons */
-  .off-input {
-    height: 32px;
-    min-width: 210px;
-    background: #181818;
-    border: 1px solid #444;
-    border-radius: 2px;
-    padding: 0 10px;
-    color: #eee;
-    font-size: 13px;
-  }
-  .off-input.sm {
-    height: 28px;
-    min-width: 150px;
-    font-size: 12px;
-  }
-  .off-input:focus {
-    outline: none;
-    border-color: #3f51b5;
-  }
-  .md-btn {
-    padding: 7px 14px;
-    border: 1px solid #444;
-    border-radius: 2px;
-    background: #2f2f2f;
-    color: #ddd;
-    font-size: 12px;
-    font-weight: 500;
-    text-transform: uppercase;
-    letter-spacing: 0.4px;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .md-btn.sm {
-    padding: 4px 10px;
-    font-size: 11px;
-  }
-  .md-btn:hover:not(:disabled) {
-    background: #3b3b3b;
-  }
-  .md-btn:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-  }
-  .md-btn.primary {
-    background: #3f51b5;
-    border-color: #3f51b5;
-    color: #fff;
-  }
-  .md-btn.primary:hover:not(:disabled) {
-    background: #4e61cc;
-  }
-  .md-btn.warn {
-    border-color: rgba(255, 183, 77, 0.5);
-    color: #ffd180;
-    background: rgba(255, 183, 77, 0.1);
-  }
-  .md-btn.danger-ghost {
-    border-color: rgba(197, 68, 68, 0.45);
-    color: #ff9a9a;
-    background: transparent;
-  }
-  .md-btn.danger-ghost:hover:not(:disabled) {
-    background: rgba(197, 68, 68, 0.16);
-  }
-  .md-btn.danger {
-    background: #b71c1c;
-    border-color: #b71c1c;
-    color: #fff;
-  }
-  .md-btn.danger:hover:not(:disabled) {
-    background: #d32f2f;
-  }
-  .link-inline {
+  .back-link {
     background: none;
     border: none;
     padding: 0;
-    color: #428bca;
-    font: inherit;
+    color: #6c82ff;
+    opacity: 0.6;
+    font-size: 13px;
     cursor: pointer;
   }
-  .link-inline:hover {
+  .back-link:hover {
+    opacity: 1;
     text-decoration: underline;
-    color: #6ab0f3;
   }
 
-  .inline-note {
-    margin-top: 10px;
-    font-size: 12px;
-    color: #999;
+  /* Official floating dark pill toolbar (app-power-level-tool) */
+  .creeps-list-section,
+  .creep-tool-section,
+  .create-type-section {
+    width: 100%;
+    position: relative;
   }
-  .inline-err {
+  .level-tool-pill {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 40px;
+    width: 100%;
+    padding: 6px 18px;
+    margin-bottom: 10px;
+    border-radius: 25px;
+    background-color: #1d2027;
+    box-shadow: 0 3px 5px -3px rgba(0, 0, 0, 0.5);
+    opacity: 0.96;
+    font-size: 12px;
+    flex-wrap: wrap;
+  }
+  .lt-left,
+  .lt-right,
+  .lt-actions-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .lt-sep {
+    display: inline-block;
+    width: 1px;
+    height: 14px;
+    background-color: rgba(174, 176, 190, 0.12);
+  }
+  .lt-gpl {
+    margin: 0;
+    color: rgba(234, 237, 255, 0.5);
+  }
+  .lt-gpl b {
+    margin: 0 3px;
+    color: #fff;
+    font-weight: 600;
+  }
+  .lt-gpl b.warn {
+    color: #ec3a3c;
+  }
+  .lt-gpl span {
+    margin-left: 3px;
+    font-size: 11px;
+  }
+  .lt-exp {
+    color: rgba(234, 237, 255, 0.5);
+  }
+  .white {
+    color: #fff;
+  }
+  .text-link {
+    background: none;
+    border: none;
+    padding: 0;
+    color: #6c82ff;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .text-link:hover:not(:disabled) {
+    color: #8fa1ff;
+    text-decoration: underline;
+  }
+  .text-link:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  .primary-link {
+    font-weight: 500;
+  }
+  .ico-refresh,
+  .ico-undo {
+    background: none;
+    border: none;
+    color: #5973ff;
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0.72;
+    padding: 2px 4px;
+  }
+  .ico-refresh:hover,
+  .ico-undo:hover:not(:disabled) {
+    opacity: 1;
+  }
+  .ico-undo:disabled {
+    opacity: 0.25;
+    cursor: not-allowed;
+  }
+  .ico-refresh.spinning {
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin {
+    to { transform: rotate(360deg); }
+  }
+  .toggle-exp-btn {
+    background: none;
+    border: 1px solid rgba(174, 176, 190, 0.16);
+    border-radius: 10px;
+    padding: 2px 10px;
+    color: rgba(234, 237, 255, 0.65);
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .toggle-exp-btn:hover {
+    color: #fff;
+    border-color: rgba(108, 130, 255, 0.5);
+  }
+  .btn-save {
+    height: 26px;
+    padding: 0 18px;
+    border: none;
+    border-radius: 13px;
+    background: #5973ff;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .btn-save:hover:not(:disabled) {
+    background: #6c82ff;
+    box-shadow: 0 0 14px rgba(89, 115, 255, 0.45);
+  }
+  .btn-save:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  /* Official Class Vector Silhouettes */
+  .cls-svg {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #cc3d3e;
+  }
+  .cls-svg svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+    fill: currentColor;
+  }
+  .cls-svg .core-ring {
+    fill: #1b1d24;
+    stroke: currentColor;
+    stroke-width: 1.5;
+  }
+  .cls-svg .lvl-txt {
+    fill: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    font-family: Roboto, sans-serif;
+  }
+  .cls-badge {
+    position: absolute;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    top: 52%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+
+  /* Empty State (--nocreeps) */
+  .nocreeps-section {
+    position: relative;
+    width: 100%;
+    text-align: center;
+    padding-top: 20px;
+  }
+  .top-back {
+    display: inline-block;
+    margin-bottom: 18px;
+  }
+  .nocreeps-trio {
+    position: relative;
+    height: 220px;
+    width: 280px;
+    margin: 0 auto 12px;
+  }
+  .trio-op,
+  .trio-cm,
+  .trio-ex {
+    position: absolute;
+    opacity: 0.48;
+    filter: grayscale(100%);
+  }
+  .trio-ex {
+    width: 68px;
+    top: 0;
+    left: calc(50% - 34px);
+  }
+  .trio-op {
+    width: 78px;
+    top: 122px;
+    left: 20px;
+    transform: rotate(-135deg);
+  }
+  .trio-cm {
+    width: 92px;
+    top: 120px;
+    right: 16px;
+    transform: rotate(135deg);
+  }
+  .nocreeps-section h1 {
+    margin: 0;
+    font-size: 32px;
+    font-weight: 300;
+    color: #fff;
+  }
+  .nocreeps-p {
+    margin: 12px 0 0;
+    color: rgba(174, 176, 190, 0.8);
+    font-size: 14px;
+    line-height: 1.65;
+  }
+  .gpl-stat {
+    display: inline-block;
+    margin-top: 6px;
+    font-size: 12px;
+    color: rgba(174, 176, 190, 0.6);
+  }
+  .gpl-stat b {
+    color: #fff;
+  }
+  .nocreeps-cta {
+    margin: 26px 0;
+  }
+  .btn-create-hero {
+    height: 38px;
+    width: 152px;
+    border: none;
+    border-radius: 2px;
+    background: linear-gradient(186.7deg, #542fbf 0%, #2957d3 100%);
+    box-shadow: 0 0 20px 0 rgba(89, 115, 255, 0.2);
+    color: #fff;
+    font-size: 15px;
+    font-weight: 500;
+    letter-spacing: 0.38px;
+    cursor: pointer;
+    transition: box-shadow 0.2s;
+  }
+  .btn-create-hero:hover {
+    box-shadow: 0 0 24px 0 rgba(74, 95, 210, 0.7);
+  }
+
+  /* Create Class Selection (app-power-creep-types) */
+  .create-form-box {
+    max-width: 640px;
+    margin: 12px auto 0;
+    text-align: center;
+  }
+  .name-field-wrap {
+    margin-bottom: 24px;
+  }
+  .creep-name-input {
+    width: 240px;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.28);
+    padding: 8px 6px;
+    text-align: center;
+    color: #fff;
+    font-size: 16px;
+    transition: border-color 0.15s;
+  }
+  .creep-name-input:focus {
+    outline: none;
+    border-bottom-color: #ec3a3c;
+  }
+  .creep-name-input::placeholder {
+    color: rgba(255, 255, 255, 0.32);
+  }
+  .field-err {
     margin-top: 8px;
     font-size: 12px;
-    color: #ff8a80;
+    color: #ec3a3c;
   }
-  .state-box {
+  .class-fieldset {
+    border: none;
+    padding: 10px 0;
+    margin: 0;
+  }
+  .class-fieldset legend {
+    width: 100%;
     text-align: center;
-    padding: 36px 20px;
-    color: #888;
     font-size: 13px;
+    color: rgba(255, 255, 255, 0.6);
+    margin-bottom: 14px;
   }
-  .state-box.err {
-    color: #ff8a80;
+  .class-fieldset.dimmed legend {
+    opacity: 0.35;
   }
-  .empty-title {
-    font-size: 16px;
-    color: #eee;
-    margin-bottom: 6px;
+  .class-cards {
+    display: flex;
+    justify-content: center;
+    gap: 16px;
+    flex-wrap: wrap;
   }
-  .empty-sub {
-    max-width: 480px;
-    margin: 0 auto;
+  /* Exact official 180x85 crimson-outlined class selection buttons */
+  .btn-creep {
+    width: 180px;
+    height: 85px;
+    border-radius: 5px;
+    border: 1px solid rgba(236, 58, 60, 0.35);
+    background: transparent;
+    color: #ec3a3c;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 1px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+  }
+  .btn-creep:hover:not(:disabled) {
+    background: rgba(236, 58, 60, 0.09);
+    border-color: rgba(236, 58, 60, 0.7);
+  }
+  .btn-creep:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+  }
+  .btn-operator .cls-svg { width: 29px; height: 31px; }
+  .btn-commander .cls-svg { width: 35px; height: 36px; }
+  .btn-executor .cls-svg { width: 24px; height: 26px; }
+  .class-hints {
+    margin: 22px auto 0;
+    max-width: 500px;
+    min-height: 44px;
+    font-size: 13px;
+    color: rgba(200, 200, 200, 0.65);
     line-height: 1.5;
   }
+  .class-hints p {
+    margin: 0;
+  }
 
-  /* Modal */
-  .modal-backdrop {
-    position: fixed;
+  /* Creep Cards List (._creep) */
+  .creeps-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .creep-row-card {
+    position: relative;
+    width: 100%;
+    border-radius: 3px;
+    background-color: rgba(29, 32, 39, 0.96);
+    box-shadow: 0 3px 5px -3px rgba(0, 0, 0, 0.5);
+  }
+  .creep-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 18px;
+  }
+  .ct-left,
+  .ct-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .ct-icon {
+    width: 30px;
+    height: 32px;
+    flex-shrink: 0;
+  }
+  .ct-name {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 500;
+    color: #d8d8d8;
+    white-space: nowrap;
+  }
+  .inline-name-input {
+    width: 160px;
+    background: #14161b;
+    border: 1px solid #5973ff;
+    border-radius: 2px;
+    color: #fff;
+    padding: 3px 7px;
+    font-size: 13px;
+  }
+  .ico-edit {
+    background: none;
+    border: none;
+    color: #6c82ff;
+    opacity: 0.5;
+    cursor: pointer;
+    font-size: 13px;
+    padding: 2px 4px;
+  }
+  .ico-edit:hover {
+    opacity: 1;
+  }
+  .ct-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: rgba(200, 200, 200, 0.5);
+    white-space: nowrap;
+  }
+  .ct-status b {
+    color: #ffd180;
+    font-weight: 500;
+  }
+  .creep-char {
+    font-size: 11.5px;
+    color: #c8c8c8;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .ct-actions {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-left: 8px;
+  }
+  /* Exact official pill outline Upgrade button */
+  .btn-upgrade-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 22px;
+    width: 64px;
+    background: transparent;
+    border: 1px solid rgba(89, 115, 255, 0.4);
+    border-radius: 11px;
+    color: #5973ff;
+    font-size: 11px;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+  .btn-upgrade-pill:hover {
+    color: #6c82ff;
+    border-color: rgba(108, 130, 255, 0.7);
+    text-shadow: 0 0 18px #6c82ff;
+  }
+  .ico-remove {
+    background: none;
+    border: none;
+    color: #555;
+    font-size: 12px;
+    cursor: pointer;
+    padding: 2px 4px;
+  }
+  .ico-remove:hover {
+    color: #5973ff;
+  }
+
+  /* Inline confirmation overlays (official ._confirm) */
+  .card-confirm {
+    position: absolute;
     inset: 0;
-    background: rgba(0, 0, 0, 0.68);
+    z-index: 20;
+    background: rgba(24, 26, 33, 0.96);
+    border: 1px solid rgba(236, 58, 60, 0.3);
+    border-radius: 3px;
+    padding: 12px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .card-confirm.cancel-del {
+    border-color: rgba(255, 183, 77, 0.35);
+  }
+  .cc-text {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 13px;
+    color: #ddd;
+  }
+  .cc-text span {
+    font-size: 12px;
+    color: rgba(200, 200, 200, 0.65);
+  }
+  .del-timer {
+    font-size: 16px;
+    color: #ec3a3c;
+    font-variant-numeric: tabular-nums;
+  }
+  .inline-confirm {
+    margin: 8px 0 14px;
+    padding: 10px 18px;
+    border-radius: 3px;
+    background: rgba(29, 32, 39, 0.95);
+    border: 1px solid rgba(89, 115, 255, 0.35);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+  }
+  .ic-btns {
+    display: flex;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+  .btn-primary-sm {
+    min-width: 68px;
+    height: 30px;
+    padding: 0 14px;
+    border: none;
+    border-radius: 3px;
+    background: #5973ff;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .btn-primary-sm:hover:not(:disabled) {
+    background: #6c82ff;
+  }
+  .btn-ghost-sm {
+    min-width: 68px;
+    height: 30px;
+    padding: 0 14px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 3px;
+    background: transparent;
+    color: #ccc;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .btn-ghost-sm:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.06);
+    color: #fff;
+  }
+
+  /* Learned Powers Row in List */
+  .creep-powers-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    padding: 6px 14px 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.04);
+  }
+  .creep-powers-row.compact {
+    justify-content: flex-start;
+    padding: 2px 14px 6px;
+    gap: 2px;
+  }
+
+  /* Tool Creep Header & Powers Grid */
+  .tool-creep-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 18px;
+    margin-bottom: 12px;
+  }
+  .tc-left,
+  .tc-right {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .tc-icon-lg {
+    width: 44px;
+    height: 46px;
+  }
+  .tc-name {
+    font-size: 16px;
+    font-weight: 600;
+    color: #fff;
+  }
+  .tc-class {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: #ec3a3c;
+  }
+  .tc-delta {
+    font-size: 12px;
+    color: #82e09b;
+    font-weight: 500;
+  }
+  .tool-powers-grid {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    padding: 8px 6px 16px;
+    transition: opacity 0.2s, filter 0.2s;
+  }
+  .tool-powers-grid.blurred {
+    opacity: 0.15;
+    pointer-events: none;
+  }
+
+  /* Exact official app-power circular tile (135px wide + 5-segment crimson ring) */
+  .app-power {
+    position: relative;
+    width: 135px;
+    min-width: 135px;
+    margin: 0 0 22px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    font: inherit;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    cursor: pointer;
+    user-select: none;
+  }
+  .app-power.readonly {
+    cursor: default;
+    margin-bottom: 10px;
+  }
+  .app-power.compact {
+    width: 42px;
+    min-width: 42px;
+    margin: 0 2px;
+  }
+  .pwr-icon-box {
+    position: relative;
+    width: 60px;
+    height: 60px;
     display: flex;
     align-items: center;
     justify-content: center;
-    z-index: 200;
+  }
+  .app-power.compact .pwr-icon-box {
+    transform: scale(0.62);
+    margin: -9px 0;
+  }
+  .pwr-img {
+    width: 48px;
+    height: 48px;
+    object-fit: contain;
+    opacity: 0.5;
+    filter: grayscale(100%);
+    transition: opacity 0.2s, filter 0.2s;
+  }
+  .app-power.selected .pwr-img {
+    opacity: 1;
+    filter: none;
+  }
+  .pwr-lock {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 14px;
+    height: 14px;
+    opacity: 0.65;
+    z-index: 3;
+  }
+  .pwr-ring {
+    position: absolute;
+    inset: 0;
+    width: 60px;
+    height: 60px;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .app-power.selected .pwr-ring {
+    opacity: 0.9;
+  }
+  .pwr-ring path {
+    fill: none;
+    stroke: #ec3a3c;
+    stroke-width: 2.2px;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    opacity: 0.2;
+  }
+  .pwr-ring path.lit {
+    opacity: 1;
+  }
+
+  /* Hover states matching official power.component.less */
+  .pwr-glow {
+    position: absolute;
+    top: 30px;
+    left: 50%;
+    width: 0;
+    height: 0;
+    opacity: 0;
+    box-shadow: 0 0 85px 12px #ec3a3c;
+    transition: opacity 0.25s;
+    pointer-events: none;
+  }
+  .app-power:not(.readonly):hover .pwr-glow {
+    opacity: 0.95;
+  }
+  .pwr-plus {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: rgba(24, 25, 29, 0.55);
+    color: #fff;
+    font-size: 26px;
+    font-weight: 300;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    transition: opacity 0.2s;
+    z-index: 4;
+  }
+  .app-power:not(.readonly).available:hover .pwr-plus {
+    opacity: 1;
+  }
+  .pwr-req {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: rgba(24, 25, 29, 0.78);
+    color: #ec3a3c;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    transition: opacity 0.2s;
+    z-index: 4;
+    text-align: center;
+    padding: 4px;
+  }
+  .app-power:not(.readonly):not(.available):hover .pwr-req {
+    opacity: 1;
+  }
+  .req-num {
+    font-size: 18px;
+    font-weight: 700;
+    line-height: 1.1;
+  }
+  .req-lbl {
+    font-size: 9px;
+    line-height: 1.1;
+  }
+
+  .pwr-name {
+    margin-top: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    color: #c8c8c8;
+    opacity: 0.6;
+    text-align: center;
+    letter-spacing: 0.2px;
+  }
+  .app-power.selected .pwr-name,
+  .app-power:hover .pwr-name {
+    opacity: 1;
+  }
+  .pwr-lvl {
+    margin-top: 2px;
+    min-height: 15px;
+    font-size: 11.5px;
+    color: #ce9292;
+    opacity: 0.8;
+  }
+
+  /* Official app-power-info floating popover */
+  .power-info-pop {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 80;
+    width: 280px;
+    padding: 12px 14px;
+    background: #14161b;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 4px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.75);
+    text-align: left;
+    pointer-events: none;
+  }
+  .pi-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 700;
+    margin-bottom: 5px;
+  }
+  .pi-name { color: #eee; }
+  .pi-lvl { color: #ec3a3c; }
+  .pi-lock { width: 12px; height: 12px; opacity: 0.6; }
+  .pi-desc {
+    font-size: 12px;
+    color: #c8c8c8;
+    line-height: 1.45;
+  }
+  .pi-desc b {
+    color: rgba(200, 200, 200, 0.38);
+    font-weight: 500;
+  }
+  .pi-desc b.cur {
+    color: #ec3a3c;
+    font-weight: 700;
+  }
+  .pi-desc .sl,
+  .pi-req .sl {
+    color: rgba(200, 200, 200, 0.35);
+  }
+  .pi-specs {
+    margin-top: 6px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 11px;
+    color: rgba(200, 200, 200, 0.55);
+  }
+  .pi-specs em {
+    font-style: normal;
+    color: #ddd;
+  }
+  .pi-req {
+    margin-top: 6px;
+    padding-top: 5px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    font-size: 11px;
+    color: rgba(200, 200, 200, 0.55);
+  }
+  .pi-req b {
+    margin-left: 3px;
+    color: rgba(200, 200, 200, 0.38);
+    font-weight: 500;
+  }
+  .pi-req b.next {
+    color: #ec3a3c;
+    font-weight: 700;
+  }
+
+  /* Official Save Confirmation Overlay */
+  .save-overlay {
+    position: absolute;
+    inset: 120px 0 0 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     padding: 20px;
   }
-  .modal {
+  .save-box {
+    max-width: 420px;
     width: 100%;
-    max-width: 440px;
-    background: #242424;
-    border: 1px solid #3d3d3d;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
-    padding: 20px 22px;
+    padding: 26px 28px;
+    background: rgba(24, 25, 29, 0.96);
+    border: 1px solid rgba(236, 58, 60, 0.25);
+    border-radius: 6px;
+    box-shadow: 0 12px 44px rgba(0, 0, 0, 0.75);
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
   }
-  .modal h3 {
-    margin: 0 0 10px 0;
-    font-size: 17px;
-    font-weight: 500;
-    color: #ffd180;
+  .save-icon {
+    width: 64px;
+    height: 68px;
+    margin-bottom: 4px;
   }
-  .modal p {
-    margin: 0 0 16px 0;
+  .save-name {
+    font-size: 19px;
+    font-weight: 600;
+    color: #e0e0e0;
+  }
+  .save-lvl {
     font-size: 13px;
-    color: #bbb;
-    line-height: 1.55;
+    color: #aeb0be;
   }
-  .modal b {
+  .save-warn {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #ddd;
+    margin-top: 4px;
+  }
+  .save-prompt {
+    font-size: 12.5px;
+    color: #aaa;
+  }
+  .save-prompt b {
     color: #fff;
   }
-  .modal-actions {
+  .save-btns {
+    display: flex;
+    gap: 16px;
+    margin-top: 12px;
+  }
+
+  .tool-err,
+  .err-box {
+    width: 100%;
+    padding: 10px 14px;
+    margin-bottom: 12px;
+    border-radius: 3px;
+    background: rgba(236, 58, 60, 0.14);
+    border-left: 3px solid #ec3a3c;
+    color: #ff9e9e;
+    font-size: 13px;
+    text-align: left;
+  }
+  .loading-msg {
+    padding: 40px 0;
+    color: rgba(255, 255, 255, 0.45);
+    font-size: 14px;
+  }
+
+  /* Experimentation modal */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    background: rgba(0, 0, 0, 0.7);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .modal-box {
+    max-width: 420px;
+    width: 100%;
+    background: #1d2027;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 4px;
+    padding: 22px 24px;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.7);
+  }
+  .modal-box h3 {
+    margin: 0 0 10px;
+    font-size: 17px;
+    font-weight: 500;
+    color: #fff;
+  }
+  .modal-box p {
+    margin: 0 0 18px;
+    font-size: 13px;
+    line-height: 1.55;
+    color: #bbb;
+  }
+  .modal-btns {
     display: flex;
     justify-content: flex-end;
     gap: 10px;
