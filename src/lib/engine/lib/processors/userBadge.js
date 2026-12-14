@@ -41,7 +41,6 @@ export default (params) => {
             parentId,
             ...restPayload,
         };
-        const scope = { [parentId]: parent };
         return sprite({ payload: spritePayload, scope, ...otherParams });
     } else {
         const color = Number.isInteger(payloadColor) ? payloadColor : actionHelper.parseExpression(payloadColor, params);

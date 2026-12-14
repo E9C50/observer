@@ -107,7 +107,7 @@ const SECTOR_ROOMS = 8;
 const MAX_SECTORS = 120;
 const MAX_MAP_SUBS = 256;
 const MAX_MAP_CACHE = 600;
-const STATS_TTL_MS = 120000;
+const STATS_TTL_MS = 30000;
 const STATS_RETRY_MS = 5000;
 
 export class MapLayer {
@@ -131,6 +131,7 @@ export class MapLayer {
   private labels = new Map<string, { root: Container; corners: [BitmapText, BitmapText, BitmapText, BitmapText] }>();
   private pendingStats = new Set<string>();
   private statsTimer: any = null;
+  private resetGen = 0;
   private frame = 0;
   /** rooms rendered in detail (hidden here) */
   detailRooms = new Set<string>();
@@ -245,6 +246,71 @@ export class MapLayer {
       entry.lastWanted = now;
       this.drawMapRoom(entry);
     }
+    this.syncStatsFromRoomState(roomName, state);
+  }
+
+  /**
+   * Synchronizes cached map-stats ownership, safe mode, and sign directly from a live `RoomState`
+   * so rooms that lose control (unclaim / decay / expired reservation) or change owner update
+   * immediately on the world map without waiting for the next `map-stats` poll.
+   */
+  syncStatsFromRoomState(roomName: string, state: RoomState) {
+    if (!state.initialized) return;
+    if (state.users) {
+      for (const uid in state.users) {
+        const u = state.users[uid];
+        if (u) this.statsUsers[uid] = this.statsUsers[uid] ? { ...this.statsUsers[uid], ...u } : u;
+      }
+    }
+    const gt = state.gameTime || session.gameTime || 0;
+    let ctrl: any = null;
+    let core: any = null;
+    state.objects.forEach((o) => {
+      if (o.type === 'controller') ctrl = o;
+      else if (o.type === 'invaderCore' && o.level > 0) core = o;
+    });
+
+    let nextOwn: { user: string; level: number } | undefined;
+    if (ctrl?.user) {
+      nextOwn = { user: String(ctrl.user), level: Number(ctrl.level) || 0 };
+    } else if (
+      ctrl?.reservation?.user &&
+      (!ctrl.reservation.endTime || !gt || ctrl.reservation.endTime > gt)
+    ) {
+      nextOwn = { user: String(ctrl.reservation.user), level: 0 };
+    } else if (core?.user) {
+      nextOwn = { user: String(core.user), level: Number(core.level) || 0 };
+    }
+
+    const nextSafeMode = Boolean(ctrl && typeof ctrl.safeMode === 'number' && ctrl.safeMode > gt);
+    const nextSign = ctrl?.sign || undefined;
+
+    const existing = this.stats.get(roomName);
+    const prev = existing?.data;
+    if (!prev) return;
+
+    const prevOwn = prev.own;
+    const ownChanged =
+      (prevOwn?.user || '') !== (nextOwn?.user || '') ||
+      (Number(prevOwn?.level) || 0) !== (Number(nextOwn?.level) || 0);
+    const safeChanged = Boolean(prev.safeMode) !== nextSafeMode;
+    const signChanged =
+      (prev.sign?.text || '') !== (nextSign?.text || '') ||
+      (prev.sign?.user || '') !== (nextSign?.user || '');
+
+    if (!ownChanged && !safeChanged && !signChanged) return;
+
+    const nextData: any = { ...prev };
+    if (nextOwn) nextData.own = nextOwn;
+    else delete nextData.own;
+    if (nextSafeMode) nextData.safeMode = true;
+    else delete nextData.safeMode;
+    if (nextSign) nextData.sign = nextSign;
+    else delete nextData.sign;
+
+    this.stats.set(roomName, { fetchedAt: existing.fetchedAt, data: nextData });
+    this.drawStats(roomName, nextData);
+    this.onStatsUpdated?.();
   }
 
   private cacheMapData(name: string, data: any) {
@@ -530,24 +596,35 @@ export class MapLayer {
   private async flushStats() {
     const api = session.api;
     if (!api) return;
+    const gen = this.resetGen;
     const rooms = [...this.pendingStats];
     this.pendingStats.clear();
     for (let i = 0; i < rooms.length; i += 100) {
+      if (gen !== this.resetGen) return;
       const chunk = rooms.slice(i, i + 100);
       try {
         const statName = session.settings.mapOverlay === 'minerals' ? 'minerals0' : 'owner0';
         const res = await api.mapStats(chunk, statName, session.shard ?? undefined);
+        if (gen !== this.resetGen) return;
         Object.assign(this.statsUsers, res.users || {});
         const now = Date.now();
         for (const name of chunk) {
           const prev = this.stats.get(name)?.data;
           const incoming = res.stats?.[name] || null;
-          const data = prev && incoming ? { ...prev, ...incoming } : incoming;
+          // Replace room stats wholesale (matching official client) so omitted fields like `own`,
+          // `safeMode`, `sign`, or `novice` are cleared immediately when a room loses control.
+          // Preserve only cached `minerals0` when polling `owner0` if the server omits it.
+          const data = incoming
+            ? statName !== 'minerals0' && prev?.minerals0 !== undefined && incoming.minerals0 === undefined
+              ? { ...incoming, minerals0: prev.minerals0 }
+              : incoming
+            : null;
           this.stats.set(name, { fetchedAt: now, data });
           this.drawStats(name, data);
         }
         this.onStatsUpdated?.();
       } catch (e) {
+        if (gen !== this.resetGen) return;
         console.warn('[map] map-stats failed', e);
         // Short retry backoff (5s) without clobbering existing cached stats or darkening rooms
         const retryMark = Date.now() - (STATS_TTL_MS - STATS_RETRY_MS);
@@ -755,6 +832,7 @@ export class MapLayer {
 
   /** clears everything (e.g. on shard switch) */
   reset() {
+    this.resetGen++;
     clearTimeout(this.statsTimer);
     this.statsTimer = null;
     this.pendingStats.clear();
@@ -772,6 +850,7 @@ export class MapLayer {
     this.statsSprites.forEach((c) => c.destroy({ children: true }));
     this.statsSprites.clear();
     this.stats.clear();
+    this.statsUsers = {};
     this.labels.forEach((entry) => entry.root.destroy({ children: true }));
     this.labels.clear();
   }

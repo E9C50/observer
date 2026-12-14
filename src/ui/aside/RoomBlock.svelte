@@ -36,7 +36,8 @@
       const isNpc = ownerId === '2' || ownerId === '3';
       const safeTicks = ctrl?.safeMode && gt && ctrl.safeMode > gt ? ctrl.safeMode - gt : null;
       const res = ctrl?.reservation;
-      const resUser = res?.user ? resolveUsername(state, res.user) : '';
+      const resActive = Boolean(res?.user && (!res.endTime || !gt || res.endTime > gt));
+      const resUser = resActive ? resolveUsername(state, res.user) : '';
       const sign = ctrl?.hardSign || ctrl?.sign || null;
       const signAuthor = ctrl?.hardSign ? 'Screeps' : sign?.user ? resolveUsername(state, sign.user) : '';
 

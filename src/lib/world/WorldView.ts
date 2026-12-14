@@ -722,6 +722,7 @@ export class WorldView {
   private createDetail(name: string, priority = false) {
     const d = new DetailRoom(name, this.renderer, this.visualsRoot, () => ({ gameData: this.gameData() }), priority);
     d.onChange = (room) => {
+      this.map.syncStatsFromRoomState(room.name, room.state);
       this.onRoomUpdate?.(room);
     };
     this.details.set(name, d);
