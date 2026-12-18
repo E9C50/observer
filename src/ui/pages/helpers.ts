@@ -3,12 +3,21 @@ import { session } from '../../lib/state/session.svelte';
 import { ui } from '../../lib/state/ui.svelte';
 import { proxify } from '../../lib/api/http';
 import { resourceSortRank } from '../../lib/game/format';
+import { badgeToDataUrl, normalizeBadge } from '../../lib/game/badgeSvg';
 
 export { resourceSortRank };
 
-/** Proxied URL for a player's badge SVG, or empty string if unavailable. */
+/** Proxied URL (or instant local SVG data URL for current user) for a player's badge SVG. */
 export function badgeUrl(username: string | undefined | null, border = true): string {
+  void session.badgeVersion;
   if (!username || !session.server?.url) return '';
+  if (
+    session.user?.username &&
+    session.user?.badge &&
+    username.trim().toLowerCase() === String(session.user.username).trim().toLowerCase()
+  ) {
+    return badgeToDataUrl(normalizeBadge(session.user.badge), border);
+  }
   const base = session.server.url.endsWith('/') ? session.server.url : session.server.url + '/';
   const b = border ? '&border=1' : '';
   return proxify(`${base}api/user/badge-svg?username=${encodeURIComponent(username)}${b}`);

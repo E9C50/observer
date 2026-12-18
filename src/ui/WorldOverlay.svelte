@@ -156,6 +156,19 @@
     return rm > 0 ? `${h} 小时 ${rm} 分` : `${h} 小时`;
   }
 
+  let tickPillTitle = $derived.by(() => {
+    const parts: string[] = [];
+    if (session.tickRate) parts.push(`每 tick 耗时: ${session.tickRate.toFixed(2)}s`);
+    if (session.wsUpdateInterval) {
+      const tpp = Math.round(session.wsTicksPerPush * 10) / 10;
+      parts.push(`WS 推送间隔: ${session.wsUpdateInterval.toFixed(2)}s${tpp > 1.2 ? ` (约每 ${Math.round(tpp)}t 推送一次)` : ''}`);
+    }
+    if (session.socketUpdateThrottleMs) {
+      parts.push(`服务端 socketUpdateThrottle: ${session.socketUpdateThrottleMs}ms`);
+    }
+    return parts.join(' · ') || 'Game tick & tick rate';
+  });
+
   let rateLimitTooltip = $derived.by(() => {
     const list = session.activeRateLimits;
     if (!list.length) return '';
@@ -582,7 +595,7 @@
 <!-- Compact bottom-right status & metrics pill -->
 <div class="status-bar">
   {#if session.gameTime}
-    <span class="tick-pill" title="Game tick & tick rate">Tick {session.gameTime}{#if session.tickRate} · {session.tickRate.toFixed(2)}s{/if}</span>
+    <span class="tick-pill" title={tickPillTitle}>Tick {session.gameTime}{#if session.tickRate} · {session.tickRate.toFixed(2)}s{/if}</span>
   {/if}
   <span class="perf" title={ui.maxMs ? `Worst frame in last 1s: ${ui.maxMs}ms` : ''}>{ui.fps} fps · {ui.metrics.objects} obj</span>
 </div>

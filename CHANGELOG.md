@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.0.9
+
+### Automatic Reconnect & Session Recovery
+- **Seamless WebSocket auto-reconnect & auto re-authentication**: Synced rotated WebSocket session tokens (`auth ok <token>`) back to the HTTP API, handled `auth failed` and HTTP `401` with single-flight automatic re-authentication and transparent request retry (no manual re-login required after disconnects or private server restarts).
+- **Zombie-socket & sleep/wake recovery**: Added handshake/auth timeouts, a 5s sleep-jump/silence watchdog, `online`/`offline`/`focus` hooks, HTTP-triggered instant reconnect, clean room snapshot reset (`resetObjectsForSnapshot`) to prevent ghost creeps, and an interactive reconnect banner with **立即重连** and retry countdown.
+
+### Sub-1s Fast Private Server Smoothing
+- **Adaptive room animation timing**: Separated true `tickRate` from actual WebSocket push cadence (`wsUpdateInterval` / `wsTicksPerPush`), removed the `0.25s`/`0.5s` clamp in `DetailRoom` so fast `< 1s/tick` servers animate fluidly down to `0.08s` and throttled `socketUpdateThrottle` servers glide smoothly across the full interval without freezing; tightened inner/outer room update cadence (`35ms` / `70–100ms`) and added WS cadence & `socketUpdateThrottle` details to the `Tick` tooltip.
+
+### Registration Email & Official Badge / Avatar Editor
+- **Full 1:1 official Badge SVG engine & editor**: Ported all 24 official Screeps badge shapes, 80-color palette, contrast-aware randomizer, `Shape` (`-100..100`) slider, `Flip` toggle, and Spawn/Creep live previews.
+- **Email & Badge picker on Registration**: Added validated Email input and inline Badge/Avatar selector (with Random & Customize) to the private server registration form, automatically applying the selected badge upon sign-in.
+- **Change Badge anytime**: Added **Change badge** controls in Account & Settings, Profile (clickable portrait + button), and the Header profile dropdown, with instant client-wide & world-map updates bypassing private-server SVG caching.
+
 ## v0.0.8
 
 ### Server Welcome Announcement Dialog

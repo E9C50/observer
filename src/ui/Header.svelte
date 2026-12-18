@@ -2,12 +2,16 @@
   import { session } from '../lib/state/session.svelte';
   import { ui } from '../lib/state/ui.svelte';
   import { proxify } from '../lib/api/http';
+  import { badgeToDataUrl, normalizeBadge } from '../lib/game/badgeSvg';
 
-  let badgeUrl = $derived(
-    session.server && session.user?.username
-      ? proxify(`${session.server.url}api/user/badge-svg?username=${encodeURIComponent(session.user.username)}&border=1`)
-      : '',
-  );
+  let badgeUrl = $derived.by(() => {
+    void session.badgeVersion;
+    if (session.user?.badge) return badgeToDataUrl(normalizeBadge(session.user.badge), true);
+    if (session.server && session.user?.username) {
+      return proxify(`${session.server.url}api/user/badge-svg?username=${encodeURIComponent(session.user.username)}&border=1`);
+    }
+    return '';
+  });
 
   let profileOpen = $state(false);
 
@@ -189,6 +193,7 @@
 
           <div class="profile-options">
             <button type="button" onclick={() => ((profileOpen = false), ui.openProfile())}>View profile</button>
+            <button type="button" onclick={() => ((profileOpen = false), (ui.badgeEditorOpen = true))}>Change badge</button>
             <button type="button" onclick={() => ((ui.page = 'overview'), (profileOpen = false))}>Overview</button>
             <button type="button" onclick={() => ((ui.page = 'power'), (profileOpen = false))}>Power Creeps</button>
             <button type="button" onclick={() => ((ui.page = 'leaderboard'), (profileOpen = false))}>Leaderboard</button>

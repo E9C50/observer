@@ -661,6 +661,13 @@ export class MapLayer {
     });
   }
 
+  /** Redraws visible room owner badges (e.g. right after the user updates their badge). */
+  refreshBadges() {
+    this.stats.forEach((entry, name) => {
+      if (entry.data?.own) this.drawStats(name, entry.data);
+    });
+  }
+
   getRoomStats(room: string): any {
     return this.stats.get(room)?.data || null;
   }

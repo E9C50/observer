@@ -3,6 +3,7 @@
  * and private servers (@screeps/backend + screepsmod-auth).
  */
 import { httpRequest } from './http';
+import type { BadgeData } from '../game/badgeSvg';
 
 export class ApiError extends Error {
   constructor(message: string, public status = 0, public data: any = null) {
@@ -64,6 +65,8 @@ export class ScreepsApi {
   serverPassword: string | null = null;
   onTokenChange: ((token: string) => void) | null = null;
   onUnauthorized: (() => void) | null = null;
+  /** Called on HTTP 401 to obtain a fresh session token and transparently retry once. */
+  onRefreshAuth: (() => Promise<string | null>) | null = null;
   onRateLimit: ((ev: RateLimitEvent) => void) | null = null;
   rateLimit: RateLimitInfo = {};
 
@@ -88,11 +91,17 @@ export class ScreepsApi {
     return u;
   }
 
-  async req<T = any>(method: 'GET' | 'POST', path: string, params?: Record<string, any>): Promise<T> {
+  async req<T = any>(
+    method: 'GET' | 'POST',
+    path: string,
+    params?: Record<string, any>,
+    isRetry = false,
+  ): Promise<T> {
+    const usedToken = this.token;
     const headers: Record<string, string> = {};
-    if (this.token) {
-      headers['X-Token'] = this.token;
-      headers['X-Username'] = this.token;
+    if (usedToken) {
+      headers['X-Token'] = usedToken;
+      headers['X-Username'] = usedToken;
     }
     if (this.serverPassword) {
       headers['X-Server-Password'] = this.serverPassword;
@@ -140,6 +149,24 @@ export class ScreepsApi {
       message,
     });
     if (res.status === 401) {
+      const isAuthEndpoint = cleanPath === 'auth/signin' || cleanPath === 'register/submit';
+      if (!isRetry && !isAuthEndpoint) {
+        // Another concurrent request or WS auth may have already rotated this.token.
+        if (this.token && this.token !== usedToken) {
+          return this.req<T>(method, path, params, true);
+        }
+        if (this.onRefreshAuth) {
+          try {
+            const fresh = await this.onRefreshAuth();
+            if (fresh) {
+              this.token = fresh;
+              return this.req<T>(method, path, params, true);
+            }
+          } catch {
+            /* fall through to onUnauthorized */
+          }
+        }
+      }
       this.onUnauthorized?.();
       throw new ApiError('Unauthorized', 401, res.data);
     }
@@ -211,6 +238,12 @@ export class ScreepsApi {
   register(username: string, password: string, email?: string) {
     return this.post('register/submit', { username, password, email });
   }
+  checkUsername(username: string) {
+    return this.get('register/check-username', { username });
+  }
+  checkEmail(email: string) {
+    return this.get('register/check-email', { email });
+  }
 
   // ---------------------------------------------------------------- user
   worldStatus() {
@@ -272,7 +305,7 @@ export class ScreepsApi {
   respawn() {
     return this.post('user/respawn');
   }
-  setBadge(badge: any) {
+  setBadge(badge: BadgeData) {
     return this.post('user/badge', { badge });
   }
   notifyPrefs(prefs: Record<string, any>) {

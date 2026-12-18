@@ -1,5 +1,6 @@
 /** Shared helpers for the room aside panel and object inspector. */
 import { proxify } from '../../lib/api/http';
+import { badgeToDataUrl, normalizeBadge } from '../../lib/game/badgeSvg';
 import { session } from '../../lib/state/session.svelte';
 import { ui } from '../../lib/state/ui.svelte';
 import { STRUCTURE_NAMES, compareResources } from '../../lib/game/format';
@@ -66,7 +67,15 @@ export function objectTypeLabel(obj: RoomObject): string {
 }
 
 export function badgeUrl(username: string | null | undefined): string {
+  void session.badgeVersion;
   if (!username || !session.server?.url) return '';
+  if (
+    session.user?.username &&
+    session.user?.badge &&
+    username.trim().toLowerCase() === String(session.user.username).trim().toLowerCase()
+  ) {
+    return badgeToDataUrl(normalizeBadge(session.user.badge), true);
+  }
   return proxify(`${session.server.url}api/user/badge-svg?username=${encodeURIComponent(username)}`);
 }
 

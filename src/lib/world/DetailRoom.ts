@@ -25,9 +25,13 @@ export class DetailRoom {
   visuals = new RoomVisualLayer();
   private unsub: (() => void) | null = null;
   private offErr: (() => void) | null = null;
+  private offReconnect: (() => void) | null = null;
+  private awaitingFullSnapshot = false;
   private destroyed = false;
   private lastApply = 0;
   private lastUpdateAt = 0;
+  /** Smoothed real interval (seconds) between applied room packets for smooth animation on fast or throttled servers. */
+  private measuredInterval = 0;
   lastEventAt = 0;
   terrain: string | null = null;
   private fadeStart = 0;
@@ -109,6 +113,12 @@ export class DetailRoom {
       const socket = session.socket;
       if (socket) {
         const channel = session.roomChannel(this.name);
+        this.offReconnect = socket.onReconnect(() => {
+          // On WebSocket reconnect, the server treats resubscription as a brand-new subscription
+          // and sends a full snapshot without `null` tombstones for objects that died offline.
+          this.awaitingFullSnapshot = true;
+          this.error = '';
+        });
         this.unsub = socket.subscribe(channel, (data) => this.onEvent(data));
         this.offErr = socket.listen(new RegExp(`^err@${escapeRe(channel)}$`), (data) => {
           if (String(data).includes('limit')) this.status = 'throttled';
@@ -149,15 +159,15 @@ export class DetailRoom {
   /**
    * Priority-aware update cadence:
    *  - Center room (rank 0): 0ms throttle — always updates immediately on the very next frame.
-   *  - Inner ring (rank 1..8): low throttle (80ms) for smooth nearby activity.
-   *  - Outer ring (rank 9..24): adaptive throttle (140..170ms) to keep 60 FPS with 16–25 rooms.
+   *  - Inner ring (rank 1..8): low throttle (35ms) so sub-1s fast servers stay fluid across all nearby rooms.
+   *  - Outer ring (rank 9..24): adaptive throttle (70..100ms) to keep 60 FPS with 16–25 rooms.
    */
   needsApply(now: number, priorityRank = 1): boolean {
     if (!this.dirtyState || !this.world || this.destroyed || this.historyOverride) return false;
     if (!this.world.isSpawnComplete) return false;
     if (!this.hasRevealed || this.dirtyImmediate || priorityRank === 0) return true;
     const maxRooms = session.settings.maxDetailRooms;
-    const minGap = priorityRank <= 8 ? 80 : maxRooms > 16 ? 170 : 130;
+    const minGap = priorityRank <= 8 ? 35 : maxRooms > 16 ? 100 : 70;
     return now - this.lastApply >= minGap;
   }
 
@@ -256,8 +266,13 @@ export class DetailRoom {
 
   private onEvent(data: any) {
     if (this.destroyed) return;
+    if (this.awaitingFullSnapshot && data?.objects) {
+      this.awaitingFullSnapshot = false;
+      this.state.resetObjectsForSnapshot();
+      this.dirtyImmediate = true;
+    }
     this.state.apply(data);
-    if (data?.gameTime) session.setGameTime(data.gameTime);
+    if (data?.gameTime) session.setGameTime(data.gameTime, true);
     this.status = 'live';
     this.lastEventAt = performance.now();
     if (data?.visual !== undefined) {
@@ -279,12 +294,20 @@ export class DetailRoom {
     if (!this.world || this.destroyed || this.historyOverride) return;
     const now = performance.now();
     this.lastApply = now;
-    // tickDuration: server tick duration, but never longer than the real time between updates
+    // Measure the actual packet interval for this room so animation duration matches:
+    //  - fast sub-1s servers pushing every tick (down to 0.08s, no 0.25s/0.5s lag clamp)
+    //  - servers whose `socketUpdateThrottle` batches multiple ticks (e.g. 5 ticks / 1.0s),
+    //    gliding smoothly across the full interval instead of snapping in 0.25s and freezing.
     const sinceLast = this.lastUpdateAt ? (now - this.lastUpdateAt) / 1000 : 0;
     this.lastUpdateAt = now;
-    let tickDuration = session.tickRate || 1;
-    if (sinceLast > 0) tickDuration = Math.min(Math.max(tickDuration, 0.25), Math.max(sinceLast, 0.25), 3);
-    const effectiveTick = immediate ? Math.max(session.tickRate || 1, 0.5) : tickDuration;
+    if (sinceLast > 0.02 && sinceLast < 5) {
+      this.measuredInterval = this.measuredInterval
+        ? this.measuredInterval * 0.7 + sinceLast * 0.3
+        : sinceLast;
+    }
+    const base = this.measuredInterval || session.wsUpdateInterval || session.tickRate || 1;
+    const tickDuration = Math.min(Math.max(base, 0.08), 3);
+    const effectiveTick = immediate ? Math.min(Math.max(session.wsUpdateInterval || base, 0.08), 1) : tickDuration;
     const objects = this.state.rendererObjects();
     try {
       this.world.applyState(
@@ -310,6 +333,7 @@ export class DetailRoom {
     this.destroyed = true;
     this.unsub?.();
     this.offErr?.();
+    this.offReconnect?.();
     this.visuals.destroy();
     if (this.world) this.renderer.removeRoom(this.name);
     this.world = null;

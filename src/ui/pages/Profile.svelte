@@ -42,6 +42,11 @@
   let gcl = $derived(gclLevel(userObj?.gcl || 0));
   let gpl = $derived(gplLevel(userObj?.power || 0));
   let avatarUrl = $derived(userObj?.username ? badgeUrl(userObj.username) : '');
+
+  $effect(() => {
+    void session.badgeVersion;
+    if (isSelf) badgeFailed = false;
+  });
   let currentSeason = $derived(seasons[0] ?? null);
   let olderSeasons = $derived(seasons.slice(1));
   let activeIntervalMeta = $derived(INTERVALS.find((x) => x.value === interval) ?? INTERVALS[2]);
@@ -182,13 +187,29 @@
       </button>
 
       <div class="jumbo-left">
-        <div class="portrait">
-          {#if avatarUrl && !badgeFailed}
-            <img src={avatarUrl} alt="" onerror={() => (badgeFailed = true)} />
-          {:else}
-            <span class="portrait-fallback">{(targetUsername || '?').slice(0, 1).toUpperCase()}</span>
-          {/if}
-        </div>
+        {#if isSelf}
+          <button
+            type="button"
+            class="portrait portrait-editable"
+            title="Click to change badge"
+            onclick={() => (ui.badgeEditorOpen = true)}
+          >
+            {#if avatarUrl && !badgeFailed}
+              <img src={avatarUrl} alt="" onerror={() => (badgeFailed = true)} />
+            {:else}
+              <span class="portrait-fallback">{(targetUsername || '?').slice(0, 1).toUpperCase()}</span>
+            {/if}
+            <span class="portrait-edit-tag">Edit</span>
+          </button>
+        {:else}
+          <div class="portrait">
+            {#if avatarUrl && !badgeFailed}
+              <img src={avatarUrl} alt="" onerror={() => (badgeFailed = true)} />
+            {:else}
+              <span class="portrait-fallback">{(targetUsername || '?').slice(0, 1).toUpperCase()}</span>
+            {/if}
+          </div>
+        {/if}
         <div class="profile-title">
           <h1>{userObj?.username || targetUsername || 'Profile'}</h1>
         </div>
@@ -196,6 +217,9 @@
 
       <div class="jumbo-right">
         {#if isSelf}
+          <button type="button" class="md-btn primary-flat" onclick={() => (ui.badgeEditorOpen = true)}>
+            Change badge
+          </button>
           <button type="button" class="md-btn primary-flat" onclick={() => (ui.page = 'overview')}>
             My overview
           </button>
@@ -446,6 +470,26 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
+    position: relative;
+    padding: 0;
+    border: none;
+  }
+  .portrait-editable {
+    cursor: pointer;
+  }
+  .portrait-edit-tag {
+    position: absolute;
+    inset: auto 0 0 0;
+    background: rgba(0, 0, 0, 0.68);
+    color: #fff;
+    font-size: 10px;
+    line-height: 16px;
+    text-align: center;
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+  .portrait-editable:hover .portrait-edit-tag {
+    opacity: 1;
   }
   .portrait img {
     width: 100%;

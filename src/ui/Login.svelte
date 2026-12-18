@@ -2,6 +2,8 @@
   import { session } from '../lib/state/session.svelte';
   import { type ServerConfig, getLastServerId, normalizeServerUrl } from '../lib/state/config';
   import { ScreepsApi } from '../lib/api/api';
+  import { badgeToDataUrl, randomBadge, type BadgeData } from '../lib/game/badgeSvg';
+  import BadgeEditor from './BadgeEditor.svelte';
 
   function initialSelectedId(): string {
     const preferred = session.server?.id || getLastServerId();
@@ -27,6 +29,10 @@
   let busy = $state(false);
   let message = $state('');
   let registering = $state(false);
+  let regEmail = $state('');
+  let regBadge = $state<BadgeData>(randomBadge());
+  let regBadgeExpanded = $state(false);
+  let regBadgePreview = $derived(badgeToDataUrl(regBadge, true));
 
   // Add-server form
   let newName = $state('');
@@ -65,6 +71,8 @@
     savePassword = s.savePassword ?? true;
     showSecret = false;
     registering = false;
+    regEmail = '';
+    regBadgeExpanded = false;
     message = session.status === 'error' && session.server?.id === s.id ? session.error : '';
   });
 
@@ -109,19 +117,41 @@
 
   async function register() {
     if (!selected) return;
+    const uname = email.trim();
+    const mail = regEmail.trim();
+    if (!/^[a-zA-Z0-9_-]{3,}$/.test(uname)) {
+      message = 'Username must be at least 3 characters (letters, digits, _ or -)';
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) {
+      message = 'Please enter a valid email address';
+      return;
+    }
+    if (!password) {
+      message = 'Please enter a password';
+      return;
+    }
     busy = true;
     message = '';
     try {
       const api = new ScreepsApi(selected.url);
-      await api.register(email.trim(), password, undefined);
+      if (serverPassword.trim()) api.serverPassword = serverPassword.trim();
+      await api.register(uname, password, mail);
       message = 'Account created, signing in…';
-      const ok = await session.connect(selected, { email: email.trim(), password });
-      if (!ok) message = session.error;
+      const s = session.servers.find((x) => x.id === selected.id)!;
+      s.savePassword = savePassword;
+      s.serverPassword = serverPassword.trim() || undefined;
+      const chosenBadge = $state.snapshot(regBadge) as BadgeData;
+      const ok = await session.connect(s, { email: uname, password, initialBadge: chosenBadge });
+      if (!ok) {
+        message = session.error;
+      } else {
+        registering = false;
+      }
     } catch (e: any) {
       message = e?.message || String(e);
     }
     busy = false;
-    registering = false;
   }
 
   function addServer(e: Event) {
@@ -454,7 +484,17 @@
       <section class="col-auth">
         {#if selected}
           {@const st = serverStatus[selected.id]}
-          <form class="auth-form" onsubmit={submit}>
+          <form
+            class="auth-form"
+            onsubmit={(e) => {
+              if (registering) {
+                e.preventDefault();
+                void register();
+              } else {
+                void submit(e);
+              }
+            }}
+          >
             <div class="auth-head">
               <h2>{registering ? 'Create account' : 'Sign in'}</h2>
               <div class="auth-srv-row">
@@ -534,12 +574,30 @@
                     <input
                       id="login-email"
                       type="text"
-                      placeholder={selected.kind === 'official' ? 'Email or username' : 'Username'}
+                      placeholder={registering ? 'Username (3+ chars, a-z 0-9 _ -)' : selected.kind === 'official' ? 'Email or username' : 'Username'}
                       bind:value={email}
                       autocomplete="username"
                     />
                   </div>
                 </div>
+
+                {#if registering}
+                  <div class="field-group">
+                    <label for="reg-email">Email</label>
+                    <div class="input-box">
+                      <svg class="f-ico" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z" />
+                      </svg>
+                      <input
+                        id="reg-email"
+                        type="email"
+                        placeholder="you@example.com"
+                        bind:value={regEmail}
+                        autocomplete="email"
+                      />
+                    </div>
+                  </div>
+                {/if}
 
                 <div class="field-group">
                   <label for="login-pass">Password</label>
@@ -564,6 +622,39 @@
                     </button>
                   </div>
                 </div>
+
+                {#if registering}
+                  <div class="field-group">
+                    <span class="reg-badge-label">Badge / Avatar</span>
+                    <div class="reg-badge-card">
+                      <div class="reg-badge-summary">
+                        <img class="reg-badge-img" src={regBadgePreview} alt="Badge preview" />
+                        <div class="reg-badge-meta">
+                          <div class="reg-badge-title">Symbol #{typeof regBadge.type === 'number' ? regBadge.type : 'Custom'}</div>
+                          <div class="reg-badge-sub">Applied right after sign up (editable anytime)</div>
+                        </div>
+                        <div class="reg-badge-btns">
+                          <button type="button" class="mini-pill" onclick={() => (regBadge = randomBadge())}>
+                            Random
+                          </button>
+                          <button
+                            type="button"
+                            class="mini-pill"
+                            class:active={regBadgeExpanded}
+                            onclick={() => (regBadgeExpanded = !regBadgeExpanded)}
+                          >
+                            {regBadgeExpanded ? 'Hide' : 'Customize'}
+                          </button>
+                        </div>
+                      </div>
+                      {#if regBadgeExpanded}
+                        <div class="reg-badge-body">
+                          <BadgeEditor bind:badge={regBadge} compact={true} />
+                        </div>
+                      {/if}
+                    </div>
+                  </div>
+                {/if}
 
                 {#if selected.kind === 'private' && !registering}
                   <div class="field-group">
@@ -611,7 +702,16 @@
                   {busy ? 'Connecting…' : 'Sign in'}
                 </button>
                 {#if selected.kind === 'private'}
-                  <button class="link-alt" type="button" onclick={() => (registering = true)}>
+                  <button
+                    class="link-alt"
+                    type="button"
+                    onclick={() => {
+                      registering = true;
+                      message = '';
+                      regBadge = randomBadge();
+                      regBadgeExpanded = false;
+                    }}
+                  >
                     Don't have an account? Register on this server
                   </button>
                 {/if}
@@ -1106,10 +1206,72 @@
     flex-direction: column;
     gap: 5px;
   }
-  .field-group label {
+  .field-group label,
+  .reg-badge-label {
     font-size: 11.5px;
     color: rgba(255, 255, 255, 0.6);
     font-weight: 500;
+  }
+  .reg-badge-card {
+    background: #14161b;
+    border: 1px solid rgba(236, 239, 255, 0.1);
+    border-radius: 5px;
+    padding: 9px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .reg-badge-summary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .reg-badge-img {
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    display: block;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  }
+  .reg-badge-meta {
+    flex: 1;
+    min-width: 0;
+  }
+  .reg-badge-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #e4e8f7;
+  }
+  .reg-badge-sub {
+    font-size: 11px;
+    color: #7d85a0;
+    margin-top: 2px;
+  }
+  .reg-badge-btns {
+    display: flex;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  .mini-pill {
+    padding: 4px 8px;
+    border-radius: 3px;
+    border: 1px solid rgba(236, 239, 255, 0.14);
+    background: #232632;
+    color: #cfd4e8;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .mini-pill:hover,
+  .mini-pill.active {
+    background: #3f51b5;
+    border-color: #5973ff;
+    color: #fff;
+  }
+  .reg-badge-body {
+    border-top: 1px solid rgba(236, 239, 255, 0.08);
+    padding-top: 10px;
   }
   .field-group label .opt {
     font-weight: 400;

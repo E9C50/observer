@@ -1121,6 +1121,11 @@ export class WorldView {
     this.onDetailsChanged?.();
   }
 
+  /** Redraws player badges on the world map after the user saves a new badge. */
+  refreshUserBadges() {
+    this.map.refreshBadges();
+  }
+
   metrics() {
     return this.renderer.metrics;
   }

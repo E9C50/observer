@@ -10,6 +10,7 @@ class UiState {
   menuOpen = $state(false);
   displayOptionsOpen = $state(false);
   welcomeOpen = $state(false);
+  badgeEditorOpen = $state(false);
   asideOpen = $state(true);
   bottomOpen = $state(true);
   bottomHeight = $state(260);

@@ -11,11 +11,51 @@
   import PageHost from './pages/PageHost.svelte';
   import Toast from './Toast.svelte';
   import WelcomeDialog from './WelcomeDialog.svelte';
+  import BadgeModal from './BadgeModal.svelte';
   import { clearSelection } from './actions';
 
   let bodyEl = $state<HTMLDivElement | null>(null);
   let dock = $derived(session.settings.panelDock);
   let lastWelcomeSeq = 0;
+  let lastReconnectSeq = 0;
+  let bannerNow = $state(Date.now());
+
+  let showConnBanner = $derived(
+    session.status === 'online' &&
+      (session.authExpired ||
+        session.socketState === 'closed' ||
+        session.socketState === 'connecting' ||
+        session.socketState === 'reauthing' ||
+        session.socketState === 'open'),
+  );
+
+  let retryInSec = $derived(
+    session.nextReconnectAt > bannerNow ? Math.ceil((session.nextReconnectAt - bannerNow) / 1000) : 0,
+  );
+
+  $effect(() => {
+    if (!showConnBanner || session.nextReconnectAt <= Date.now()) return;
+    bannerNow = Date.now();
+    const id = setInterval(() => {
+      bannerNow = Date.now();
+    }, 1000);
+    return () => clearInterval(id);
+  });
+
+  $effect(() => {
+    const seq = session.reconnectSeq;
+    if (seq > 0 && seq !== lastReconnectSeq) {
+      lastReconnectSeq = seq;
+      ui.showToast('已重新连接服务器');
+    }
+  });
+
+  $effect(() => {
+    const v = session.badgeVersion;
+    if (v > 0) {
+      ui.world?.refreshUserBadges();
+    }
+  });
 
   // Automatically display the server's `welcomeText` announcement once per connection
   // (matching official Screeps `dlg-world-welcome`).
@@ -32,6 +72,7 @@
 
   onDestroy(() => {
     ui.welcomeOpen = false;
+    ui.badgeEditorOpen = false;
   });
 
   // pause the WebGL loop while a full page covers the world (saves CPU/GPU)
@@ -45,6 +86,13 @@
   });
 
   function onKey(e: KeyboardEvent) {
+    if (ui.badgeEditorOpen) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        ui.badgeEditorOpen = false;
+      }
+      return;
+    }
     if (ui.welcomeOpen) {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -117,9 +165,27 @@
   </div>
   <SideMenu />
   <WelcomeDialog />
+  <BadgeModal />
   <Toast />
-  {#if session.socketState === 'closed' || session.socketState === 'connecting'}
-    <div class="conn-banner">Connection lost — reconnecting…</div>
+  {#if showConnBanner}
+    <div class="conn-banner" class:auth-err={session.authExpired}>
+      <span class="conn-dot"></span>
+      <span class="conn-text">
+        {#if session.authExpired}
+          认证已失效，请重试或重新登录
+        {:else if session.socketState === 'reauthing'}
+          连接中断 — 正在重新认证…
+        {:else if session.socketState === 'connecting' || session.socketState === 'open'}
+          连接中断 — 正在重连…{session.reconnectAttempt > 1 ? ` (第 ${session.reconnectAttempt} 次)` : ''}
+        {:else}
+          连接中断 — 等待重连…{retryInSec > 0 ? ` (${retryInSec}s)` : ''}
+        {/if}
+      </span>
+      <button type="button" class="conn-btn" onclick={() => session.reconnectNow()}>立即重连</button>
+      {#if session.authExpired}
+        <button type="button" class="conn-btn danger" onclick={() => session.disconnect()}>重新登录</button>
+      {/if}
+    </div>
   {/if}
 </div>
 
@@ -215,11 +281,58 @@
     top: calc(var(--header-h) + 8px);
     left: 50%;
     transform: translateX(-50%);
-    background: #6b2f2f;
-    color: #ffa8a8;
-    padding: 6px 14px;
-    border-radius: 2px;
+    background: rgba(107, 47, 47, 0.96);
+    border: 1px solid rgba(255, 168, 168, 0.35);
+    color: #ffd0d0;
+    padding: 6px 12px;
+    border-radius: 4px;
     z-index: 2000;
     font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+    white-space: nowrap;
+  }
+  .conn-banner.auth-err {
+    background: rgba(122, 62, 24, 0.96);
+    border-color: rgba(255, 200, 120, 0.45);
+    color: #ffe3b8;
+  }
+  .conn-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #ff7b7b;
+    flex-shrink: 0;
+    animation: conn-blink 1.2s ease-in-out infinite;
+  }
+  .conn-banner.auth-err .conn-dot {
+    background: #ffbe4f;
+  }
+  @keyframes conn-blink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.3; }
+  }
+  .conn-btn {
+    padding: 2px 8px;
+    border-radius: 3px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.14);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    line-height: 1.4;
+  }
+  .conn-btn:hover {
+    background: rgba(255, 255, 255, 0.24);
+  }
+  .conn-btn.danger {
+    background: rgba(220, 60, 60, 0.4);
+    border-color: rgba(255, 140, 140, 0.45);
+  }
+  .conn-btn.danger:hover {
+    background: rgba(220, 60, 60, 0.6);
   }
 </style>

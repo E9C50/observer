@@ -3,8 +3,10 @@
  * global reactive game state shared by the UI.
  */
 import { ScreepsApi, ApiError, type RateLimitEvent } from '../api/api';
-import { ScreepsSocket } from '../api/socket';
+import { ScreepsSocket, type SocketState } from '../api/socket';
 import { terrainRepo } from '../game/terrain';
+import { normalizeBadge, type BadgeData } from '../game/badgeSvg';
+import { setLocalBadgeOverride, invalidateUserBadge } from '../world/badges';
 import {
   type ServerConfig,
   type Settings,
@@ -35,6 +37,7 @@ export interface Credentials {
   token?: string;
   email?: string;
   password?: string;
+  initialBadge?: BadgeData;
 }
 
 export interface RateLimitBucket {
@@ -56,7 +59,14 @@ class SessionState {
   server = $state<ServerConfig | null>(null);
   status = $state<'idle' | 'connecting' | 'online' | 'error'>('idle');
   error = $state('');
-  socketState = $state('idle');
+  socketState = $state<SocketState>('idle');
+  reconnectAttempt = $state(0);
+  nextReconnectAt = $state(0);
+  authExpired = $state(false);
+  /** Incremented on every successful WebSocket reconnect (not initial connect) */
+  reconnectSeq = $state(0);
+  /** Incremented whenever the signed-in user updates their badge */
+  badgeVersion = $state(0);
 
   user = $state<any>(null);
   worldStatus = $state<'normal' | 'lost' | 'empty' | ''>('');
@@ -68,7 +78,11 @@ class SessionState {
   connectionSeq = $state(0);
 
   gameTime = $state(0);
-  tickRate = $state(0); // seconds per tick (measured)
+  tickRate = $state(0); // seconds per single game tick (measured)
+  /** Actual seconds between consecutive live WebSocket room pushes (reflects server socketUpdateThrottle) */
+  wsUpdateInterval = $state(0);
+  /** Average number of game ticks elapsed per live WebSocket room push */
+  wsTicksPerPush = $state(1);
   cpu = $state<{ cpu: number; memory: number }>({ cpu: 0, memory: 0 });
   unreadMessages = $state(0);
   consoleLines = $state<ConsoleLine[]>([]);
@@ -92,10 +106,16 @@ class SessionState {
   socket: ScreepsSocket | null = null;
   private timers: any[] = [];
   private lastTickAt = 0;
+  private lastWsTickAt = 0;
+  private lastWsGameTime = 0;
   private rateLimitTimer: any = null;
   private rateLimitHeaderEndpoints = new Set<string>();
   private lastRateLimitConsoleAt: Record<string, number> = {};
   private authTokenUsed = '';
+  private activeCreds: Credentials | null = null;
+  private reauthPromise: Promise<string | null> | null = null;
+  private livenessCheckInFlight = false;
+  private windowDisposers: (() => void)[] = [];
   private rateLimitUnlockOpenedAt = 0;
   private rateLimitCheckInFlight = false;
 
@@ -111,6 +131,12 @@ class SessionState {
   get welcomeText(): string {
     const raw = this.serverVersion?.serverData?.welcomeText;
     return typeof raw === 'string' ? raw.trim() : '';
+  }
+
+  /** Server-reported WebSocket update throttle interval in milliseconds, if provided. */
+  get socketUpdateThrottleMs(): number | null {
+    const v = Number(this.serverVersion?.serverData?.socketUpdateThrottle);
+    return Number.isFinite(v) && v > 0 ? v : null;
   }
 
   get activeRateLimits(): RateLimitBucket[] {
@@ -356,6 +382,19 @@ class SessionState {
       }
       const me = await api.me();
       this.user = me;
+      if (creds.initialBadge) {
+        try {
+          await this.updateBadge(creds.initialBadge);
+        } catch (err) {
+          console.warn('[session] failed to apply initial badge', err);
+          setLocalBadgeOverride(me?.username, me?.badge);
+        }
+      } else {
+        setLocalBadgeOverride(me?.username, me?.badge);
+      }
+      this.activeCreds = { token: creds.token, email: creds.email, password: creds.password };
+      this.authExpired = false;
+      api.onRefreshAuth = () => this.refreshAuth();
       // remember credentials
       const idx = this.servers.findIndex((s) => s.id === server.id);
       if (idx >= 0) {
@@ -392,6 +431,7 @@ class SessionState {
       }
 
       await this.connectSocket();
+      this.bindNetworkListeners();
       this.fetchTickRate();
       this.startPolling();
       this.connectionSeq++;
@@ -406,12 +446,165 @@ class SessionState {
     }
   }
 
+  /** Single-flight credential re-authentication for HTTP 401 and WS `auth failed`. */
+  async refreshAuth(): Promise<string | null> {
+    if (!this.api || !this.activeCreds) return null;
+    if (this.reauthPromise) return this.reauthPromise;
+    const api = this.api;
+    const creds = this.activeCreds;
+    this.reauthPromise = (async () => {
+      try {
+        if (creds.email && creds.password) {
+          const res = await api.signin(creds.email, creds.password);
+          if (this.api !== api) return null;
+          if (res?.token) {
+            api.token = res.token;
+            this.authExpired = false;
+            return res.token;
+          }
+          return null;
+        }
+        if (creds.token) {
+          api.token = creds.token;
+          await api.me();
+          if (this.api !== api) return null;
+          this.authExpired = false;
+          return creds.token;
+        }
+        return null;
+      } catch (e: any) {
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+          this.authExpired = true;
+        }
+        console.warn('[session] refreshAuth failed:', e?.message || e);
+        return null;
+      } finally {
+        this.reauthPromise = null;
+      }
+    })();
+    return this.reauthPromise;
+  }
+
+  /** Probes HTTP when a socket appears silent or after OS sleep to heal half-open sockets. */
+  async verifyConnectionLiveness(reason: 'sleep' | 'stale' | 'focus') {
+    if (this.livenessCheckInFlight || !this.api || !this.socket || this.status !== 'online') return;
+    if (this.socket.state !== 'authed') return;
+    this.livenessCheckInFlight = true;
+    const api = this.api;
+    const socket = this.socket;
+    const prevActivity = socket.lastActivityAt;
+    const prevTime = this.gameTime;
+    try {
+      const r = await api.time(this.shard ?? undefined);
+      if (this.api !== api || this.socket !== socket || socket.state !== 'authed') return;
+      if (r?.time) this.setGameTime(r.time);
+      const silenceMs = Date.now() - socket.lastActivityAt;
+      const unchanged = socket.lastActivityAt === prevActivity;
+      if (reason === 'sleep' && unchanged && silenceMs > 12_000) {
+        socket.forceReconnect('sleep resume');
+      } else if (unchanged && r?.time && prevTime > 0 && r.time > prevTime && silenceMs > 18_000 && socket.subscribedCount > 0) {
+        socket.forceReconnect('stale socket while server ticking');
+      }
+    } catch (e: any) {
+      if (this.api !== api || this.socket !== socket || socket.state !== 'authed') return;
+      // Network/transport error (not HTTP API error) + silent WS => connection dropped.
+      if (!(e instanceof ApiError) && Date.now() - socket.lastActivityAt > 12_000) {
+        socket.forceReconnect(`liveness network error (${reason})`);
+      }
+    } finally {
+      this.livenessCheckInFlight = false;
+    }
+  }
+
+  /** Immediately trigger a reconnect (refreshing session token first for password logins). */
+  async reconnectNow() {
+    if (!this.api || !this.socket || this.status !== 'online') return;
+    this.authExpired = false;
+    if (this.activeCreds?.email && this.activeCreds?.password) {
+      await this.refreshAuth();
+    } else if (this.activeCreds?.token) {
+      this.api.token = this.activeCreds.token;
+    }
+    this.socket?.reconnectNow();
+  }
+
+  private bindNetworkListeners() {
+    this.unbindNetworkListeners();
+    if (typeof window === 'undefined') return;
+    const onOnline = () => {
+      if (this.status !== 'online' || !this.socket) return;
+      if (this.socket.state !== 'authed') {
+        void this.reconnectNow();
+      } else {
+        void this.verifyConnectionLiveness('focus');
+      }
+    };
+    const onOffline = () => {
+      if (this.status !== 'online' || !this.socket) return;
+      this.socket.handleOffline();
+    };
+    const onResume = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (this.status !== 'online' || !this.socket) return;
+      if (this.socket.state === 'closed') {
+        void this.reconnectNow();
+      } else if (this.socket.state === 'authed' && Date.now() - this.socket.lastActivityAt > 25_000) {
+        void this.verifyConnectionLiveness('focus');
+      }
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('focus', onResume);
+    document.addEventListener('visibilitychange', onResume);
+    this.windowDisposers.push(
+      () => window.removeEventListener('online', onOnline),
+      () => window.removeEventListener('offline', onOffline),
+      () => window.removeEventListener('focus', onResume),
+      () => document.removeEventListener('visibilitychange', onResume),
+    );
+  }
+
+  private unbindNetworkListeners() {
+    this.windowDisposers.forEach((fn) => fn());
+    this.windowDisposers = [];
+  }
+
   private async connectSocket() {
     const api = this.api!;
     const wsUrl = api.baseUrl.replace(/^http/i, 'ws') + 'socket/websocket';
     const socket = new ScreepsSocket(wsUrl, () => api.token);
     this.socket = socket;
-    socket.onStateChange = (s) => (this.socketState = s);
+    socket.onStateChange = (s) => {
+      this.socketState = s;
+      this.reconnectAttempt = socket.reconnectAttempt;
+      this.nextReconnectAt = socket.nextRetryAt;
+      if (s === 'authed') this.authExpired = false;
+    };
+    // Keep HTTP API token synced with server-rotated WS session tokens (private servers).
+    socket.onToken = (t) => {
+      if (t && !this.authTokenUsed && this.api === api) {
+        api.token = t;
+      }
+    };
+    socket.onAuthFailed = () => this.refreshAuth();
+    socket.onLivenessCheck = (reason) => {
+      void this.verifyConnectionLiveness(reason);
+    };
+    socket.onReconnect(() => {
+      if (this.socket !== socket) return;
+      this.authExpired = false;
+      this.reconnectSeq++;
+      this.pushConsole('system', `Reconnected to ${this.server?.name || 'server'}`);
+      this.fetchTickRate();
+      api.time(this.shard ?? undefined).then((r) => r?.time && this.setGameTime(r.time)).catch(() => {});
+      api.me().then((me) => {
+        if (this.api === api && me) this.user = me;
+      }).catch(() => {});
+      api.messagesUnreadCount().then((r) => {
+        if (this.api === api) this.unreadMessages = r.count || 0;
+      }).catch(() => {});
+    });
+
     const ok = await socket.connect();
     if (!ok) console.warn('[session] socket auth failed');
     const uid = this.userId;
@@ -461,12 +654,30 @@ class SessionState {
     }
   }
 
-  setGameTime(t: number) {
+  setGameTime(t: number, fromSocket = false) {
     if (t > this.gameTime) {
       const now = performance.now();
       if (this.gameTime && this.lastTickAt) {
-        const dt = (now - this.lastTickAt) / 1000 / Math.max(1, t - this.gameTime);
-        this.tickRate = this.tickRate ? this.tickRate * 0.8 + dt * 0.2 : dt;
+        const elapsed = (now - this.lastTickAt) / 1000;
+        const deltaTicks = Math.max(1, t - this.gameTime);
+        if (elapsed > 0.01 && elapsed < 30) {
+          const dt = elapsed / deltaTicks;
+          this.tickRate = this.tickRate ? this.tickRate * 0.75 + dt * 0.25 : dt;
+        }
+      }
+      if (fromSocket) {
+        if (this.lastWsGameTime && this.lastWsTickAt && t > this.lastWsGameTime) {
+          const wsElapsed = (now - this.lastWsTickAt) / 1000;
+          const wsDelta = t - this.lastWsGameTime;
+          if (wsElapsed > 0.02 && wsElapsed < 10) {
+            this.wsUpdateInterval = this.wsUpdateInterval
+              ? this.wsUpdateInterval * 0.7 + wsElapsed * 0.3
+              : wsElapsed;
+            this.wsTicksPerPush = this.wsTicksPerPush * 0.7 + wsDelta * 0.3;
+          }
+        }
+        this.lastWsTickAt = now;
+        this.lastWsGameTime = t;
       }
       this.lastTickAt = now;
       this.gameTime = t;
@@ -477,10 +688,38 @@ class SessionState {
     const api = this.api!;
     const pollTime = async () => {
       try {
+        const prevTime = this.gameTime;
         const r = await api.time(this.shard ?? undefined);
+        if (this.api !== api) return;
+        const advanced = Boolean(r?.time && prevTime > 0 && r.time > prevTime);
         if (r?.time) this.setGameTime(r.time);
-      } catch {
-        /* ignore */
+        const sock = this.socket;
+        if (sock) {
+          if (sock.state === 'closed') {
+            // HTTP just succeeded while WS is waiting in backoff: server is back, reconnect now!
+            void this.reconnectNow();
+          } else if (
+            sock.state === 'authed' &&
+            advanced &&
+            sock.subscribedCount > 0 &&
+            sock.lastActivityAt > 0 &&
+            Date.now() - sock.lastActivityAt > 20_000
+          ) {
+            // Server is ticking over HTTP, yet WS has been totally silent: zombie socket.
+            sock.forceReconnect('server ticking without ws messages');
+          }
+        }
+      } catch (e: any) {
+        if (this.api !== api) return;
+        const sock = this.socket;
+        if (
+          !(e instanceof ApiError) &&
+          sock?.state === 'authed' &&
+          sock.lastActivityAt > 0 &&
+          Date.now() - sock.lastActivityAt > 18_000
+        ) {
+          sock.forceReconnect('http poll network unreachable');
+        }
       }
     };
     pollTime();
@@ -510,11 +749,17 @@ class SessionState {
     try {
       if (this.isOfficial && this.shard) {
         const r = await this.api.shardsTick(this.shard);
-        if (r?.tick) this.tickRate = Math.max(0.2, r.tick / 1000);
+        if (r?.tick) {
+          this.tickRate = Math.max(0.05, r.tick / 1000);
+          if (!this.wsUpdateInterval) this.wsUpdateInterval = this.tickRate;
+        }
       } else {
         const r = await this.api.tick();
-        const throttle = this.serverVersion?.serverData?.socketUpdateThrottle || 200;
-        if (r?.tick !== undefined) this.tickRate = Math.max(r.tick, throttle) / 1000;
+        const throttle = this.socketUpdateThrottleMs ?? 200;
+        if (r?.tick !== undefined) {
+          this.tickRate = Math.max(0.05, r.tick / 1000);
+          this.wsUpdateInterval = Math.max(r.tick, throttle) / 1000;
+        }
       }
     } catch {
       /* ignore */
@@ -531,6 +776,11 @@ class SessionState {
     }
     this.gameTime = 0;
     this.tickRate = 0;
+    this.wsUpdateInterval = 0;
+    this.wsTicksPerPush = 1;
+    this.lastTickAt = 0;
+    this.lastWsTickAt = 0;
+    this.lastWsGameTime = 0;
     this.fetchTickRate();
     this.api?.time(name).then((r) => r?.time && this.setGameTime(r.time)).catch(() => {});
   }
@@ -544,14 +794,37 @@ class SessionState {
     }
   }
 
+  /** Saves a new badge via `POST /api/user/badge` and refreshes local caches immediately. */
+  async updateBadge(badge: BadgeData): Promise<BadgeData> {
+    if (!this.api) throw new Error('Not connected');
+    const clean = normalizeBadge(badge);
+    await this.api.setBadge(clean);
+    if (this.user) {
+      this.user = { ...this.user, badge: clean };
+    }
+    setLocalBadgeOverride(this.user?.username, clean);
+    invalidateUserBadge(this.user?.username);
+    this.badgeVersion++;
+    return clean;
+  }
+
   disconnect() {
     this.timers.forEach((t) => clearInterval(t));
     this.timers = [];
+    this.unbindNetworkListeners();
     this.clearRateLimits();
     this.lastRateLimit = null;
     this.rateLimitHeaderEndpoints.clear();
     this.lastRateLimitConsoleAt = {};
     this.authTokenUsed = '';
+    setLocalBadgeOverride(null, null);
+    this.activeCreds = null;
+    this.reauthPromise = null;
+    this.livenessCheckInFlight = false;
+    this.authExpired = false;
+    this.reconnectAttempt = 0;
+    this.nextReconnectAt = 0;
+    this.reconnectSeq = 0;
     terrainRepo.clear();
     this.socket?.close();
     this.socket = null;
@@ -559,9 +832,16 @@ class SessionState {
     this.serverVersion = null;
     this.user = null;
     this.status = 'idle';
+    this.socketState = 'idle';
     this.shards = [];
     this.shard = null;
     this.gameTime = 0;
+    this.tickRate = 0;
+    this.wsUpdateInterval = 0;
+    this.wsTicksPerPush = 1;
+    this.lastTickAt = 0;
+    this.lastWsTickAt = 0;
+    this.lastWsGameTime = 0;
     this.consoleLines = [];
     this.worldStatus = '';
   }

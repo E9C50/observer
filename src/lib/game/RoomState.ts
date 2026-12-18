@@ -86,6 +86,12 @@ export class RoomState {
 
   constructor(public room: string) {}
 
+  /** Clears stale objects before applying a fresh full room snapshot after WebSocket reconnect. */
+  resetObjectsForSnapshot() {
+    this.objects.clear();
+    this.initialized = false;
+  }
+
   /** Applies an incoming `room:` event. Returns true if anything changed. */
   apply(event: any): boolean {
     if (!event) return false;

@@ -61,6 +61,11 @@
 
   let myBadge = $derived(session.user?.username ? badgeUrl(session.user.username) : '');
 
+  $effect(() => {
+    void session.badgeVersion;
+    badgeFailed = false;
+  });
+
   function save() {
     session.saveSettings();
   }
@@ -292,6 +297,9 @@
             {:else}
               <span class="val-muted">None</span>
             {/if}
+            <button type="button" class="md-btn small" onclick={() => (ui.badgeEditorOpen = true)}>
+              Change badge
+            </button>
           </div>
         </div>
 
