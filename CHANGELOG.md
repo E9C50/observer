@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.0.8
+
+### Server Welcome Announcement Dialog
+- **Official-style `welcomeText` announcement modal (`dlg-world-welcome`)**: Automatically displays the private/custom server's `serverData.welcomeText` announcement popup once per connection with official Screeps styling (`#494949` dialog, `#3f51b5` OK button, Escape/backdrop dismiss).
+- **Safe rich HTML, proxied images & clickable links**: Sanitizes announcement HTML safely while preserving rich formatting and scoped `<style>` blocks, proxies relative and `http://` images through `sproxy`, opens external links in the system default browser, and supports `#!/room/...` jump links.
+- **Top navbar reopen button**: Adds a subtle announcement icon button in the header whenever the connected server provides `welcomeText`, allowing you to view the announcement again at any time.
+
 ## v0.0.7
 
 ### Official API Rate-Limit Detection & Temporary Unlock

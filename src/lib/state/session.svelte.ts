@@ -64,6 +64,8 @@ class SessionState {
   /** null on private servers without shards */
   shard = $state<string | null>(null);
   serverVersion = $state<any>(null);
+  /** Incremented on every successful connect so per-session UI (e.g. welcome dialog) triggers once */
+  connectionSeq = $state(0);
 
   gameTime = $state(0);
   tickRate = $state(0); // seconds per tick (measured)
@@ -103,6 +105,12 @@ class SessionState {
 
   get userId(): string | null {
     return this.user?._id ?? null;
+  }
+
+  /** Private/custom server welcome announcement HTML from `GET /api/version` (`serverData.welcomeText`). */
+  get welcomeText(): string {
+    const raw = this.serverVersion?.serverData?.welcomeText;
+    return typeof raw === 'string' ? raw.trim() : '';
   }
 
   get activeRateLimits(): RateLimitBucket[] {
@@ -386,6 +394,7 @@ class SessionState {
       await this.connectSocket();
       this.fetchTickRate();
       this.startPolling();
+      this.connectionSeq++;
       this.status = 'online';
       this.pushConsole('system', `Connected to ${server.name} as ${me.username}`);
       return true;
@@ -547,6 +556,7 @@ class SessionState {
     this.socket?.close();
     this.socket = null;
     this.api = null;
+    this.serverVersion = null;
     this.user = null;
     this.status = 'idle';
     this.shards = [];

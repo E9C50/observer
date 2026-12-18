@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { session } from '../lib/state/session.svelte';
   import { ui } from '../lib/state/ui.svelte';
   import Header from './Header.svelte';
@@ -9,10 +10,29 @@
   import BottomPanel from './panel/BottomPanel.svelte';
   import PageHost from './pages/PageHost.svelte';
   import Toast from './Toast.svelte';
+  import WelcomeDialog from './WelcomeDialog.svelte';
   import { clearSelection } from './actions';
 
   let bodyEl = $state<HTMLDivElement | null>(null);
   let dock = $derived(session.settings.panelDock);
+  let lastWelcomeSeq = 0;
+
+  // Automatically display the server's `welcomeText` announcement once per connection
+  // (matching official Screeps `dlg-world-welcome`).
+  $effect(() => {
+    const seq = session.connectionSeq;
+    const text = session.welcomeText;
+    if (seq > 0 && seq !== lastWelcomeSeq && text) {
+      lastWelcomeSeq = seq;
+      ui.welcomeOpen = true;
+    } else if (seq === 0) {
+      ui.welcomeOpen = false;
+    }
+  });
+
+  onDestroy(() => {
+    ui.welcomeOpen = false;
+  });
 
   // pause the WebGL loop while a full page covers the world (saves CPU/GPU)
   $effect(() => {
@@ -25,6 +45,13 @@
   });
 
   function onKey(e: KeyboardEvent) {
+    if (ui.welcomeOpen) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        ui.welcomeOpen = false;
+      }
+      return;
+    }
     const t = e.target as HTMLElement;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable || t.closest('.cm-editor'))) return;
     const w = ui.world;
@@ -89,6 +116,7 @@
     {/if}
   </div>
   <SideMenu />
+  <WelcomeDialog />
   <Toast />
   {#if session.socketState === 'closed' || session.socketState === 'connecting'}
     <div class="conn-banner">Connection lost — reconnecting…</div>

@@ -9,6 +9,7 @@ class UiState {
   page = $state<Page>('world');
   menuOpen = $state(false);
   displayOptionsOpen = $state(false);
+  welcomeOpen = $state(false);
   asideOpen = $state(true);
   bottomOpen = $state(true);
   bottomHeight = $state(260);
