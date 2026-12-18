@@ -12,6 +12,10 @@
   } from '../../lib/state/config';
   import { isTauri } from '../../lib/api/http';
   import { idbClear } from '../../lib/game/idb';
+  import { terrainRepo } from '../../lib/game/terrain';
+  import { clearBadgeCache } from '../../lib/world/badges';
+  import { clearSelection } from '../actions';
+  import { clearRoomThumbnailCache } from './RoomThumbnail.svelte';
   import PageBar from './PageBar.svelte';
   import { badgeUrl, fmtCredits } from './helpers';
 
@@ -227,14 +231,25 @@
     clearingCache = true;
     cacheStatus = '';
     try {
+      // 1. Destroy live map sectors, detail rooms & stats before clearing caches so nothing
+      //    retains stale terrain textures or badge sprites.
+      clearSelection();
+      ui.world?.reloadAfterCacheClear();
+      // 2. Wipe in-memory terrain (and cancel/invalidate any in-flight fetches before IDB clear),
+      //    plus cross-shard thumbnail terrain & badge texture caches.
+      terrainRepo.clear();
+      clearRoomThumbnailCache();
+      clearBadgeCache();
+      // 3. Wipe persistent IndexedDB & native proxy disk cache.
       await idbClear();
       if (isTauri) {
         await invoke('clear_proxy_cache');
-        cacheStatus = 'Terrain IndexedDB and native HTTP proxy cache cleared.';
+        cacheStatus = 'Cleared memory, terrain IndexedDB, badge, and native HTTP proxy caches. Map will reload fresh data.';
       } else {
-        cacheStatus = 'Terrain IndexedDB cache cleared.';
+        cacheStatus = 'Cleared memory, terrain IndexedDB, and badge caches. Map will reload fresh data.';
       }
-      ui.showToast('Cache cleared');
+      badgeFailed = false;
+      ui.showToast('Cache cleared — map will reload');
     } catch (e: any) {
       cacheStatus = 'Failed to clear cache: ' + (e?.message || String(e));
       ui.showToast('Failed to clear cache', 'error');

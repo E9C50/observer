@@ -44,6 +44,7 @@ function devProxy(): Plugin {
             'Access-Control-Expose-Headers',
             'X-Token, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After, X-Proxy-Cache',
           );
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
           res.end(Buffer.from(await r.arrayBuffer()));
         } catch (e) {
           res.statusCode = 502;

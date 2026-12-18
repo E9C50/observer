@@ -4,6 +4,7 @@
  */
 import { ScreepsApi, ApiError, type RateLimitEvent } from '../api/api';
 import { ScreepsSocket } from '../api/socket';
+import { terrainRepo } from '../game/terrain';
 import {
   type ServerConfig,
   type Settings,
@@ -542,6 +543,7 @@ class SessionState {
     this.rateLimitHeaderEndpoints.clear();
     this.lastRateLimitConsoleAt = {};
     this.authTokenUsed = '';
+    terrainRepo.clear();
     this.socket?.close();
     this.socket = null;
     this.api = null;

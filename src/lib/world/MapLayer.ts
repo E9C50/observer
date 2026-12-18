@@ -844,6 +844,7 @@ export class MapLayer {
     this.paintQueue = [];
     this.dirtyMapRooms.clear();
     this.roomMapCache.clear();
+    this.detailRooms.clear();
     this.lastSocket = null;
     this.sectors.forEach((sec) => sec.destroy());
     this.sectors.clear();

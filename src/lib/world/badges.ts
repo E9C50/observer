@@ -6,6 +6,7 @@
 import { Texture, Assets, SVGResource, BaseTexture, MIPMAP_MODES } from 'pixi.js';
 
 const cache = new Map<string, Promise<Texture>>();
+const registeredAliases = new Set<string>();
 const BADGE_PX = 256;
 
 export function isBadgeUrl(url: string) {
@@ -16,7 +17,7 @@ export function loadBadgeTexture(url: string): Promise<Texture> {
   let p = cache.get(url);
   if (!p) {
     p = (async () => {
-      const res = await fetch(url);
+      const res = await fetch(url, { cache: 'no-store' });
       if (!res.ok) throw new Error(`badge ${res.status}`);
       let svg = await res.text();
       if (!/\swidth=/.test(svg.slice(0, 200))) {
@@ -36,5 +37,15 @@ export function loadBadgeTexture(url: string): Promise<Texture> {
 
 /** synchronous accessor used by the engine: returns cached texture or undefined */
 export function registerBadgeInAssets(alias: string, tex: Texture) {
-  if (!Assets.cache.has(alias)) Assets.cache.set(alias, tex);
+  registeredAliases.add(alias);
+  Assets.cache.set(alias, tex);
+}
+
+/** Clears cached badge textures from memory and PIXI Assets cache. */
+export function clearBadgeCache() {
+  cache.clear();
+  for (const alias of registeredAliases) {
+    if (Assets.cache.has(alias)) Assets.cache.remove(alias);
+  }
+  registeredAliases.clear();
 }

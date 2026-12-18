@@ -1102,6 +1102,23 @@ export class WorldView {
     this.lastMapKey = '';
     this.lastGridKey = '';
     this.lastCameraVersion = -1;
+    this.overlayDirty = true;
+    this.onDetailsChanged?.();
+  }
+
+  /** Destroys all cached room/map graphics so the map reloads cleanly from the server. */
+  reloadAfterCacheClear() {
+    [...this.details.keys()].forEach((n) => this.destroyDetail(n));
+    this.creationQueue = [];
+    this.pendingRemoval.clear();
+    this.map.reset();
+    this.mapVisuals.clear();
+    this.mapVisuals.subscribe();
+    this.lastMapKey = '';
+    this.lastGridKey = '';
+    this.lastCameraVersion = -1;
+    this.overlayDirty = true;
+    this.onDetailsChanged?.();
   }
 
   metrics() {

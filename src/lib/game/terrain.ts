@@ -14,9 +14,23 @@ class TerrainRepo {
   private timer: any = null;
   private listeners = new Set<Listener>();
   private scope = '';
+  /** Bumped on clear/scope change so in-flight requests never repopulate stale terrain. */
+  private gen = 0;
 
   private keyPrefix() {
     return `terrain:${session.server?.url || ''}:${session.shard || ''}:`;
+  }
+
+  /** Clears all in-memory terrain and invalidates any in-flight fetches. */
+  clear() {
+    this.gen++;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.cache.clear();
+    this.pending.clear();
+    this.inflight.clear();
   }
 
   /** must be called when server or shard changes */
@@ -24,9 +38,7 @@ class TerrainRepo {
     const scope = this.keyPrefix();
     if (scope !== this.scope) {
       this.scope = scope;
-      this.cache.clear();
-      this.pending.clear();
-      this.inflight.clear();
+      this.clear();
     }
   }
 
@@ -86,16 +98,16 @@ class TerrainRepo {
     this.pending.delete(room);
     this.inflight.add(room);
     const prefix = this.keyPrefix();
+    const gen = this.gen;
 
     try {
       const cached = await idbGetMany([prefix + room]);
+      if (gen !== this.gen || prefix !== this.keyPrefix()) return null;
       const v = cached.get(prefix + room);
       if (v !== undefined) {
-        if (prefix === this.keyPrefix()) {
-          this.cache.set(room, v);
-          this.inflight.delete(room);
-          this.emit(room, v);
-        }
+        this.cache.set(room, v);
+        this.inflight.delete(room);
+        this.emit(room, v);
         return v;
       }
 
@@ -104,7 +116,7 @@ class TerrainRepo {
         `game/rooms?encoded=true${session.shard ? `&shard=${session.shard}` : ''}`,
         { rooms: [room] },
       );
-      if (prefix !== this.keyPrefix()) return null;
+      if (gen !== this.gen || prefix !== this.keyPrefix()) return null;
       const item = (res.rooms || []).find((x) => x && x.room === room && typeof x.terrain === 'string');
       const t = item ? item.terrain : null;
       this.cache.set(room, t);
@@ -114,8 +126,8 @@ class TerrainRepo {
       return t;
     } catch (e) {
       console.warn('[terrain] priority fetch failed', room, e);
-      this.inflight.delete(room);
-      return this.load(room);
+      if (gen === this.gen) this.inflight.delete(room);
+      return gen === this.gen ? this.load(room) : null;
     }
   }
 
@@ -128,12 +140,14 @@ class TerrainRepo {
     const api = session.api;
     if (!api) return;
     const prefix = this.keyPrefix();
+    const gen = this.gen;
     const rooms = [...this.pending];
     this.pending.clear();
     rooms.forEach((r) => this.inflight.add(r));
 
     // 1. persistent cache
     const cached = await idbGetMany(rooms.map((r) => prefix + r));
+    if (gen !== this.gen || prefix !== this.keyPrefix()) return;
     const missing: string[] = [];
     for (const r of rooms) {
       const v = cached.get(prefix + r);
@@ -145,6 +159,7 @@ class TerrainRepo {
     }
     // 2. network, in chunks
     for (let i = 0; i < missing.length; i += 100) {
+      if (gen !== this.gen || prefix !== this.keyPrefix()) return;
       const chunk = missing.slice(i, i + 100);
       try {
         const res = await api.req<{ rooms: { room: string; terrain: string }[] }>(
@@ -152,7 +167,7 @@ class TerrainRepo {
           `game/rooms?encoded=true${session.shard ? `&shard=${session.shard}` : ''}`,
           { rooms: chunk },
         );
-        if (prefix !== this.keyPrefix()) return; // scope changed meanwhile
+        if (gen !== this.gen || prefix !== this.keyPrefix()) return; // cleared or scope changed meanwhile
         const got = new Map<string, string>();
         for (const item of res.rooms || []) {
           if (item && item.room && typeof item.terrain === 'string') got.set(item.room, item.terrain);
@@ -168,7 +183,9 @@ class TerrainRepo {
         idbSetMany(toStore);
       } catch (e) {
         console.warn('[terrain] fetch failed', e);
-        for (const r of chunk) this.inflight.delete(r);
+        if (gen === this.gen) {
+          for (const r of chunk) this.inflight.delete(r);
+        }
       }
     }
   }

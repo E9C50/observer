@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.0.7
+
+### Official API Rate-Limit Detection & Temporary Unlock
+- **Per-endpoint rate-limit monitoring**: Exposed `X-RateLimit-*` and `Retry-After` headers through the Rust `sproxy` and Vite dev proxy, and added per-endpoint bucket tracking for HTTP `429` and exhausted quotas (`remaining === 0`) so independent endpoint limits (such as `POST game/map-stats` 60/hour) are never falsely cleared by unrelated global requests.
+- **Yellow bottom-right rate-limit warning button**: Displays a high-visibility yellow warning button in the bottom-right corner of the map viewport with live reset countdown and per-endpoint hover details whenever rate limiting is triggered. Clicking it opens the official Screeps temporary 2-hour rate-limit removal page (`#!/account/auth-tokens/noratelimit?token=<prefix>`) in the external browser via a cross-platform `open_external_url` Tauri command, and automatically checks recovery when returning to the client window.
+- **Rate-limit backoff on map-stats**: `MapLayer` backs off on HTTP `429` instead of retrying every 5 seconds.
+
+### Cache Clearing & Private Server Map Reload Fix
+- **Full multi-layer cache invalidation**: Fixed `Clear cache` in Settings so it now destroys live `WorldView` / `MapLayer` sectors and detail rooms, clears in-memory `terrainRepo` (with generation guarding to prevent in-flight fetches from writing stale terrain back), clears cross-shard room thumbnails and badge textures, wipes IndexedDB, and hardens native `proxy-cache` deletion.
+- **No stale WebView HTTP cache**: Added `Cache-Control: no-store` on `sproxy` responses and `cache: 'no-store'` on API/badge `fetch()` calls, plus in-memory terrain clearing on disconnect, so updated private server maps reload immediately without restarting.
+
+### Inspector Fixes
+- **Power Bank, Deposit, Mineral & Dropped Resources**: Fixed Power Bank `Power` amount reading (`store.power ?? power`), added official `Owner: Power Bank`, added Deposit `Last cooldown` calculation (`ceil(0.001 * harvested^1.2)`) and full deposit/mineral resource names, and fixed dropped non-energy resource amount display.
+
 ## v0.0.6
 
 ### World Map & Live Room Bug Fixes

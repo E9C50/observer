@@ -1,6 +1,9 @@
 <script module lang="ts">
   // Shared cross-shard terrain cache across thumbnail instances
   const crossShardCache = new Map<string, string | null>();
+  export function clearRoomThumbnailCache() {
+    crossShardCache.clear();
+  }
 </script>
 
 <script lang="ts">

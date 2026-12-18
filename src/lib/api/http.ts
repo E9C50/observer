@@ -45,7 +45,7 @@ export async function httpRequest<T = any>(
       headers['Content-Type'] = 'application/json; charset=utf-8';
     }
   }
-  const res = await fetch(proxify(url), { method, headers, body, signal: opts.signal });
+  const res = await fetch(proxify(url), { method, headers, body, signal: opts.signal, cache: 'no-store' });
   let data: any;
   if (opts.raw) {
     data = await res.arrayBuffer();

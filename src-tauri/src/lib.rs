@@ -32,6 +32,10 @@ fn cors(builder: tauri::http::response::Builder) -> tauri::http::response::Build
             "Access-Control-Expose-Headers",
             "X-Token, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After, X-Proxy-Cache",
         )
+        // sproxy manages its own controlled disk cache; disable the WebView's hidden HTTP cache
+        // so clearing proxy-cache takes effect immediately without stale map/badge responses.
+        .header(header::CACHE_CONTROL, "no-store, no-cache, must-revalidate")
+        .header(header::PRAGMA, "no-cache")
 }
 
 fn error_response(status: StatusCode, msg: &str) -> Response<Vec<u8>> {
@@ -182,11 +186,41 @@ async fn handle(state: Arc<ProxyState>, request: Request<Vec<u8>>) -> Response<V
 
 #[tauri::command]
 async fn clear_proxy_cache(app: tauri::AppHandle) -> Result<(), String> {
-    if let Ok(dir) = app.path().app_cache_dir() {
-        let dir = dir.join("proxy-cache");
-        let _ = tokio::fs::remove_dir_all(&dir).await;
+    let dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| format!("failed to locate app cache dir: {}", e))?
+        .join("proxy-cache");
+    match tokio::fs::remove_dir_all(&dir).await {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(remove_err) => {
+            // Fallback (e.g. directory handle briefly held on Windows): remove individual files.
+            let mut rd = tokio::fs::read_dir(&dir)
+                .await
+                .map_err(|_| format!("failed to remove proxy cache: {}", remove_err))?;
+            let mut last_err: Option<String> = None;
+            while let Ok(Some(entry)) = rd.next_entry().await {
+                let path = entry.path();
+                let res = if path.is_dir() {
+                    tokio::fs::remove_dir_all(&path).await
+                } else {
+                    tokio::fs::remove_file(&path).await
+                };
+                if let Err(e) = res {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        last_err = Some(e.to_string());
+                    }
+                }
+            }
+            let _ = tokio::fs::remove_dir(&dir).await;
+            if let Some(err) = last_err {
+                Err(format!("failed to clear some proxy cache files: {}", err))
+            } else {
+                Ok(())
+            }
+        }
     }
-    Ok(())
 }
 
 #[tauri::command]
