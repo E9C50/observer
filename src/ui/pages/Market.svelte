@@ -593,13 +593,11 @@
     return firstKey ? myRoomsByShard[firstKey] : [];
   });
 
-  let sortedDealRooms = $derived.by(() => {
-    const target = dealOrder?.roomName;
-    const list = [...availableMyRooms];
-    if (!target) return list;
-    list.sort((a, b) => (roomLinearDist(a, target) ?? 9999) - (roomLinearDist(b, target) ?? 9999));
-    return list;
+  let validTargetRoom = $derived.by(() => {
+    const r = targetRoom.trim().toUpperCase();
+    return /^[WE]\d+[NS]\d+$/i.test(r) ? r : '';
   });
+  let canQuickDeal = $derived(isIntershardResource || Boolean(validTargetRoom));
 
   let dealIsIntershard = $derived(
     dealOrder
@@ -641,18 +639,21 @@
     return `Game.market.createOrder(${JSON.stringify(payload)})`;
   });
 
-  async function openDealModal(order: MarketOrder) {
+  function openDealModal(order: MarketOrder) {
+    const orderIsIntershard =
+      !order.roomName ||
+      order.resourceType === 'cpuUnlock' ||
+      order.resourceType === 'pixel' ||
+      order.resourceType === 'accessKey' ||
+      order.resourceType === 'token';
+    if (!orderIsIntershard && !validTargetRoom) {
+      ui.showToast('Please enter a Target room above first to calculate range', 'error');
+      return;
+    }
     dealError = '';
     dealOrder = order;
     dealAmount = Math.max(1, Number(order.amount) || Number(order.remainingAmount) || 1);
-    await ensureMyRooms();
-    const list = sortedDealRooms;
-    if (!dealIsIntershard) {
-      const typed = targetRoom.trim().toUpperCase();
-      dealRoom = /^[WE]\d+[NS]\d+$/i.test(typed) ? typed : (list[0] || session.currentRoom || '');
-    } else {
-      dealRoom = '';
-    }
+    dealRoom = orderIsIntershard ? '' : validTargetRoom;
   }
 
   async function openCreateOrderModal() {
@@ -1497,6 +1498,8 @@
                 type="text"
                 bind:value={targetRoom}
                 list="dlg-my-rooms"
+                placeholder="Room"
+                title="Enter target room to calculate range and enable quick Buy/Sell"
                 aria-label="Target room"
               />
               <datalist id="dlg-my-rooms">
@@ -1578,8 +1581,8 @@
                   <button
                     type="button"
                     class="deal-btn buy"
-                    disabled={(o.amount || 0) <= 0}
-                    title="Quick buy from this order"
+                    disabled={(o.amount || 0) <= 0 || !canQuickDeal}
+                    title={!canQuickDeal ? 'Enter Target room above to calculate range first' : 'Quick buy from this order'}
                     onclick={() => openDealModal(o)}
                   >
                     Buy
@@ -1667,8 +1670,8 @@
                   <button
                     type="button"
                     class="deal-btn sell"
-                    disabled={(o.amount || 0) <= 0}
-                    title="Quick sell to this order"
+                    disabled={(o.amount || 0) <= 0 || !canQuickDeal}
+                    title={!canQuickDeal ? 'Enter Target room above to calculate range first' : 'Quick sell to this order'}
                     onclick={() => openDealModal(o)}
                   >
                     Sell
@@ -1738,7 +1741,7 @@
         <button type="button" class="mm-close" onclick={() => (dealOrder = null)}>×</button>
       </div>
 
-      <div class="mm-meta-strip">
+      <div class="mm-meta-strip" class:cols-4={!dealIsIntershard}>
         <div>
           <span class="k">Unit Price</span>
           <span class="v mono">{fmtPrice(dealOrder.price)} cr</span>
@@ -1751,6 +1754,12 @@
           <span class="k">Order Room</span>
           <span class="v">{dealOrder.roomName || 'Intershard'}</span>
         </div>
+        {#if !dealIsIntershard}
+          <div>
+            <span class="k">Target Room</span>
+            <span class="v">{dealRoom}{dealDistance !== null ? ` (dist ${dealDistance})` : ''}</span>
+          </div>
+        {/if}
       </div>
 
       <div class="mm-field">
@@ -1778,31 +1787,6 @@
           disabled={dealSubmitting}
         />
       </div>
-
-      {#if !dealIsIntershard}
-        <div class="mm-field">
-          <label for="deal-room">Your Terminal Room</label>
-          {#if sortedDealRooms.length > 0}
-            <select id="deal-room" bind:value={dealRoom} disabled={dealSubmitting}>
-              {#each sortedDealRooms as rm (rm)}
-                {@const d = roomLinearDist(rm, dealOrder.roomName)}
-                {@const ec = calcTransferEnergy(Math.max(1, Number(dealAmount) || 0), rm, dealOrder.roomName)}
-                <option value={rm}>
-                  {rm}{d !== null ? ` · dist ${d}` : ''}{ec !== null ? ` · ~${fmtRound(ec)} energy` : ''}
-                </option>
-              {/each}
-            </select>
-          {:else}
-            <input
-              id="deal-room"
-              type="text"
-              placeholder="e.g. W1N1"
-              bind:value={dealRoom}
-              disabled={dealSubmitting}
-            />
-          {/if}
-        </div>
-      {/if}
 
       <div class="mm-summary">
         <div class="sum-row">
@@ -3203,6 +3187,9 @@
     background: #16181e;
     border-radius: 4px;
     border: 1px solid rgba(255, 255, 255, 0.05);
+  }
+  .mm-meta-strip.cols-4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   .mm-meta-strip > div {
     display: flex;

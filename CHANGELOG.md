@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.0.6
+
+### World Map & Live Room Bug Fixes
+- **Clear stale owner badges when rooms lose control**: Fixed `MapLayer` `map-stats` caching so omitted fields (`own`, `safeMode`, `sign`, etc.) are properly cleared instead of carried forward indefinitely; reduced visible map-stats refresh TTL to 30s and added live `syncStatsFromRoomState()` syncing from active detailed rooms.
+- **Fix live controller badge leak & expired reservations**: Fixed `userBadge.js` throwing away `GameObject.scope` so old player badges are destroyed immediately when a live controller loses control or changes owner, and ignored expired `reservation` entries (`endTime <= gameTime`) in the room sidebar.
+
+### Inspector, Building, Power Creeps & Market UX
+- **Destroy Structure button in right inspector (including hostile & unowned structures)**: Any destructible structure inside a room you control (your own structures, unowned roads/walls/containers, and leftover hostile structures, excluding indestructible border walls) now shows a **Destroy this structure** button with hostile-creep guard and inline Confirm/Cancel.
+- **Continuous construction site placement**: Placing a construction site now stays in Construct mode with the Construct panel open so you can place multiple sites continuously (right-click, `Esc`, or click the toolbar button to exit).
+- **Power Creeps total level & Delete button**: Fixed SVG paint order so the level number renders crisply inside the Operator icon, added a clear `Lvl N` total-level badge on every Power Creep card, fixed `isSpawned()` detection for unspawned Power Creeps, and made the **Delete** button always visible next to `Upgrade` (with official spawned-creep guard and inline confirmation / 24h cancel support).
+- **Streamlined Market quick deal**: Non-intershard orders now require entering a valid `Target room` to calculate `Range` before enabling quick `Buy` / `Sell`, and the Quick Deal modal directly uses that target room without a redundant room picker.
+
 ## v0.0.5
 
 ### Official Market Parity & Quick Trading

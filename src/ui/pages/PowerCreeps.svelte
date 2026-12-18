@@ -111,7 +111,22 @@
   let canSaveTool = $derived(isNewCreep ? freeLevels >= totalGplCost : draftAdded > 0);
 
   function isSpawned(pc: PowerCreep): boolean {
-    return pc.spawnCooldownTime === null || Boolean(pc.shard) || Boolean(pc.room);
+    return Boolean(pc.room) || Boolean(pc.shard);
+  }
+
+  function creepLevel(pc: PowerCreep): number {
+    if (typeof pc.level === 'number' && !Number.isNaN(pc.level)) return pc.level;
+    if (!pc.powers) return 0;
+    return Object.values(pc.powers).reduce((s, p) => s + (Number(p?.level) || 0), 0);
+  }
+
+  function requestDelete(pc: PowerCreep) {
+    if (isSpawned(pc)) {
+      ui.showToast('You cannot delete a Power Creep which is spawned in the world', 'error');
+      return;
+    }
+    confirmRenameId = null;
+    confirmDeleteId = confirmDeleteId === pc._id ? null : pc._id;
   }
 
   function fmtCountdown(targetMs: number): string {
@@ -431,9 +446,6 @@
     {/if}
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28.32 29.97" aria-hidden="true">
       <g>
-        {#if lvl !== null}
-          <text x="50%" y="59%" dominant-baseline="middle" text-anchor="middle" class="lvl-txt">{lvl}</text>
-        {/if}
         <polygon points="7.7 0 7.7 1.98 10.48 7.76 13.08 7.76 13.08 8.21 15.24 8.21 15.24 7.76 17.83 7.76 20.62 1.98 20.62 0 7.7 0" />
         <polygon points="8.04 25.05 10.84 27.24 11.52 29.72 7.59 27.45 8.04 25.05" />
         <polygon points="20.27 25.05 17.48 27.24 16.8 29.72 20.73 27.45 20.27 25.05" />
@@ -442,6 +454,9 @@
         <polygon points="6.4 26.06 0 17.74 0 15.79 6.86 23.66 6.4 26.06" />
         <polygon points="21.92 26.06 28.32 17.74 28.32 15.79 21.46 23.66 21.92 26.06" />
         <circle cx="14.14" cy="17.949" r="8.017" class="core-ring" />
+        {#if lvl !== null}
+          <text x="14.14" y="18.35" dominant-baseline="middle" text-anchor="middle" class="lvl-txt">{lvl}</text>
+        {/if}
       </g>
     </svg>
   </span>
@@ -748,6 +763,7 @@
           <div class="tc-left">
             <div class="tc-icon-lg">{@render operatorSvg(draftLevel, false)}</div>
             <div class="tc-name">{toolCreep.name}</div>
+            <span class="ct-level">Lvl {draftLevel}</span>
             <span class="tc-class">{toolCreep.className || 'operator'}</span>
             {#if draftAdded > 0}
               <span class="tc-delta">Lvl {baseLevel} → {draftLevel} (+{draftAdded})</span>
@@ -890,10 +906,11 @@
         <!-- Creep Cards (._creep) -->
         <div class="creeps-stack">
           {#each creeps as pc (pc._id)}
+            {@const lvl = creepLevel(pc)}
             {@const spawned = isSpawned(pc)}
             {@const learned = learnedPowers(pc)}
-            {@const maxHits = pc.hitsMax ?? (Number(pc.level) + 1) * 1000}
-            {@const maxStore = pc.storeCapacity ?? (Number(pc.level) + 1) * 100}
+            {@const maxHits = pc.hitsMax ?? (lvl + 1) * 1000}
+            {@const maxStore = pc.storeCapacity ?? (lvl + 1) * 100}
             {@const isDeleteConfirm = confirmDeleteId === pc._id}
             {@const isRenameConfirm = confirmRenameId === pc._id}
             {@const isScheduledDelete = Boolean(pc.deleteTime && pc.deleteTime > now)}
@@ -948,7 +965,7 @@
               <!-- Top Row (app-power-creep) -->
               <div class="creep-top">
                 <div class="ct-left">
-                  <div class="ct-icon">{@render operatorSvg(pc.level || 0, false)}</div>
+                  <div class="ct-icon">{@render operatorSvg(lvl, false)}</div>
 
                   {#if renamingId === pc._id}
                     <form class="inline-rename-form" onsubmit={(e) => requestConfirmRename(pc, e)}>
@@ -963,6 +980,8 @@
                   {:else}
                     <h6 class="ct-name">{pc.name}</h6>
                   {/if}
+
+                  <span class="ct-level" title="Total level {lvl} (uses {lvl + 1} GPL)">Lvl {lvl}</span>
 
                   {#if !spawned && !pc.deleteTime}
                     <button
@@ -1000,17 +1019,15 @@
                     <button type="button" class="btn-upgrade-pill" onclick={() => openUpgradeTool(pc)}>
                       Upgrade
                     </button>
-                    {#if !spawned && !pc.deleteTime}
+                    {#if !isScheduledDelete}
                       <button
                         type="button"
-                        class="ico-remove"
-                        title="Delete creep"
-                        onclick={() => {
-                          confirmRenameId = null;
-                          confirmDeleteId = pc._id;
-                        }}
+                        class="btn-delete-pill"
+                        class:spawned-locked={spawned}
+                        title={spawned ? 'Cannot delete while spawned in the world' : 'Delete creep'}
+                        onclick={() => requestDelete(pc)}
                       >
-                        ✕
+                        Delete
                       </button>
                     {/if}
                   </div>
@@ -1501,6 +1518,19 @@
     color: #d8d8d8;
     white-space: nowrap;
   }
+  .ct-level {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: 10px;
+    background: rgba(204, 61, 62, 0.16);
+    border: 1px solid rgba(204, 61, 62, 0.42);
+    color: #ff9a9b;
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
   .inline-name-input {
     width: 160px;
     background: #14161b;
@@ -1566,16 +1596,35 @@
     border-color: rgba(108, 130, 255, 0.7);
     text-shadow: 0 0 18px #6c82ff;
   }
-  .ico-remove {
-    background: none;
-    border: none;
-    color: #555;
-    font-size: 12px;
+  .btn-delete-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 22px;
+    padding: 0 10px;
+    background: transparent;
+    border: 1px solid rgba(236, 58, 60, 0.35);
+    border-radius: 11px;
+    color: #d96b6d;
+    font-size: 11px;
     cursor: pointer;
-    padding: 2px 4px;
+    transition: all 0.2s;
   }
-  .ico-remove:hover {
-    color: #5973ff;
+  .btn-delete-pill:hover {
+    color: #fff;
+    background: rgba(236, 58, 60, 0.25);
+    border-color: rgba(236, 58, 60, 0.75);
+  }
+  .btn-delete-pill.spawned-locked {
+    opacity: 0.45;
+    border-color: rgba(255, 255, 255, 0.14);
+    color: #888;
+  }
+  .btn-delete-pill.spawned-locked:hover {
+    opacity: 0.8;
+    background: rgba(255, 255, 255, 0.05);
+    color: #ccc;
+    border-color: rgba(255, 255, 255, 0.28);
   }
 
   /* Inline confirmation overlays (official ._confirm) */

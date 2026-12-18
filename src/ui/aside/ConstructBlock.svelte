@@ -71,6 +71,7 @@
 </script>
 
 <AsideBlock id="construct" title="Construct" highlight={true} defaultOpen={true}>
+  <div class="construct-hint">Click tiles to place continuously · Right-click or Esc to exit</div>
   <div class="construct-list">
     {#each ITEMS as item (item.type)}
       {@const avail = availability(item.type)}
@@ -98,6 +99,15 @@
 </AsideBlock>
 
 <style>
+  .construct-hint {
+    margin: -10px -10px 10px;
+    padding: 5px 10px;
+    background: rgba(63, 81, 181, 0.16);
+    border-bottom: 1px solid #383838;
+    font-size: 10px;
+    color: #b7c2ff;
+    line-height: 1.35;
+  }
   .construct-list {
     margin: -10px;
     display: flex;

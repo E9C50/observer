@@ -106,7 +106,7 @@ export async function handleCellClick(c: CellClick) {
       }
       const r = await run('Construct', () => api.createConstruction(c.room, c.x, c.y, type, name, shard));
       if (r) ui.showToast(`Construction site (${type}) placed at ${c.room} ${c.x},${c.y}`);
-      if (!c.shift) ui.mode = 'view';
+      // Stay in construct mode so players can place multiple sites continuously (right-click / Esc / toolbar to exit)
       break;
     }
     case 'flag': {
@@ -215,8 +215,8 @@ export async function removeConstructionSite(room: string, id: string) {
   if (r) ui.showToast('Construction site removed');
 }
 
-export async function destroyStructure(room: string, id: string, user: string) {
-  if (!window.confirm('Destroy this structure? This cannot be undone.')) return;
+export async function destroyStructure(room: string, id: string, user: string, skipConfirm = false) {
+  if (!skipConfirm && !window.confirm('Destroy this structure? This cannot be undone.')) return;
   const r = await run('Destroy', () =>
     session.api!.addObjectIntent(room, 'room', 'destroyStructure', [{ id, roomName: room, user }], session.shard ?? undefined),
   );

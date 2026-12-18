@@ -43,7 +43,24 @@
     ticksLeft,
   } from './helpers';
 
-  const NON_STRUCTURE_TYPES = new Set(['controller', 'flag', 'creep', 'powerCreep', 'constructionSite']);
+  const DESTRUCTIBLE_STRUCTURE_TYPES = new Set([
+    'spawn',
+    'extension',
+    'road',
+    'constructedWall',
+    'rampart',
+    'link',
+    'storage',
+    'tower',
+    'observer',
+    'powerSpawn',
+    'extractor',
+    'lab',
+    'terminal',
+    'container',
+    'nuker',
+    'factory',
+  ]);
   const STORAGE_STRUCT_TYPES = new Set([
     'extension',
     'storage',
@@ -87,12 +104,38 @@
   let editRoom = $state('');
   let editX = $state(25);
   let editY = $state(25);
+  let confirmDestroyId = $state<string | null>(null);
 
   $effect(() => {
     void ui.selectionSeq;
     copiedId = null;
     editPosId = null;
+    confirmDestroyId = null;
   });
+
+  function hasHostileCreeps(state: any): boolean {
+    if (!state?.objects || !session.userId) return false;
+    let hostile = false;
+    state.objects.forEach((o: any) => {
+      if ((o.type === 'creep' || o.type === 'powerCreep') && o.user && o.user !== session.userId) {
+        hostile = true;
+      }
+    });
+    return hostile;
+  }
+
+  function startDestroyConfirm(id: string, state: any) {
+    if (hasHostileCreeps(state)) {
+      ui.showToast('It is not allowed to destroy a structure when hostile creeps are in the room.', 'error');
+      return;
+    }
+    confirmDestroyId = id;
+  }
+
+  async function confirmDestroy(room: string, id: string, controllerUser: string) {
+    confirmDestroyId = null;
+    await destroyStructure(room, id, controllerUser, true);
+  }
 
   function openEditPos(id: string, room: string, x: number, y: number) {
     if (editPosId === id) {
@@ -151,7 +194,7 @@
 
     return entries.map(({ obj, state, room }) => {
       const gameTime = state.gameTime || gtFallback;
-      const controllerUser = state.controller()?.user || session.userId || '';
+      const controllerUser = state.controller()?.user || '';
       return {
         obj,
         state,
@@ -235,7 +278,11 @@
 {#each inspectedItems as item (`${ui.selectionSeq}:${item.obj._id}`)}
   {@const { obj, state, room, gameTime, store, controllerUser } = item}
   {@const isOwn = !!session.userId && obj.user === session.userId}
-  {@const isOwnStructure = isOwn && !NON_STRUCTURE_TYPES.has(obj.type)}
+  {@const isMyRoom = !!session.userId && controllerUser === session.userId}
+  {@const isDestructibleType = DESTRUCTIBLE_STRUCTURE_TYPES.has(obj.type)}
+  {@const isIndestructibleWall = obj.type === 'constructedWall' && Boolean(obj.decayTime && !obj.user)}
+  {@const isOwnStructure = isOwn && isDestructibleType}
+  {@const canDestroyStructure = isMyRoom && isDestructibleType && !isIndestructibleWall}
   {@const effects = extractEffects(obj)}
 
   <AsideBlock
@@ -1001,7 +1048,7 @@
         </div>
       {/if}
 
-      <!-- Own structure controls: Notify when attacked + Destroy -->
+      <!-- Own structure notification toggle -->
       {#if isOwnStructure}
         <label class="notify-check">
           <input
@@ -1011,14 +1058,42 @@
           />
           <span>Notify me when attacked</span>
         </label>
+      {/if}
+
+      <!-- Destroy structure (any buildable structure in your controlled room, including roads/walls/containers & hostile structures) -->
+      {#if canDestroyStructure}
         <div class="actions">
-          <button
-            type="button"
-            class="aside-btn warn-btn"
-            onclick={() => destroyStructure(room, obj._id, controllerUser)}
-          >
-            Destroy this structure
-          </button>
+          {#if confirmDestroyId === obj._id}
+            <div class="destroy-confirm">
+              <div class="destroy-confirm-text">
+                Destroy this {isOwn || !obj.user ? 'structure' : 'hostile structure'}? This cannot be undone.
+              </div>
+              <div class="destroy-confirm-row">
+                <button
+                  type="button"
+                  class="aside-btn danger-solid"
+                  onclick={() => confirmDestroy(room, obj._id, controllerUser)}
+                >
+                  Confirm
+                </button>
+                <button
+                  type="button"
+                  class="aside-btn"
+                  onclick={() => (confirmDestroyId = null)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          {:else}
+            <button
+              type="button"
+              class="aside-btn warn-btn"
+              onclick={() => startDestroyConfirm(obj._id, state)}
+            >
+              Destroy this structure
+            </button>
+          {/if}
         </div>
       {/if}
     </div>
@@ -1354,6 +1429,38 @@
   .aside-btn.warn-btn:hover:not(:disabled) {
     background: rgba(255, 152, 0, 0.14);
     color: #ffb74d;
+  }
+  .aside-btn.danger-solid {
+    background: #c62828;
+    color: #fff;
+  }
+  .aside-btn.danger-solid:hover:not(:disabled) {
+    background: #e53935;
+  }
+  .destroy-confirm {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 6px;
+    border-radius: 2px;
+    background: rgba(198, 40, 40, 0.14);
+    border: 1px solid rgba(229, 57, 53, 0.35);
+  }
+  .destroy-confirm-text {
+    font-size: 11px;
+    color: #ffb3b3;
+    line-height: 1.35;
+  }
+  .destroy-confirm-row {
+    display: flex;
+    gap: 4px;
+  }
+  .destroy-confirm-row .aside-btn {
+    flex: 1;
+    color: #ddd;
+  }
+  .destroy-confirm-row .aside-btn.danger-solid {
+    color: #fff;
   }
   .link-btn {
     background: none;
