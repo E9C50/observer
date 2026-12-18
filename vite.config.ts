@@ -29,11 +29,21 @@ function devProxy(): Plugin {
           }
           const r = await fetch(target, { method: req.method, headers, body });
           res.statusCode = r.status;
-          for (const h of ['content-type', 'x-token', 'x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset']) {
+          for (const h of [
+            'content-type',
+            'x-token',
+            'x-ratelimit-limit',
+            'x-ratelimit-remaining',
+            'x-ratelimit-reset',
+            'retry-after',
+          ]) {
             const v = r.headers.get(h);
             if (v) res.setHeader(h, v);
           }
-          res.setHeader('Access-Control-Expose-Headers', '*');
+          res.setHeader(
+            'Access-Control-Expose-Headers',
+            'X-Token, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After, X-Proxy-Cache',
+          );
           res.end(Buffer.from(await r.arrayBuffer()));
         } catch (e) {
           res.statusCode = 502;

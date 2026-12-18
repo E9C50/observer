@@ -5,6 +5,8 @@
  *  - in a regular browser (dev): the Vite dev-server middleware `/__proxy/`.
  */
 
+import { invoke } from '@tauri-apps/api/core';
+
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 const isWindows = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent);
 
@@ -66,4 +68,19 @@ export async function httpRequest<T = any>(
 /** Loads an image through the proxy and returns a CORS-clean blob/object URL. */
 export function proxiedImageUrl(url: string): string {
   return proxify(url);
+}
+
+/** Opens an http(s) URL in the user's default external browser. */
+export async function openExternalUrl(url: string): Promise<boolean> {
+  if (!/^https?:\/\//i.test(url)) return false;
+  if (isTauri) {
+    try {
+      await invoke('open_external_url', { url });
+      return true;
+    } catch (e) {
+      console.warn('[http] open_external_url failed, falling back to window.open', e);
+    }
+  }
+  const win = window.open(url, '_blank', 'noopener,noreferrer');
+  return Boolean(win);
 }

@@ -16,12 +16,55 @@ export interface RateLimitInfo {
   reset?: number;
 }
 
+export interface RateLimitEvent {
+  endpoint: string;
+  status: number;
+  limit: number | null;
+  remaining: number | null;
+  /** Window reset time in epoch milliseconds, if provided */
+  resetAt: number | null;
+  /** Retry delay in milliseconds (from Retry-After header or 429 body), if provided */
+  retryAfterMs: number | null;
+  hasHeaders: boolean;
+  cached: boolean;
+  authenticated: boolean;
+  message?: string;
+}
+
+function parseFiniteInt(v: string | null): number | null {
+  if (v === null || v.trim() === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function parseRetryAfterMs(headerVal: string | null, data: any): number | null {
+  if (headerVal) {
+    const trimmed = headerVal.trim();
+    if (/^\d+(\.\d+)?$/.test(trimmed)) {
+      const sec = Number(trimmed);
+      if (Number.isFinite(sec) && sec > 0) return Math.round(sec * 1000);
+    } else {
+      const ts = Date.parse(trimmed);
+      if (Number.isFinite(ts) && ts > Date.now()) return ts - Date.now();
+    }
+  }
+  const text = typeof data === 'string' ? data : typeof data?.error === 'string' ? data.error : '';
+  if (text) {
+    const msMatch = /retry after\s+(\d+)\s*ms/i.exec(text);
+    if (msMatch) return Number(msMatch[1]);
+    const sMatch = /retry after\s+(\d+)\s*s\b/i.exec(text);
+    if (sMatch) return Number(sMatch[1]) * 1000;
+  }
+  return null;
+}
+
 export class ScreepsApi {
   token: string | null = null;
   username: string | null = null;
   serverPassword: string | null = null;
   onTokenChange: ((token: string) => void) | null = null;
   onUnauthorized: (() => void) | null = null;
+  onRateLimit: ((ev: RateLimitEvent) => void) | null = null;
   rateLimit: RateLimitInfo = {};
 
   /** @param baseUrl server base url ending with '/', e.g. https://screeps.com/ or http://localhost:21025/ */
@@ -61,20 +104,47 @@ export class ScreepsApi {
       this.token = newToken;
       this.onTokenChange?.(newToken);
     }
-    const rl = res.headers.get('x-ratelimit-remaining');
-    if (rl !== null) {
+    const cached = res.headers.get('x-proxy-cache') === 'HIT';
+    const limit = parseFiniteInt(res.headers.get('x-ratelimit-limit'));
+    const remaining = parseFiniteInt(res.headers.get('x-ratelimit-remaining'));
+    const resetRaw = parseFiniteInt(res.headers.get('x-ratelimit-reset'));
+    const resetAt = resetRaw !== null && resetRaw > 0 ? (resetRaw < 1e12 ? resetRaw * 1000 : resetRaw) : null;
+    const hasHeaders = limit !== null || remaining !== null || resetRaw !== null;
+    if (hasHeaders) {
       this.rateLimit = {
-        limit: Number(res.headers.get('x-ratelimit-limit')),
-        remaining: Number(rl),
-        reset: Number(res.headers.get('x-ratelimit-reset')),
+        limit: limit ?? undefined,
+        remaining: remaining ?? undefined,
+        reset: resetRaw ?? undefined,
       };
     }
+    const cleanPath = path.replace(/^\//, '').split('?')[0];
+    const retryAfterMs = res.status === 429 ? parseRetryAfterMs(res.headers.get('retry-after'), res.data) : null;
+    const message =
+      res.status === 429
+        ? typeof res.data === 'string'
+          ? res.data.trim()
+          : res.data?.error
+            ? String(res.data.error)
+            : 'Rate limit exceeded'
+        : undefined;
+    this.onRateLimit?.({
+      endpoint: `${method} ${cleanPath}`,
+      status: res.status,
+      limit,
+      remaining,
+      resetAt,
+      retryAfterMs,
+      hasHeaders,
+      cached,
+      authenticated: Boolean(this.token),
+      message,
+    });
     if (res.status === 401) {
       this.onUnauthorized?.();
       throw new ApiError('Unauthorized', 401, res.data);
     }
     if (res.status === 429) {
-      throw new ApiError('Rate limit exceeded', 429, res.data);
+      throw new ApiError(message || 'Rate limit exceeded', 429, res.data);
     }
     if (res.status >= 400) {
       const msg = typeof res.data === 'string' ? res.data : res.data?.error || `HTTP ${res.status}`;
@@ -122,6 +192,21 @@ export class ScreepsApi {
   }
   me() {
     return this.get('auth/me');
+  }
+  queryToken(token: string) {
+    return this.get<{
+      ok?: number;
+      token?: {
+        _id?: string;
+        full?: boolean;
+        noRatelimitUntil?: number;
+        nolimitExpires?: number;
+        noRateLimitUntil?: number;
+      };
+      noRatelimitUntil?: number;
+      nolimitExpires?: number;
+      noRateLimitUntil?: number;
+    }>('auth/query-token', { token });
   }
   register(username: string, password: string, email?: string) {
     return this.post('register/submit', { username, password, email });

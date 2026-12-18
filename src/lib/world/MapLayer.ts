@@ -12,6 +12,7 @@ import { loadBadgeTexture } from './badges';
 import { ROOM_SIZE, roomToXY, xyToRoom, isHighway } from '../game/rooms';
 import { MINERAL_COLORS } from '../game/format';
 import { proxify } from '../api/http';
+import { ApiError } from '../api/api';
 import { session } from '../state/session.svelte';
 
 function isHighwayOrCenter(name: string) {
@@ -626,12 +627,16 @@ export class MapLayer {
       } catch (e) {
         if (gen !== this.resetGen) return;
         console.warn('[map] map-stats failed', e);
-        // Short retry backoff (5s) without clobbering existing cached stats or darkening rooms
-        const retryMark = Date.now() - (STATS_TTL_MS - STATS_RETRY_MS);
-        for (const name of chunk) {
+        const isRateLimit = e instanceof ApiError && e.status === 429;
+        // On HTTP 429, back off the full TTL (30s) and abort remaining chunks in this batch
+        // so we don't hammer the rate-limited endpoint every 5s.
+        const retryMark = isRateLimit ? Date.now() : Date.now() - (STATS_TTL_MS - STATS_RETRY_MS);
+        const markRooms = isRateLimit ? rooms.slice(i) : chunk;
+        for (const name of markRooms) {
           const prev = this.stats.get(name);
           this.stats.set(name, { fetchedAt: retryMark, data: prev ? prev.data : undefined });
         }
+        if (isRateLimit) break;
       }
     }
   }

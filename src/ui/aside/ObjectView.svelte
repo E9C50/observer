@@ -6,6 +6,7 @@
     CONTROLLER_LEVELS,
     FLAG_COLORS,
     FLAG_COLOR_NAMES,
+    RESOURCE_NAMES,
     STRUCTURE_NAMES,
     fmtDate,
     fmtNum,
@@ -594,8 +595,9 @@
         {@const regen = ticksLeft(obj.nextRegenerationTime, gameTime)}
         <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
         <div class="prop-line">
-          <span class="label">Type:</span>
+          <span class="label">Mineral:</span>
           <ResourceBadge resource={obj.mineralType} />
+          <span>{RESOURCE_NAMES[obj.mineralType] || obj.mineralType}</span>
         </div>
         {#if obj.density && DENSITY_NAMES[obj.density]}
           <div class="prop-line">
@@ -612,13 +614,18 @@
       {:else if obj.type === 'deposit'}
         {@const cd = cooldownTicks(obj, gameTime)}
         {@const decay = ticksLeft(obj.decayTime, gameTime)}
+        {@const harvested = Number(obj.harvested ?? 0)}
+        {@const lastCd = harvested > 0 ? Math.ceil(0.001 * Math.pow(harvested, 1.2)) : (typeof obj.lastCooldown === 'number' ? obj.lastCooldown : 0)}
         <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
         <div class="prop-line">
-          <span class="label">Type:</span>
+          <span class="label">Deposit:</span>
           <ResourceBadge resource={obj.depositType || ''} />
+          <span>{RESOURCE_NAMES[obj.depositType] || obj.depositType || ''}</span>
         </div>
-        <div class="prop-line"><span class="label">Harvested:</span>{fmtNum(obj.harvested ?? 0)}</div>
-        <div class="prop-line"><span class="label">Last cooldown:</span>{fmtNum(obj.lastCooldown ?? 0)}</div>
+        <div class="prop-line"><span class="label">Harvested:</span>{fmtNum(harvested)}</div>
+        {#if lastCd > 0 || harvested > 0}
+          <div class="prop-line"><span class="label">Last cooldown:</span>{fmtNum(lastCd)}</div>
+        {/if}
         {#if cd > 0}
           <div class="prop-line"><span class="label">Cooldown:</span><span class="warn">{fmtNum(cd)}</span></div>
         {/if}
@@ -896,6 +903,8 @@
       <!-- POWER BANK -->
       {:else if obj.type === 'powerBank'}
         {@const decay = ticksLeft(obj.decayTime, gameTime)}
+        {@const powerAmt = Number(obj.store?.power ?? obj.power ?? 0)}
+        <div class="prop-line"><span class="label">Owner:</span><span>Power Bank</span></div>
         <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
         {#if typeof obj.hits === 'number' && obj.hitsMax > 0}
           <div class="prop-line" title="{fmtNum(obj.hits)} / {fmtNum(obj.hitsMax)}"><span class="label">Hits:</span>{fmtRound(obj.hits)} / {fmtRound(obj.hitsMax)}</div>
@@ -903,7 +912,7 @@
         <div class="prop-line">
           <span class="label">Power:</span>
           <ResourceBadge resource="power" />
-          {fmtNum(obj.power ?? 0)}
+          {fmtNum(powerAmt)}
         </div>
         {#if decay !== null}
           <div class="prop-line"><span class="label">Decay in:</span>{fmtNum(decay)}</div>
@@ -964,11 +973,12 @@
       <!-- DROPPED RESOURCE -->
       {:else if obj.type === 'energy'}
         {@const resType = obj.resourceType || 'energy'}
-        {@const amt = obj.amount ?? obj.energy ?? 0}
+        {@const amt = Number(obj[resType] ?? obj.amount ?? obj.energy ?? 0)}
         <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
         <div class="prop-line">
           <span class="label">Resource:</span>
           <ResourceBadge resource={resType} />
+          <span>{RESOURCE_NAMES[resType] || resType}</span>
         </div>
         <div class="prop-line"><span class="label">Amount:</span>{fmtNum(amt)}</div>
 

@@ -2,7 +2,7 @@
  * Session: the connection to one Screeps server (REST + websocket) and the
  * global reactive game state shared by the UI.
  */
-import { ScreepsApi, ApiError } from '../api/api';
+import { ScreepsApi, ApiError, type RateLimitEvent } from '../api/api';
 import { ScreepsSocket } from '../api/socket';
 import {
   type ServerConfig,
@@ -36,6 +36,16 @@ export interface Credentials {
   password?: string;
 }
 
+export interface RateLimitBucket {
+  endpoint: string;
+  limit: number | null;
+  remaining: number | null;
+  resetAt: number | null;
+  status429: boolean;
+  message?: string;
+  updatedAt: number;
+}
+
 let lineId = 1;
 
 class SessionState {
@@ -62,10 +72,29 @@ class SessionState {
   /** room the camera is centered on */
   currentRoom = $state('');
 
+  /** Active rate-limited API endpoints (HTTP 429 or remaining === 0) */
+  rateLimitedBuckets = $state<Record<string, RateLimitBucket>>({});
+  /** Latest observed rate-limit header snapshot */
+  lastRateLimit = $state<{
+    endpoint: string;
+    limit: number | null;
+    remaining: number | null;
+    resetAt: number | null;
+    updatedAt: number;
+  } | null>(null);
+  /** Reactive clock ticked every 1s only while at least one rate limit is active */
+  rateLimitNow = $state(Date.now());
+
   api: ScreepsApi | null = null;
   socket: ScreepsSocket | null = null;
   private timers: any[] = [];
   private lastTickAt = 0;
+  private rateLimitTimer: any = null;
+  private rateLimitHeaderEndpoints = new Set<string>();
+  private lastRateLimitConsoleAt: Record<string, number> = {};
+  private authTokenUsed = '';
+  private rateLimitUnlockOpenedAt = 0;
+  private rateLimitCheckInFlight = false;
 
   get isOfficial() {
     return this.server?.kind === 'official';
@@ -73,6 +102,206 @@ class SessionState {
 
   get userId(): string | null {
     return this.user?._id ?? null;
+  }
+
+  get activeRateLimits(): RateLimitBucket[] {
+    const now = this.rateLimitNow;
+    const list: RateLimitBucket[] = [];
+    for (const b of Object.values(this.rateLimitedBuckets)) {
+      if (b.resetAt !== null && now >= b.resetAt) continue;
+      list.push(b);
+    }
+    list.sort((a, b) => {
+      if (a.status429 !== b.status429) return a.status429 ? -1 : 1;
+      return (b.resetAt ?? 0) - (a.resetAt ?? 0);
+    });
+    return list;
+  }
+
+  get isRateLimited(): boolean {
+    return this.activeRateLimits.length > 0;
+  }
+
+  get primaryRateLimit(): RateLimitBucket | null {
+    return this.activeRateLimits[0] ?? null;
+  }
+
+  get rateLimitResetInSec(): number | null {
+    const primary = this.primaryRateLimit;
+    if (!primary || primary.resetAt === null) return null;
+    const diff = Math.ceil((primary.resetAt - this.rateLimitNow) / 1000);
+    return diff > 0 ? diff : 0;
+  }
+
+  get hasRecentlyOpenedRateLimitUnlock(): boolean {
+    return this.rateLimitUnlockOpenedAt > 0 && Date.now() - this.rateLimitUnlockOpenedAt < 10 * 60 * 1000;
+  }
+
+  rateLimitUnlockUrl(): string | null {
+    const url = this.server?.url || '';
+    const isOfficialUrl = this.isOfficial || /^https?:\/\/(?:www\.)?screeps\.com(?:\/|$)/i.test(url);
+    if (!isOfficialUrl) return null;
+    let webBase = 'https://screeps.com/a/';
+    try {
+      const parsed = new URL(url || 'https://screeps.com/');
+      const p = parsed.pathname.replace(/\/+$/, '');
+      if (p === '/season' || p === '/ptr') {
+        webBase = `${parsed.origin}${p}/`;
+      } else {
+        webBase = `${parsed.origin}/a/`;
+      }
+    } catch {
+      webBase = 'https://screeps.com/a/';
+    }
+    const tok = (this.authTokenUsed || this.server?.token || this.api?.token || '').trim();
+    if (tok.length >= 8) {
+      return `${webBase}#!/account/auth-tokens/noratelimit?token=${encodeURIComponent(tok.slice(0, 8))}`;
+    }
+    return `${webBase}#!/account/auth-tokens`;
+  }
+
+  markRateLimitUnlockOpened() {
+    this.rateLimitUnlockOpenedAt = Date.now();
+  }
+
+  private ensureRateLimitTimer() {
+    if (this.rateLimitTimer) return;
+    this.rateLimitNow = Date.now();
+    this.rateLimitTimer = setInterval(() => {
+      const now = Date.now();
+      this.rateLimitNow = now;
+      let changed = false;
+      const next: Record<string, RateLimitBucket> = {};
+      for (const [k, b] of Object.entries(this.rateLimitedBuckets)) {
+        if (b.resetAt !== null && now >= b.resetAt) {
+          changed = true;
+          continue;
+        }
+        next[k] = b;
+      }
+      if (changed) this.rateLimitedBuckets = next;
+      if (Object.keys(next).length === 0) {
+        clearInterval(this.rateLimitTimer);
+        this.rateLimitTimer = null;
+      }
+    }, 1000);
+  }
+
+  clearRateLimits() {
+    if (this.rateLimitTimer) {
+      clearInterval(this.rateLimitTimer);
+      this.rateLimitTimer = null;
+    }
+    this.rateLimitedBuckets = {};
+    this.rateLimitUnlockOpenedAt = 0;
+  }
+
+  handleRateLimitEvent(ev: RateLimitEvent) {
+    if (ev.cached) return;
+    const now = Date.now();
+    if (ev.hasHeaders) {
+      this.rateLimitHeaderEndpoints.add(ev.endpoint);
+      this.lastRateLimit = {
+        endpoint: ev.endpoint,
+        limit: ev.limit,
+        remaining: ev.remaining,
+        resetAt: ev.resetAt,
+        updatedAt: now,
+      };
+    }
+
+    const exhausted = ev.limit !== null && ev.limit > 0 && ev.remaining !== null && ev.remaining <= 0;
+    if (ev.status === 429 || exhausted) {
+      const resetAt =
+        ev.resetAt !== null && ev.resetAt > now
+          ? ev.resetAt
+          : ev.retryAfterMs !== null && ev.retryAfterMs > 0
+            ? now + ev.retryAfterMs
+            : now + 60_000;
+      const prev = this.rateLimitedBuckets[ev.endpoint];
+      const bucket: RateLimitBucket = {
+        endpoint: ev.endpoint,
+        limit: ev.limit ?? prev?.limit ?? null,
+        remaining: ev.remaining ?? 0,
+        resetAt,
+        status429: ev.status === 429 || Boolean(prev?.status429),
+        message: ev.message || prev?.message,
+        updatedAt: now,
+      };
+      this.rateLimitNow = now;
+      this.rateLimitedBuckets = { ...this.rateLimitedBuckets, [ev.endpoint]: bucket };
+      this.ensureRateLimitTimer();
+
+      if (ev.status === 429) {
+        const lastLog = this.lastRateLimitConsoleAt[ev.endpoint] || 0;
+        if (now - lastLog > 30_000) {
+          this.lastRateLimitConsoleAt[ev.endpoint] = now;
+          const waitSec = Math.max(1, Math.ceil((resetAt - now) / 1000));
+          this.pushConsole(
+            'error',
+            `[Rate Limit] ${ev.endpoint} 已触发限流 (${bucket.remaining ?? 0}/${bucket.limit ?? '?'})，约 ${waitSec}s 后重置`,
+          );
+        }
+      }
+      return;
+    }
+
+    if (ev.status >= 200 && ev.status < 400) {
+      if (ev.hasHeaders && ev.remaining !== null && ev.remaining > 0) {
+        if (this.rateLimitedBuckets[ev.endpoint]) {
+          const next = { ...this.rateLimitedBuckets };
+          delete next[ev.endpoint];
+          this.rateLimitedBuckets = next;
+          if (Object.keys(next).length === 0) this.clearRateLimits();
+        }
+      } else if (
+        !ev.hasHeaders &&
+        ev.authenticated &&
+        this.isOfficial &&
+        this.rateLimitHeaderEndpoints.has(ev.endpoint) &&
+        Object.keys(this.rateLimitedBuckets).length > 0
+      ) {
+        // An authenticated endpoint that previously carried X-RateLimit-* headers now omits them:
+        // official temporary rate-limit bypass (noratelimit) is active.
+        this.clearRateLimits();
+      }
+    }
+  }
+
+  async checkRateLimitRecovered(): Promise<boolean> {
+    if (!this.isRateLimited || !this.api || !this.isOfficial || this.rateLimitCheckInFlight) return false;
+    this.rateLimitCheckInFlight = true;
+    try {
+      const tok = (this.authTokenUsed || this.server?.token || this.api.token || '').trim();
+      if (tok) {
+        try {
+          const info = await this.api.queryToken(tok);
+          const rawUntil =
+            info?.token?.noRatelimitUntil ??
+            info?.token?.nolimitExpires ??
+            info?.token?.noRateLimitUntil ??
+            info?.noRatelimitUntil ??
+            info?.nolimitExpires ??
+            info?.noRateLimitUntil ??
+            0;
+          const untilMs = typeof rawUntil === 'number' && rawUntil > 0 ? (rawUntil < 1e12 ? rawUntil * 1000 : rawUntil) : 0;
+          if (untilMs > Date.now()) {
+            this.clearRateLimits();
+            return true;
+          }
+        } catch {
+          /* ignore and fall through to api.me() header check */
+        }
+      }
+      try {
+        await this.api.me();
+      } catch {
+        /* ignore */
+      }
+      return !this.isRateLimited;
+    } finally {
+      this.rateLimitCheckInFlight = false;
+    }
   }
 
   saveSettings() {
@@ -99,6 +328,8 @@ class SessionState {
     this.error = '';
     const api = new ScreepsApi(server.url);
     if (server.serverPassword) api.serverPassword = server.serverPassword;
+    this.authTokenUsed = creds.token?.trim() || '';
+    api.onRateLimit = (ev) => this.handleRateLimitEvent(ev);
     this.api = api;
     try {
       try {
@@ -306,6 +537,11 @@ class SessionState {
   disconnect() {
     this.timers.forEach((t) => clearInterval(t));
     this.timers = [];
+    this.clearRateLimits();
+    this.lastRateLimit = null;
+    this.rateLimitHeaderEndpoints.clear();
+    this.lastRateLimitConsoleAt = {};
+    this.authTokenUsed = '';
     this.socket?.close();
     this.socket = null;
     this.api = null;

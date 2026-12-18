@@ -28,7 +28,10 @@ fn cors(builder: tauri::http::response::Builder) -> tauri::http::response::Build
         .header("Access-Control-Allow-Origin", "*")
         .header("Access-Control-Allow-Headers", "*")
         .header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-        .header("Access-Control-Expose-Headers", "*")
+        .header(
+            "Access-Control-Expose-Headers",
+            "X-Token, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After, X-Proxy-Cache",
+        )
 }
 
 fn error_response(status: StatusCode, msg: &str) -> Response<Vec<u8>> {
@@ -198,6 +201,50 @@ fn perf_log(line: String) {
     }
 }
 
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err("Only http:// and https:// URLs are allowed".into());
+    }
+    if trimmed.len() > 2048 || trimmed.chars().any(|c| c.is_control()) {
+        return Err("Invalid URL".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("failed to launch browser: {}", e))?;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                "Start-Process -FilePath $env:SCREEPS_OPEN_URL",
+            ])
+            .env("SCREEPS_OPEN_URL", trimmed)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("failed to launch browser: {}", e))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("failed to launch browser: {}", e))?;
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let client = reqwest::Client::builder()
@@ -212,7 +259,12 @@ pub fn run() {
     let client_for_setup = client.clone();
 
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![clear_proxy_cache, perf_enabled, perf_log])
+        .invoke_handler(tauri::generate_handler![
+            clear_proxy_cache,
+            perf_enabled,
+            perf_log,
+            open_external_url
+        ])
         .setup(move |app| {
             let cache_dir = app.path().app_cache_dir().ok().map(|d| d.join("proxy-cache"));
             let _ = state_for_setup.set(Arc::new(ProxyState {

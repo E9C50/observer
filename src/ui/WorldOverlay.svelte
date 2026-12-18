@@ -5,6 +5,7 @@
   import { FLAG_COLORS, MINERAL_COLORS } from '../lib/game/format';
   import { isRoomName } from '../lib/game/rooms';
   import { RoomHistory } from '../lib/world/RoomHistory';
+  import { openExternalUrl } from '../lib/api/http';
   import { cancelMoveFlag } from './actions';
 
   // Floating official world-map search & shard selector
@@ -131,6 +132,81 @@
 
   onDestroy(() => {
     clearInterval(historyTimer);
+  });
+
+  function formatDurationCompact(sec: number): string {
+    if (sec <= 0) return '0s';
+    if (sec < 60) return `${sec}s`;
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    if (m < 60) return s > 0 ? `${m}m${s}s` : `${m}m`;
+    const h = Math.floor(m / 60);
+    const rm = m % 60;
+    return rm > 0 ? `${h}h${rm}m` : `${h}h`;
+  }
+
+  function formatDurationZh(sec: number): string {
+    if (sec <= 0) return '即将重置';
+    if (sec < 60) return `${sec} 秒`;
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    if (m < 60) return s > 0 ? `${m} 分 ${s} 秒` : `${m} 分钟`;
+    const h = Math.floor(m / 60);
+    const rm = m % 60;
+    return rm > 0 ? `${h} 小时 ${rm} 分` : `${h} 小时`;
+  }
+
+  let rateLimitTooltip = $derived.by(() => {
+    const list = session.activeRateLimits;
+    if (!list.length) return '';
+    const now = session.rateLimitNow;
+    const lines = [
+      session.rateLimitUnlockUrl()
+        ? '官方 API 已触发限流 — 点击前往官方页面临时解除限流（2 小时有效）'
+        : 'API 已触发限流',
+    ];
+    for (const b of list.slice(0, 5)) {
+      const rem = b.remaining ?? 0;
+      const lim = b.limit ?? '?';
+      const wait = b.resetAt !== null ? Math.max(0, Math.ceil((b.resetAt - now) / 1000)) : null;
+      const suffix = wait !== null ? `，约 ${formatDurationZh(wait)}后重置` : '';
+      lines.push(`• ${b.endpoint}: ${rem}/${lim}${b.status429 ? ' [429]' : ''}${suffix}`);
+    }
+    return lines.join('\n');
+  });
+
+  async function onRateLimitClick() {
+    const url = session.rateLimitUnlockUrl();
+    if (url) {
+      session.markRateLimitUnlockOpened();
+      const ok = await openExternalUrl(url);
+      if (ok) {
+        ui.showToast('已打开官方临时解除限流页面，验证完成后 2 小时内无限流');
+      } else {
+        ui.showToast(`请手动在浏览器打开：${url}`, 'error');
+      }
+      return;
+    }
+    const sec = session.rateLimitResetInSec;
+    ui.showToast(sec !== null ? `API 限流中，约 ${formatDurationZh(sec)}后重置` : 'API 限流中，请稍后重试', 'error');
+  }
+
+  $effect(() => {
+    if (!session.isRateLimited) return;
+    let checkTimer: any = null;
+    const onFocus = () => {
+      if (!session.hasRecentlyOpenedRateLimitUnlock) return;
+      clearTimeout(checkTimer);
+      checkTimer = setTimeout(async () => {
+        const cleared = await session.checkRateLimitRecovered();
+        if (cleared) ui.showToast('API 限流已解除');
+      }, 700);
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearTimeout(checkTimer);
+      window.removeEventListener('focus', onFocus);
+    };
   });
 
   function setMapOverlay(v: 'owner' | 'minerals' | 'none') {
@@ -465,6 +541,42 @@
       <div class="sign">{hoverStats.st.sign.text}</div>
     {/if}
   </div>
+{/if}
+
+<!-- Bottom-right yellow API rate-limit warning button -->
+{#if session.isRateLimited}
+  {@const primaryRl = session.primaryRateLimit}
+  {@const resetSec = session.rateLimitResetInSec}
+  {@const hasUnlockUrl = Boolean(session.rateLimitUnlockUrl())}
+  <button
+    type="button"
+    class="rate-limit-warn-btn"
+    class:pulse={Boolean(primaryRl?.status429)}
+    title={rateLimitTooltip}
+    aria-label="API 限流警告，点击前往官方页面临时解除限流"
+    onclick={onRateLimitClick}
+  >
+    <svg class="rl-icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+      <path
+        fill="currentColor"
+        d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"
+      />
+    </svg>
+    <span class="rl-text">{primaryRl?.status429 ? 'API 限流' : 'API 配额耗尽'}</span>
+    {#if resetSec !== null && resetSec > 0}
+      <span class="rl-cd">{formatDurationCompact(resetSec)}</span>
+    {/if}
+    {#if hasUnlockUrl}
+      <span class="rl-sep">·</span>
+      <span class="rl-action">解除限流</span>
+      <svg class="rl-ext" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
+        <path
+          fill="currentColor"
+          d="M14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7zm-2 16H5V7h7V5H5c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2v-7h-2v7h-5z"
+        />
+      </svg>
+    {/if}
+  </button>
 {/if}
 
 <!-- Compact bottom-right status & metrics pill -->
@@ -918,6 +1030,69 @@
     padding-top: 4px;
     margin-top: 2px;
     font-style: italic;
+  }
+
+  .rate-limit-warn-btn {
+    position: absolute;
+    right: 10px;
+    bottom: 44px;
+    z-index: 23;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 4px;
+    border: 1px solid #ffe57f;
+    background: linear-gradient(180deg, #ffd23f 0%, #f0ad00 100%);
+    color: #1f1600;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1;
+    cursor: pointer;
+    white-space: nowrap;
+    box-shadow: 0 2px 10px rgba(245, 184, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    transition: transform 0.12s ease, filter 0.15s ease, box-shadow 0.15s ease;
+    font-variant-numeric: tabular-nums;
+  }
+  .rate-limit-warn-btn:hover {
+    filter: brightness(1.07);
+    transform: translateY(-1px);
+    box-shadow: 0 4px 14px rgba(255, 202, 40, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  }
+  .rate-limit-warn-btn:active {
+    transform: translateY(0);
+    filter: brightness(0.98);
+  }
+  .rate-limit-warn-btn.pulse {
+    animation: rl-pulse 2.2s ease-in-out infinite;
+  }
+  @keyframes rl-pulse {
+    0%, 100% {
+      box-shadow: 0 2px 10px rgba(245, 184, 0, 0.4), 0 0 0 0 rgba(255, 210, 63, 0.55);
+    }
+    50% {
+      box-shadow: 0 2px 12px rgba(245, 184, 0, 0.65), 0 0 0 5px rgba(255, 210, 63, 0);
+    }
+  }
+  .rate-limit-warn-btn .rl-icon,
+  .rate-limit-warn-btn .rl-ext {
+    flex-shrink: 0;
+    display: block;
+  }
+  .rate-limit-warn-btn .rl-cd {
+    padding: 2px 5px;
+    border-radius: 3px;
+    background: rgba(31, 22, 0, 0.14);
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .rate-limit-warn-btn .rl-sep {
+    opacity: 0.45;
+  }
+  .rate-limit-warn-btn .rl-action {
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
 
   .status-bar {
