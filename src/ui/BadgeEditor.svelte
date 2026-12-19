@@ -8,14 +8,33 @@
     type BadgeData,
     type CustomBadgeShape,
   } from '../lib/game/badgeSvg';
+  import type { BadgeDecorationSkin } from '../lib/state/session.svelte';
+
+  const RARITY_COLOR: Record<number, string> = {
+    1: '#6e787c',
+    2: '#558761',
+    3: '#567cc3',
+    4: '#f9499d',
+    5: '#f0ea57',
+  };
 
   interface Props {
     badge: BadgeData;
     customBadge?: CustomBadgeShape | null;
+    badgeDecorations?: BadgeDecorationSkin[];
+    activatingSkinId?: string | null;
+    onActivateBadgeSkin?: (skin: BadgeDecorationSkin) => void;
     compact?: boolean;
   }
 
-  let { badge = $bindable(), customBadge = null, compact = false }: Props = $props();
+  let {
+    badge = $bindable(),
+    customBadge = null,
+    badgeDecorations = [],
+    activatingSkinId = null,
+    onActivateBadgeSkin,
+    compact = false,
+  }: Props = $props();
 
   let activeColorSlot = $state<'color1' | 'color2' | 'color3' | null>(null);
 
@@ -43,6 +62,19 @@
       return a.path1 === b.path1 && a.path2 === b.path2;
     }
     return false;
+  }
+
+  let showCustomBadge = $derived(
+    Boolean(customBadge) && !badgeDecorations.some((s) => customBadge && isSameType(s.shape, customBadge)),
+  );
+  let hasCustomSection = $derived(showCustomBadge || badgeDecorations.length > 0);
+
+  function selectBadgeSkin(skin: BadgeDecorationSkin) {
+    if (skin.active) {
+      selectType(skin.shape);
+    } else if (onActivateBadgeSkin && activatingSkinId !== skin.id) {
+      onActivateBadgeSkin(skin);
+    }
   }
 
   function symbolPreviewUrl(t: number | CustomBadgeShape): string {
@@ -185,7 +217,56 @@
     </div>
   </div>
 
-  <!-- 24 Official Symbols Grid (+ optional custom badge) -->
+  <!-- Custom & Official Badge Skins -->
+  {#if hasCustomSection}
+    <div class="symbols-section">
+      <div class="ctrl-label">
+        <span>Custom &amp; Skin Badges ({(showCustomBadge ? 1 : 0) + badgeDecorations.length})</span>
+        {#if badgeDecorations.some((s) => !s.active)}
+          <span class="skin-hint">Click an inactive skin to activate</span>
+        {/if}
+      </div>
+      <div class="skins-grid">
+        {#if showCustomBadge && customBadge}
+          <button
+            type="button"
+            class="skin-btn"
+            class:active={isSameType(badge.type, customBadge)}
+            style="--rarity:#5973ff"
+            title="Account Custom Badge"
+            onclick={() => selectType(customBadge)}
+          >
+            <span class="skin-thumb"><img src={symbolPreviewUrl(customBadge)} alt="Custom" /></span>
+            <span class="skin-name">Custom Badge</span>
+          </button>
+        {/if}
+        {#each badgeDecorations as skin (skin.id)}
+          {@const rarityCol = RARITY_COLOR[skin.rarity] || RARITY_COLOR[1]}
+          {@const busy = activatingSkinId === skin.id}
+          <button
+            type="button"
+            class="skin-btn"
+            class:active={isSameType(badge.type, skin.shape)}
+            class:inactive={!skin.active}
+            style="--rarity:{rarityCol}"
+            disabled={busy}
+            title={skin.active ? `${skin.name} (Active)` : `${skin.name} (Inactive — click to activate)`}
+            onclick={() => selectBadgeSkin(skin)}
+          >
+            <span class="skin-thumb">
+              <img src={symbolPreviewUrl(skin.shape)} alt={skin.name} />
+              {#if !skin.active}
+                <span class="skin-lock">{busy ? '…' : 'Activate'}</span>
+              {/if}
+            </span>
+            <span class="skin-name">{skin.name}</span>
+          </button>
+        {/each}
+      </div>
+    </div>
+  {/if}
+
+  <!-- 24 Official Symbols Grid -->
   <div class="symbols-section">
     <div class="ctrl-label">Symbol (24 official patterns)</div>
     <div class="symbols-grid">
@@ -200,17 +281,6 @@
           <img src={symbolPreviewUrl(t)} alt={`#${t}`} />
         </button>
       {/each}
-      {#if customBadge}
-        <button
-          type="button"
-          class="sym-btn"
-          class:active={isSameType(badge.type, customBadge)}
-          title="Custom Badge"
-          onclick={() => selectType(customBadge)}
-        >
-          <img src={symbolPreviewUrl(customBadge)} alt="Custom" />
-        </button>
-      {/if}
     </div>
   </div>
 </div>
@@ -549,5 +619,84 @@
     height: 100%;
     border-radius: 50%;
     display: block;
+  }
+  .skin-hint {
+    font-size: 10px;
+    text-transform: none;
+    letter-spacing: 0;
+    color: #7d859f;
+    font-weight: 400;
+  }
+  .skins-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .skin-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    padding: 7px 6px 6px;
+    border-radius: 5px;
+    border: 1px solid rgba(236, 239, 255, 0.1);
+    border-top: 2px solid var(--rarity, #6e787c);
+    background: #16181f;
+    color: #cfd4e6;
+    cursor: pointer;
+    transition: border-color 0.12s, background 0.12s, transform 0.12s;
+  }
+  .skin-btn:hover:not(:disabled) {
+    background: #1d202b;
+    border-color: var(--rarity, #5973ff);
+    transform: translateY(-1px);
+  }
+  .skin-btn.active {
+    background: rgba(89, 115, 255, 0.16);
+    border-color: #5973ff;
+    box-shadow: 0 0 0 1px rgba(89, 115, 255, 0.45);
+  }
+  .skin-btn.inactive {
+    opacity: 0.72;
+  }
+  .skin-btn.inactive:hover:not(:disabled) {
+    opacity: 1;
+  }
+  .skin-thumb {
+    position: relative;
+    width: 46px;
+    height: 46px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .skin-thumb img {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    display: block;
+  }
+  .skin-lock {
+    position: absolute;
+    bottom: -4px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 1px 5px;
+    border-radius: 8px;
+    background: #2b3248;
+    border: 1px solid rgba(89, 115, 255, 0.55);
+    color: #d6deff;
+    font-size: 9px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .skin-name {
+    width: 100%;
+    font-size: 11px;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 </style>

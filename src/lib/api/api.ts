@@ -311,6 +311,18 @@ export class ScreepsApi {
   notifyPrefs(prefs: Record<string, any>) {
     return this.post('user/notify-prefs', prefs);
   }
+  decorationsInventory() {
+    return this.get<{ list: any[] }>('user/decorations/inventory');
+  }
+  decorationsThemes() {
+    return this.get<{ list: any[] }>('user/decorations/themes');
+  }
+  activateDecoration(id: string, active: Record<string, any>) {
+    return this.post('user/decorations/activate', { _id: id, active });
+  }
+  deactivateDecorations(ids: string[]) {
+    return this.post('user/decorations/deactivate', { decorations: ids });
+  }
 
   // ---------------------------------------------------------------- game / rooms
   roomTerrain(room: string, shard?: string) {
@@ -336,7 +348,12 @@ export class ScreepsApi {
     return this.get<{ decorations?: any[] }>('game/room-decorations', { room, shard });
   }
   mapStats(rooms: string[], statName = 'owner0', shard?: string) {
-    return this.post<{ gameTime: number; stats: Record<string, any>; users: Record<string, any> }>('game/map-stats', {
+    return this.post<{
+      gameTime: number;
+      stats: Record<string, any>;
+      users: Record<string, any>;
+      decorations?: Record<string, any>;
+    }>('game/map-stats', {
       rooms,
       statName,
       shard,

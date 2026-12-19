@@ -49,13 +49,23 @@ fn error_response(status: StatusCode, msg: &str) -> Response<Vec<u8>> {
 /// Decide how long a GET response may be served from the disk cache.
 fn cache_ttl(url: &str) -> Option<Duration> {
     let lower = url.to_ascii_lowercase();
-    if lower.contains("/map/") && lower.ends_with(".png") {
+    let path_only = lower.split('?').next().unwrap_or(&lower);
+    if lower.contains("/map/") && path_only.ends_with(".png") {
         // world map tiles (terrain images)
         Some(Duration::from_secs(12 * 3600))
     } else if lower.contains("/api/game/room-terrain") {
         Some(Duration::from_secs(7 * 24 * 3600))
     } else if lower.contains("/api/user/badge-svg") {
         Some(Duration::from_secs(6 * 3600))
+    } else if (lower.contains("screeps") || lower.contains("amazonaws.com") || lower.contains("/decorations/"))
+        && (path_only.ends_with(".png")
+            || path_only.ends_with(".webp")
+            || path_only.ends_with(".jpg")
+            || path_only.ends_with(".jpeg")
+            || path_only.ends_with(".svg"))
+    {
+        // Immutable official decoration & skin sprites (creep skins, wall/floor landscapes, graffiti)
+        Some(Duration::from_secs(7 * 24 * 3600))
     } else {
         None
     }

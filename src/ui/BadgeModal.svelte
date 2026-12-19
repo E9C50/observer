@@ -1,19 +1,52 @@
 <script lang="ts">
-  import { session } from '../lib/state/session.svelte';
+  import { session, type BadgeDecorationSkin } from '../lib/state/session.svelte';
   import { ui } from '../lib/state/ui.svelte';
   import { normalizeBadge, randomBadge, type BadgeData } from '../lib/game/badgeSvg';
   import BadgeEditor from './BadgeEditor.svelte';
 
   let draft = $state<BadgeData>(randomBadge());
   let saving = $state(false);
+  let activatingSkinId = $state<string | null>(null);
   let error = $state('');
 
   $effect(() => {
     if (ui.badgeEditorOpen) {
-      draft = session.user?.badge ? normalizeBadge(session.user.badge) : randomBadge();
+      const base = session.user?.badge ? normalizeBadge(session.user.badge) : randomBadge();
+      if (ui.pendingBadgeShape) {
+        draft = { ...base, type: { ...ui.pendingBadgeShape }, param: 0, flip: false };
+        ui.pendingBadgeShape = null;
+      } else {
+        draft = base;
+      }
       error = '';
+      if (session.isOfficial) {
+        void session.loadBadgeDecorations();
+      }
     }
   });
+
+  async function activateBadgeSkin(skin: BadgeDecorationSkin) {
+    if (!session.api || activatingSkinId) return;
+    activatingSkinId = skin.id;
+    error = '';
+    try {
+      await session.api.activateDecoration(skin.id, {});
+      await session.loadBadgeDecorations();
+      session.decorationsVersion++;
+      draft = { ...draft, type: { ...skin.shape }, param: 0, flip: false };
+      ui.showToast(`Badge skin "${skin.name}" activated`);
+    } catch (e: any) {
+      error = e?.message || String(e);
+    } finally {
+      activatingSkinId = null;
+    }
+  }
+
+  function openInventory() {
+    if (saving) return;
+    ui.badgeEditorOpen = false;
+    ui.page = 'inventory';
+  }
 
   function close() {
     if (saving) return;
@@ -57,16 +90,29 @@
         <button type="button" class="bm-close" onclick={close} aria-label="Close">×</button>
       </header>
       <div class="bm-body">
-        <BadgeEditor bind:badge={draft} customBadge={session.user?.customBadge ?? null} />
+        <BadgeEditor
+          bind:badge={draft}
+          customBadge={session.user?.customBadge ?? null}
+          badgeDecorations={session.badgeDecorations}
+          {activatingSkinId}
+          onActivateBadgeSkin={activateBadgeSkin}
+        />
         {#if error}
           <div class="bm-err">{error}</div>
         {/if}
       </div>
       <footer class="bm-foot">
-        <button type="button" class="bm-btn ghost" disabled={saving} onclick={close}>Cancel</button>
-        <button type="button" class="bm-btn primary" disabled={saving} onclick={save}>
-          {saving ? 'Saving…' : 'Save badge'}
-        </button>
+        {#if session.isOfficial}
+          <button type="button" class="bm-link" disabled={saving} onclick={openInventory}>
+            Manage Skins in Inventory →
+          </button>
+        {/if}
+        <div class="bm-foot-actions">
+          <button type="button" class="bm-btn ghost" disabled={saving} onclick={close}>Cancel</button>
+          <button type="button" class="bm-btn primary" disabled={saving} onclick={save}>
+            {saving ? 'Saving…' : 'Save badge'}
+          </button>
+        </div>
       </footer>
     </div>
   </div>
@@ -139,9 +185,28 @@
     padding: 12px 16px;
     border-top: 1px solid rgba(236, 239, 255, 0.08);
     display: flex;
-    justify-content: flex-end;
+    align-items: center;
+    justify-content: space-between;
     gap: 8px;
     background: #1b1d24;
+  }
+  .bm-foot-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-left: auto;
+  }
+  .bm-link {
+    border: none;
+    background: transparent;
+    color: #8ba0ff;
+    font-size: 12px;
+    cursor: pointer;
+    padding: 4px 2px;
+  }
+  .bm-link:hover:not(:disabled) {
+    color: #b7c4ff;
+    text-decoration: underline;
   }
   .bm-btn {
     min-width: 88px;

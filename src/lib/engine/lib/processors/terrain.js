@@ -91,7 +91,35 @@ function createSwampMesh(maskTex, noiseTex, viewBox, alpha, animated) {
 import pathHelper from '../pathHelper';
 import actionHelper from '../utils/actionHelper';
 import { colorBrightness, hslToRgbStr, multiply } from '../utils/hsl';
-import { applyGpuTerrain } from './terrainGpu';
+import { applyGpuTerrain, teardownGpuTerrainMeshes } from './terrainGpu';
+import { proxify } from '../../../api/http';
+
+function decoImgUrl(url) {
+    return typeof url === 'string' && /^https?:\/\//i.test(url) ? proxify(url) : url;
+}
+
+function teardownSvgTerrain(stage) {
+    const t = stage && stage.terrainObjects;
+    if (!t) return;
+    stage.terrainObjects = null;
+    if (t.swampObjects) {
+        t.swampObjects.forEach((obj) => obj && !obj.destroyed && obj.destroy(obj._generatedSvgTexture));
+    }
+    if (t.rampartsObjects) {
+        Object.values(t.rampartsObjects).forEach((v) => v?.sprite && !v.sprite.destroyed && v.sprite.destroy(v.sprite._generatedSvgTexture));
+    }
+    if (t.wallObjects) {
+        t.wallObjects.forEach((obj) => obj && !obj.destroyed && obj.destroy(true));
+    }
+    if (t.previousFloor) {
+        if (t.previousFloor.background && !t.previousFloor.background.destroyed) t.previousFloor.background.destroy();
+        if (t.previousFloor.ground && !t.previousFloor.ground.destroyed) t.previousFloor.ground.destroy();
+        if (t.previousFloor.ground2 && !t.previousFloor.ground2.destroyed) t.previousFloor.ground2.destroy();
+    }
+    if (t.wallMask && !t.wallMask.destroyed) {
+        t.wallMask.destroy(t.wallMask._generatedSvgTexture);
+    }
+}
 
 const WALLS_BLUR = 0.006;
 let svgTextureId = 0;
@@ -140,14 +168,36 @@ export default (params) => {
         },
     } = params;
 
+    // Cache base terrain objects on stage so switching between GPU terrain and custom landscape
+    // SVG terrain when decorations load/change asynchronously always has the full wall/swamp set.
+    if (setTerrain && Array.isArray(objects)) {
+        stage._baseTerrainObjects = objects;
+    }
+
     // [multi-room fork] Fast analytical GPU terrain shader (0.02 ms/room, 0 SVGs, 0 FBOs).
     // Falls back to legacy SVG pipeline only when custom landscape/graffiti decorations are active.
     const hasCustomLandscape = decorations && decorations.some(
         i => i && i.decoration && ['landscape', 'wallLandscape', 'floorLandscape', 'wallGraffiti'].includes(i.decoration.type)
     );
     if (!hasCustomLandscape && app.renderer instanceof Renderer) {
+        if (stage.terrainObjects) {
+            teardownSvgTerrain(stage);
+            if (!setTerrain && stage._baseTerrainObjects) {
+                applyGpuTerrain({
+                    ...params,
+                    state: { ...params.state, objects: stage._baseTerrainObjects, setTerrain: true },
+                });
+                applyGpuTerrain(params);
+                return;
+            }
+        }
         applyGpuTerrain(params);
         return;
+    }
+    // Switching from GPU terrain to custom landscape SVG terrain: tear down GPU meshes first
+    // so they never cover the decorated floor/walls.
+    if (stage.gpuTerrain) {
+        teardownGpuTerrainMeshes(stage);
     }
     if (world.ambient) {
         world.ambient.visible = true;
@@ -183,7 +233,9 @@ export default (params) => {
 
     let { previousSwamps } = terrainObjects;
     if (!previousSwamps) {
-        previousSwamps = [];
+        previousSwamps = Array.isArray(stage._baseTerrainObjects)
+            ? stage._baseTerrainObjects.filter(({ type }) => type === 'swamp')
+            : [];
         terrainObjects.previousSwamps = previousSwamps;
     }
     if (setTerrain) {
@@ -346,7 +398,9 @@ export default (params) => {
     // Walls
     let { previousWalls } = terrainObjects;
     if (!previousWalls) {
-        previousWalls = [];
+        previousWalls = Array.isArray(stage._baseTerrainObjects)
+            ? stage._baseTerrainObjects.filter(({ type }) => type === 'wall')
+            : [];
         terrainObjects.previousWalls = previousWalls;
     }
     if (setTerrain) {
@@ -379,11 +433,14 @@ export default (params) => {
         let backgroundFill = lighting === 'disabled' ? '#181818' : '#111';
         let stroke = '#000';
         if (decorationWallLandscape) {
-            backgroundFill = colorBrightness(decorationWallLandscape.backgroundColor,
-                decorationWallLandscape.backgroundBrightness);
-
-            stroke = colorBrightness(decorationWallLandscape.strokeColor,
-                decorationWallLandscape.strokeBrightness);
+            if (decorationWallLandscape.backgroundColor) {
+                backgroundFill = colorBrightness(decorationWallLandscape.backgroundColor,
+                    decorationWallLandscape.backgroundBrightness ?? 1);
+            }
+            if (decorationWallLandscape.strokeColor) {
+                stroke = colorBrightness(decorationWallLandscape.strokeColor,
+                    decorationWallLandscape.strokeBrightness ?? 1);
+            }
 
             if (lighting === 'disabled') {
                 backgroundFill = multiply(backgroundFill, 0.5);
@@ -526,9 +583,9 @@ export default (params) => {
         if (lighting === 'low') {
             fill = 0x353535;
         }
-        if (decorationFloorLandscape) {
+        if (decorationFloorLandscape && decorationFloorLandscape.floorBackgroundColor) {
             fill = parseInt(decorationFloorLandscape.floorBackgroundColor.substring(1), 16);
-            fill = colorBrightness(fill, decorationFloorLandscape.floorBackgroundBrightness);
+            fill = colorBrightness(fill, decorationFloorLandscape.floorBackgroundBrightness ?? 1);
             if (lighting === 'low') {
                 fill = multiply(fill, 0.65);
             }
@@ -544,20 +601,23 @@ export default (params) => {
         terrainObjects.previousFloor.background = background;
 
         let ground;
-        if (decorationFloorLandscape) {
+        if (decorationFloorLandscape && decorationFloorLandscape.decoration.floorForegroundUrl) {
+            const floorUrl = decoImgUrl(decorationFloorLandscape.decoration.floorForegroundUrl);
             if (decorationFloorLandscape.decoration.tileScale) {
                 ground = TilingSprite.from(
-                    decorationFloorLandscape.decoration.floorForegroundUrl,
+                    floorUrl,
                     {width: VIEW_BOX, height: VIEW_BOX});
                 ground.texture.baseTexture.mipmap = false;
                 ground.tileScale.x = decorationFloorLandscape.decoration.tileScale;
                 ground.tileScale.y = decorationFloorLandscape.decoration.tileScale;
             } else {
-                ground = Sprite.from(decorationFloorLandscape.decoration.floorForegroundUrl);
+                ground = Sprite.from(floorUrl);
             }
-            let tint = colorBrightness(
-                parseInt(decorationFloorLandscape.floorForegroundColor.substr(1), 16),
-                decorationFloorLandscape.floorForegroundBrightness);
+            let tint = decorationFloorLandscape.floorForegroundColor
+                ? colorBrightness(
+                    parseInt(decorationFloorLandscape.floorForegroundColor.substr(1), 16),
+                    decorationFloorLandscape.floorForegroundBrightness ?? 1)
+                : 0xffffff;
             if (lighting === 'low') {
                 tint = multiply(tint, 0.65);
             }
@@ -569,8 +629,9 @@ export default (params) => {
                 y: -0.5 * CELL_SIZE,
                 width: VIEW_BOX,
                 height: VIEW_BOX,
-                alpha: decorationFloorLandscape.floorForegroundAlpha,
-                tint,            });
+                alpha: decorationFloorLandscape.floorForegroundAlpha ?? 1,
+                tint,
+            });
         } else {
             ground = new TilingSprite(Assets.get('ground'), VIEW_BOX, VIEW_BOX);
             ground.x = -HALF_CELL_SIZE;

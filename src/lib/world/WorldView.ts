@@ -1126,6 +1126,16 @@ export class WorldView {
     this.map.refreshBadges();
   }
 
+  /** Reloads decorations for all active detailed rooms and refreshes world-map skin overlays. */
+  refreshDecorations() {
+    this.details.forEach((d) => {
+      void d.loadDecorations();
+    });
+    this.map.invalidateStats();
+    this.lastMapKey = '';
+    this.lastCameraVersion = -1;
+  }
+
   metrics() {
     return this.renderer.metrics;
   }

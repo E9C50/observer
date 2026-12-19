@@ -662,10 +662,10 @@ export function applyBatchedRoads(world, objects) {
     }
 
     const deco = decorations.find(
-        i => i && i.decoration && ['landscape', 'floorLandscape'].includes(i.decoration.type)
+        i => i && i.decoration && ['landscape', 'floorLandscape'].includes(i.decoration.type) && typeof i.roadsColor === 'string' && i.roadsColor.startsWith('#')
     );
     const color = deco
-        ? colorBrightness(parseInt(deco.roadsColor.substring(1), 16), deco.roadsBrightness)
+        ? colorBrightness(parseInt(deco.roadsColor.substring(1), 16), deco.roadsBrightness ?? 1)
         : ROAD_COLOR;
 
     const h = count === 0 ? 0 : hashBuf(grid);
@@ -723,6 +723,21 @@ export function applyBatchedRoads(world, objects) {
         graphics.geometry.updateBatches();
     }
     return count;
+}
+
+/** Destroys only the GPU terrain meshes so a live room can switch to custom landscape SVG terrain. */
+export function teardownGpuTerrainMeshes(stage) {
+    if (!stage || !stage.gpuTerrain) return;
+    const gt = stage.gpuTerrain;
+    stage.gpuTerrain = null;
+    for (const mesh of [gt.terrainMesh, gt.wallTerrainMesh, gt.wallShadowMesh, gt.wallLightMesh, gt.rampartMesh]) {
+        if (mesh && !mesh.destroyed) {
+            mesh.destroy();
+        }
+    }
+    if (gt.gridTex && gt.gridTex.baseTexture && !gt.gridTex.baseTexture.destroyed) {
+        gt.gridTex.destroy(true);
+    }
 }
 
 export function destroyGpuTerrain(stage) {

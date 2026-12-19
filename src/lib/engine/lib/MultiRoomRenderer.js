@@ -326,9 +326,21 @@ export default class MultiRoomRenderer {
 
     setRoomDecorations(roomName, items) {
         const world = this.rooms.get(roomName);
-        if (world) {
-            decorations.set(items || [], { world });
+        if (!world) return;
+        const nextItems = Array.isArray(items) ? items : [];
+        const prevHasLandscape = Array.isArray(world.decorations) && world.decorations.some(
+            (i) => i && i.decoration && ['landscape', 'wallLandscape', 'floorLandscape', 'wallGraffiti'].includes(i.decoration.type)
+        );
+        const nextHasLandscape = nextItems.some(
+            (i) => i && i.decoration && ['landscape', 'wallLandscape', 'floorLandscape', 'wallGraffiti'].includes(i.decoration.type)
+        );
+        // Set world.decorations BEFORE running terrain preprocessor so `terrain.js` sees the
+        // new landscape/graffiti items, tears down gpuTerrain, and initializes `wallMask` first!
+        world.decorations = nextItems;
+        if ((prevHasLandscape || nextHasLandscape) && world.stage?._baseTerrainObjects) {
+            world.applyState({ objects: world.stage._baseTerrainObjects, setTerrain: true }, 0, false);
         }
+        decorations.set(nextItems, { world });
     }
 
     get metrics() {

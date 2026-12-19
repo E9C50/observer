@@ -66,6 +66,8 @@ export function rgbToHsl(r, g, b) {
  * @return  Array           The RGB representation
  */
 export function hslToRgb(h, s, l) {
+    s = Math.max(0, Math.min(1, s));
+    l = Math.max(0, Math.min(1, l));
     let r;
     let g;
     let b;
@@ -98,14 +100,13 @@ export function colorBrightness(origColor, brightness) {
     // eslint-disable-next-line no-bitwise
     const [h, s, l] = rgbToHsl(color >> 16, (color >> 8) & 0xFF, color & 0xFF);
     const [r, g, b] = hslToRgb(h, s, l * brightness);
-    if (typeof origColor === 'string') {
-        return `#${pad(r)}${pad(g)}${pad(b)}`;
-    }
-    // eslint-disable-next-line no-bitwise
-    // Ensure RGB components are clamped to 0-255 range
     const clampedR = Math.min(255, Math.max(0, Math.round(r)));
     const clampedG = Math.min(255, Math.max(0, Math.round(g)));
     const clampedB = Math.min(255, Math.max(0, Math.round(b)));
+    if (typeof origColor === 'string') {
+        return `#${pad(clampedR)}${pad(clampedG)}${pad(clampedB)}`;
+    }
+    // eslint-disable-next-line no-bitwise
     return clampedB + (clampedG << 8) + (clampedR << 16);
 }
 
@@ -119,13 +120,12 @@ export function multiply(origColor, factor) {
     r = Math.round(r * factor);
     g = Math.round(g * factor);
     b = Math.round(b * factor);
-    if (typeof origColor === 'string') {
-        return `#${pad(r)}${pad(g)}${pad(b)}`;
-    }
-    // eslint-disable-next-line no-bitwise
-    // Ensure RGB components are clamped to 0-255 range
     const clampedR = Math.min(255, Math.max(0, r));
     const clampedG = Math.min(255, Math.max(0, g));
     const clampedB = Math.min(255, Math.max(0, b));
+    if (typeof origColor === 'string') {
+        return `#${pad(clampedR)}${pad(clampedG)}${pad(clampedB)}`;
+    }
+    // eslint-disable-next-line no-bitwise
     return clampedB + (clampedG << 8) + (clampedR << 16);
 }

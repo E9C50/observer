@@ -1,9 +1,10 @@
 /** UI-level reactive state shared by game components. */
 import type { WorldView, HoverInfo } from '../world/WorldView';
 import type { RoomObject } from '../game/RoomState';
+import type { CustomBadgeShape } from '../game/badgeSvg';
 
 export type ToolMode = 'view' | 'construct' | 'flag' | 'moveFlag' | 'spawn';
-export type Page = 'world' | 'overview' | 'power' | 'market' | 'leaderboard' | 'messages' | 'settings' | 'profile';
+export type Page = 'world' | 'overview' | 'inventory' | 'power' | 'market' | 'leaderboard' | 'messages' | 'settings' | 'profile';
 
 class UiState {
   page = $state<Page>('world');
@@ -11,6 +12,8 @@ class UiState {
   displayOptionsOpen = $state(false);
   welcomeOpen = $state(false);
   badgeEditorOpen = $state(false);
+  /** Optional custom badge skin pre-selected when opening BadgeModal from Inventory */
+  pendingBadgeShape = $state<CustomBadgeShape | null>(null);
   asideOpen = $state(true);
   bottomOpen = $state(true);
   bottomHeight = $state(260);
@@ -68,6 +71,11 @@ class UiState {
   openSettingsSection(sectionId: string) {
     this.settingsFocusSection = sectionId;
     this.page = 'settings';
+  }
+
+  openBadgeEditor(shape?: CustomBadgeShape | null) {
+    this.pendingBadgeShape = shape ? { ...shape } : null;
+    this.badgeEditorOpen = true;
   }
 
   showToast(text: string, kind: 'info' | 'error' = 'info') {

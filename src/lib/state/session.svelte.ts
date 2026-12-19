@@ -5,7 +5,7 @@
 import { ScreepsApi, ApiError, type RateLimitEvent } from '../api/api';
 import { ScreepsSocket, type SocketState } from '../api/socket';
 import { terrainRepo } from '../game/terrain';
-import { normalizeBadge, type BadgeData } from '../game/badgeSvg';
+import { normalizeBadge, type BadgeData, type CustomBadgeShape } from '../game/badgeSvg';
 import { setLocalBadgeOverride, invalidateUserBadge } from '../world/badges';
 import {
   type ServerConfig,
@@ -40,6 +40,15 @@ export interface Credentials {
   initialBadge?: BadgeData;
 }
 
+export interface BadgeDecorationSkin {
+  id: string;
+  name: string;
+  rarity: number;
+  shape: CustomBadgeShape;
+  active: boolean;
+  preview?: string;
+}
+
 export interface RateLimitBucket {
   endpoint: string;
   limit: number | null;
@@ -67,6 +76,10 @@ class SessionState {
   reconnectSeq = $state(0);
   /** Incremented whenever the signed-in user updates their badge */
   badgeVersion = $state(0);
+  /** Incremented whenever the user activates or deactivates a decoration/skin */
+  decorationsVersion = $state(0);
+  /** Owned official custom badge skins from `GET /api/user/decorations/inventory` */
+  badgeDecorations = $state<BadgeDecorationSkin[]>([]);
 
   user = $state<any>(null);
   worldStatus = $state<'normal' | 'lost' | 'empty' | ''>('');
@@ -407,13 +420,28 @@ class SessionState {
       }
       setLastServerId(server.id);
 
-      // shards (official or sharded servers)
-      if (server.kind === 'official' || this.serverVersion?.serverData?.shards) {
+      // Official servers (screeps.com, season, ptr) always use shard-prefixed WS channels/routes.
+      // Private @screeps/backend servers (e.g. with screepsmod-admin-utils) often advertise a single
+      // custom shard name in `serverData.shards` (like `["e9c50"]`) for `Game.shard.name`, while
+      // their WebSocket (`room:`, `roomMap2:`, `mapVisual:`) and HTTP endpoints remain unsharded!
+      // Only enable sharded channels on official servers or genuine multi-shard (> 1) private servers.
+      const advertisedShards = this.serverVersion?.serverData?.shards;
+      if (server.kind === 'official') {
         try {
           const info = await api.shardsInfo();
           this.shards = (info.shards || [])
             .filter((s) => Boolean(s && typeof s.name === 'string' && s.name.trim()))
             .map((s) => ({ name: s.name, tick: s.tick, rooms: s.rooms, users: s.users }));
+        } catch {
+          this.shards = [];
+        }
+      } else if (Array.isArray(advertisedShards) && advertisedShards.length > 1) {
+        try {
+          const info = await api.shardsInfo();
+          const list = (info.shards || [])
+            .filter((s) => Boolean(s && typeof s.name === 'string' && s.name.trim()))
+            .map((s) => ({ name: s.name, tick: s.tick, rooms: s.rooms, users: s.users }));
+          this.shards = list.length > 1 ? list : [];
         } catch {
           this.shards = [];
         }
@@ -808,6 +836,51 @@ class SessionState {
     return clean;
   }
 
+  /** Fetches owned custom badge skins from the official Inventory API. */
+  async loadBadgeDecorations(): Promise<BadgeDecorationSkin[]> {
+    const api = this.api;
+    if (!api || !this.isOfficial) {
+      this.badgeDecorations = [];
+      return [];
+    }
+    try {
+      const res = await api.decorationsInventory();
+      if (this.api !== api) return [];
+      const list = Array.isArray(res?.list) ? res.list : [];
+      const skins: BadgeDecorationSkin[] = [];
+      for (const item of list) {
+        const deco = item?.decoration;
+        if (!deco || deco.type !== 'badge' || !deco.badge || typeof deco.badge !== 'object') continue;
+        skins.push({
+          id: String(item._id),
+          name: String(deco.name || 'Badge Skin'),
+          rarity: Number(deco.rarity) || 1,
+          shape: { ...deco.badge },
+          active: Boolean(item.active),
+          preview: deco.preview?.['128x128'] || deco.preview?.['256x256'],
+        });
+      }
+      // Show active skins first, then higher rarity first
+      skins.sort((a, b) => {
+        if (a.active !== b.active) return a.active ? -1 : 1;
+        if (b.rarity !== a.rarity) return b.rarity - a.rarity;
+        return a.name.localeCompare(b.name);
+      });
+      this.badgeDecorations = skins;
+      return skins;
+    } catch {
+      return this.badgeDecorations;
+    }
+  }
+
+  /** Signals live rooms, world map, and badge editor that active decorations changed. */
+  notifyDecorationsChanged() {
+    this.decorationsVersion++;
+    if (this.isOfficial) {
+      void this.loadBadgeDecorations();
+    }
+  }
+
   disconnect() {
     this.timers.forEach((t) => clearInterval(t));
     this.timers = [];
@@ -825,6 +898,8 @@ class SessionState {
     this.reconnectAttempt = 0;
     this.nextReconnectAt = 0;
     this.reconnectSeq = 0;
+    this.decorationsVersion = 0;
+    this.badgeDecorations = [];
     terrainRepo.clear();
     this.socket?.close();
     this.socket = null;

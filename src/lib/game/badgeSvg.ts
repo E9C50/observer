@@ -450,7 +450,7 @@ export function normalizeBadge(raw: any): BadgeData {
     typeof raw.type === 'number'
       ? Math.max(1, Math.min(24, Math.round(raw.type)))
       : raw.type && typeof raw.type === 'object' && typeof raw.type.path1 === 'string'
-        ? { path1: raw.type.path1, path2: raw.type.path2 }
+        ? { ...raw.type }
         : 1;
   const paramNum = Number(raw.param);
   const param = Number.isFinite(paramNum) ? Math.max(-100, Math.min(100, Math.round(paramNum))) : 0;

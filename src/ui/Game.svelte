@@ -57,6 +57,13 @@
     }
   });
 
+  $effect(() => {
+    const v = session.decorationsVersion;
+    if (v > 0) {
+      ui.world?.refreshDecorations();
+    }
+  });
+
   // Automatically display the server's `welcomeText` announcement once per connection
   // (matching official Screeps `dlg-world-welcome`).
   $effect(() => {

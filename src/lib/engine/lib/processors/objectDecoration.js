@@ -2,6 +2,11 @@ import { Sprite, Container } from 'pixi.js';
 import { AlphaTo, Spawn, Repeat, Sequence } from '../actions';
 import { ANIMATIONS } from '../decorations';
 import { colorBrightness } from '../utils/hsl';
+import { proxify } from '../../../api/http';
+
+function decoImgUrl(url) {
+    return typeof url === 'string' && /^https?:\/\//i.test(url) ? proxify(url) : url;
+}
 
 export default (params) => {
     const {
@@ -27,14 +32,18 @@ export default (params) => {
     }
 
     if (scope[id]) {
-        scope[id].forEach(i => i.destroy());
+        scope[id].forEach((c) => {
+            actionManager?.cancelActionsForObj?.(c);
+            c.destroy({ children: true });
+        });
         delete scope[id];
     }
 
     scope[id] = [];
 
     decorations.forEach((i) => {
-        if (i.decoration.type !== 'object' ||
+        if (!i || !i.decoration ||
+            i.decoration.type !== 'object' ||
             i.decoration.objectType !== state.type ||
             (!!i.user && state.user !== `${i.user}`)) {
             return;
@@ -44,8 +53,10 @@ export default (params) => {
         scope[id].push(container);
         rootContainer.addChildAt(container, 0);
 
-        i.decoration.graphics.forEach((graphic) => {
-            const sprite = Sprite.from(graphic.url);
+        const graphics = Array.isArray(i.decoration.graphics) ? i.decoration.graphics : [];
+        graphics.forEach((graphic) => {
+            if (!graphic || !graphic.url) return;
+            const sprite = Sprite.from(decoImgUrl(graphic.url));
             Object.assign(sprite, {
                 // blendMode: i.lighting ? 1 : 0,
                 width: i.width,
@@ -56,16 +67,17 @@ export default (params) => {
             if (i[graphic.alpha] !== undefined) {
                 sprite.alpha = i[graphic.alpha];
             }
-            if (i[graphic.color]) {
+            if (graphic.color && typeof i[graphic.color] === 'string' && i[graphic.color].startsWith('#')) {
                 sprite.tint = colorBrightness(parseInt(i[graphic.color].substring(1), 16),
-                    i.brightness);
+                    i.brightness ?? 1);
             }
             container.addChild(sprite);
         });
 
         if (i.lighting) {
-            i.decoration.graphics.forEach((graphic) => {
-                const lighting = Sprite.from(graphic.url);
+            graphics.forEach((graphic) => {
+                if (!graphic || !graphic.url) return;
+                const lighting = Sprite.from(decoImgUrl(graphic.url));
                 Object.assign(lighting, {
                     width: i.width,
                     height: i.height,
@@ -78,7 +90,7 @@ export default (params) => {
                 container.addChild(lighting);
             });
         }
-        if (i.animation) {
+        if (i.animation && ANIMATIONS[i.animation]) {
             const action = new Repeat(new Sequence(
                 ANIMATIONS[i.animation].map(step => new Spawn([
                     new AlphaTo(step[0], step[1]),

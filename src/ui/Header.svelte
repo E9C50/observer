@@ -80,7 +80,12 @@
         </button>
       {/if}
       {#if session.isOfficial && session.user?.resources}
-        <div class="res-group" title="Account resources">
+        <button
+          type="button"
+          class="res-group"
+          onclick={() => (ui.page = 'inventory')}
+          title="Open Inventory (Skins, Pixels, CPU Unlocks, Access Keys)"
+        >
           <span class="res-item cpu-unlock" title="CPU Unlocks">
             <img class="res-ico" src="/icons/resource-cpu-unlock.svg" alt="" />
             <span>{session.user.resources.cpuUnlock || 0}</span>
@@ -93,7 +98,7 @@
             <img class="res-ico" src="/icons/resource-access-key.svg" alt="" />
             <span>{session.user.resources.accessKey || 0}</span>
           </span>
-        </div>
+        </button>
       {/if}
     </div>
 
@@ -194,6 +199,7 @@
           <div class="profile-options">
             <button type="button" onclick={() => ((profileOpen = false), ui.openProfile())}>View profile</button>
             <button type="button" onclick={() => ((profileOpen = false), (ui.badgeEditorOpen = true))}>Change badge</button>
+            <button type="button" onclick={() => ((ui.page = 'inventory'), (profileOpen = false))}>Inventory &amp; Skins</button>
             <button type="button" onclick={() => ((ui.page = 'overview'), (profileOpen = false))}>Overview</button>
             <button type="button" onclick={() => ((ui.page = 'power'), (profileOpen = false))}>Power Creeps</button>
             <button type="button" onclick={() => ((ui.page = 'leaderboard'), (profileOpen = false))}>Leaderboard</button>
@@ -365,6 +371,13 @@
   .res-group {
     display: inline-flex;
     align-items: center;
+    background: none;
+    border: none;
+    padding: 0;
+    cursor: pointer;
+  }
+  .res-group:hover {
+    background: #292929;
   }
   .res-item {
     display: inline-flex;

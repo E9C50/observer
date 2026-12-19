@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ui } from '../../lib/state/ui.svelte';
   import Overview from './Overview.svelte';
+  import Inventory from './Inventory.svelte';
   import Profile from './Profile.svelte';
   import PowerCreeps from './PowerCreeps.svelte';
   import Market from './Market.svelte';
@@ -14,6 +15,8 @@
     <div class="page-frame fade-in">
       {#if ui.page === 'overview'}
         <Overview />
+      {:else if ui.page === 'inventory'}
+        <Inventory />
       {:else if ui.page === 'profile'}
         <Profile />
       {:else if ui.page === 'power'}

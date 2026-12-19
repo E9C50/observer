@@ -1,6 +1,11 @@
 import { Container, Sprite, TilingSprite, Renderer } from 'pixi.js';
 import { AlphaTo, Repeat, Sequence, Spawn } from './actions';
 import { colorBrightness, multiply } from './utils/hsl';
+import { proxify } from '../../api/http';
+
+function decoImgUrl(url) {
+    return typeof url === 'string' && /^https?:\/\//i.test(url) ? proxify(url) : url;
+}
 
 export const ANIMATIONS = {
     slow: [
@@ -62,6 +67,14 @@ export function set(decorations, params) {
 
     world.decorations = decorations;
     if (world.decorationsContainer) {
+        const cancelTree = (node) => {
+            if (!node) return;
+            actionManager?.cancelActionsForObj?.(node);
+            if (Array.isArray(node.children)) {
+                node.children.forEach(cancelTree);
+            }
+        };
+        cancelTree(world.decorationsContainer);
         world.decorationsContainer.destroy({
             children: true,
             texture: true,
@@ -72,24 +85,29 @@ export function set(decorations, params) {
     world.stage.addChild(world.decorationsContainer);
 
     decorations.forEach((decorationItem) => {
-        if (decorationItem.decoration.type === 'wallGraffiti') {
+        if (!decorationItem || !decorationItem.decoration) return;
+        const wallMask = world.stage.terrainObjects ? world.stage.terrainObjects.wallMask : null;
+
+        if (decorationItem.decoration.type === 'wallGraffiti' && Array.isArray(decorationItem.decoration.graphics)) {
             decorationItem.decoration.graphics.forEach((graphic) => {
+                if (!graphic || !graphic.url) return;
                 if (graphic.visible && !decorationItem[graphic.visible]) {
                     return;
                 }
+                const imgUrl = decoImgUrl(graphic.url);
 
                 function _createSprite() {
                     let sprite;
                     if (decorationItem.decoration.tiling) {
-                        sprite = TilingSprite.from(graphic.url, {
+                        sprite = TilingSprite.from(imgUrl, {
                             width: decorationItem.width * CELL_SIZE,
                             height: decorationItem.height * CELL_SIZE
                         });
                         sprite.texture.baseTexture.mipmap = false;
-                        sprite.tileScale.x = decorationItem.tileScale;
-                        sprite.tileScale.y = decorationItem.tileScale;
+                        sprite.tileScale.x = decorationItem.tileScale || 1;
+                        sprite.tileScale.y = decorationItem.tileScale || 1;
                     } else {
-                        sprite = Sprite.from(graphic.url);
+                        sprite = Sprite.from(imgUrl);
                     }
                     Object.assign(sprite, {
                         anchor: {
@@ -102,7 +120,7 @@ export function set(decorations, params) {
                             * CELL_SIZE),
                         width: decorationItem.width * CELL_SIZE,
                         height: decorationItem.height * CELL_SIZE,
-                        mask: world.stage.terrainObjects.wallMask,
+                        ...(wallMask ? { mask: wallMask } : {}),
                         zIndex: 2,
                     });
                     if (decorationItem.flip) {
@@ -111,7 +129,7 @@ export function set(decorations, params) {
                     if (decorationItem.rotation) {
                         sprite.rotation = decorationItem.rotation;
                     }
-                    if (decorationItem.animation) {
+                    if (decorationItem.animation && ANIMATIONS[decorationItem.animation]) {
                         const action = new Repeat(new Sequence(
                             ANIMATIONS[decorationItem.animation].map(step => new Spawn([
                                 new AlphaTo(step[0], step[1]),
@@ -123,14 +141,14 @@ export function set(decorations, params) {
 
                 const container = new Container();
                 world.decorationsContainer.addChild(container);
-                container.alpha = decorationItem.alpha;
+                container.alpha = decorationItem.alpha ?? 1;
 
                 const mainSprite = _createSprite();
                 mainSprite.parentLayer = world.layers.wallGraffiti;
-                if (graphic.color) {
+                if (graphic.color && typeof decorationItem[graphic.color] === 'string' && decorationItem[graphic.color].startsWith('#')) {
                     mainSprite.tint = colorBrightness(
                         parseInt(decorationItem[graphic.color].substr(1), 16),
-                        decorationItem.brightness);
+                        decorationItem.brightness ?? 1);
                 }
                 container.addChild(mainSprite);
 
@@ -142,23 +160,25 @@ export function set(decorations, params) {
             });
         }
 
-        if (['landscape', 'wallLandscape'].includes(decorationItem.decoration.type)) {
-            let tint = colorBrightness(
-                parseInt(decorationItem.foregroundColor.substr(1), 16),
-                decorationItem.foregroundBrightness);
+        if (['landscape', 'wallLandscape'].includes(decorationItem.decoration.type) && decorationItem.decoration.foregroundUrl) {
+            let tint = typeof decorationItem.foregroundColor === 'string' && decorationItem.foregroundColor.startsWith('#')
+                ? colorBrightness(
+                    parseInt(decorationItem.foregroundColor.substr(1), 16),
+                    decorationItem.foregroundBrightness ?? 1)
+                : 0xffffff;
             if (lighting === 'disabled') {
                 tint = multiply(tint, 0.6);
             }
-            const sprite = Sprite.from(decorationItem.decoration.foregroundUrl);
+            const sprite = Sprite.from(decoImgUrl(decorationItem.decoration.foregroundUrl));
             Object.assign(sprite, {
                 x: -0.5 * CELL_SIZE,
                 y: -0.5 * CELL_SIZE,
                 width: VIEW_BOX,
                 height: VIEW_BOX,
                 parentLayer: world.layers.wallGraffiti,
-                alpha: decorationItem.foregroundAlpha,
+                alpha: decorationItem.foregroundAlpha ?? 1,
                 tint,
-                mask: world.stage.terrainObjects.wallMask,
+                ...(wallMask ? { mask: wallMask } : {}),
                 zIndex: 1,
             });
             world.decorationsContainer.addChild(sprite);

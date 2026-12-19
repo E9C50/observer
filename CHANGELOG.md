@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.0.10
+
+### Official Custom Badge Skins, Map Skins, Creep Skins & Inventory
+- **Custom Badge Skins (`badge` decorations)**: Preserved official custom badge vector structures verbatim in `normalizeBadge()`, fetched owned badge skins from `GET /api/user/decorations/inventory`, and rendered a dedicated **Custom & Skin Badges** section with rarity accents and one-click activation inside the Badge Editor (`BadgeEditor.svelte` / `BadgeModal.svelte`).
+- **World Map & Live Room Skins (`wallLandscape`, `floorLandscape`, `landscape`, `wallGraffiti`)**:
+  - Added an official-parity Canvas2D world-map decoration compositor (`mapDecorations.ts`) wired into `MapLayer.ts` (`POST /api/game/map-stats` `res.decorations` & `res.stats[room].decorations`) with exact `@screeps/map` HSL tinting and terrain wall/floor masking (single Sprite per decorated room, locked 60 FPS).
+  - Fixed live room decoration rendering (`terrain.js`, `terrainGpu.js`, `decorations.js`, `MultiRoomRenderer.js`, `hsl.js`): proxified external decoration textures cleanly to avoid CORS taint, added smooth GPU-terrain <-> custom-SVG-terrain switching, guarded road tinting & HSL brightness clamping, and added 7-day native disk caching for decoration sprites in `sproxy`.
+- **Creep & Object Skins (`creep` / `object` decorations)**: Fixed CORS proxying, empty `nameFilter` matching, and animation cleanup on rebuild in `creepDecoration.js` and `objectDecoration.js`; auto-reloads `room-decorations` when skins change or new players enter a live room.
+- **Official Inventory Management Page (`Inventory.svelte`)**: Added a dedicated **Inventory** page (accessible from the side menu, top navbar Pixels/CPU Unlock/Access Key bar, and profile dropdown) with category/theme/rarity/search filters, dynamic `decoration.props` configuration (shard/room picker, `nameFilter` tags, colors, brightness, alpha, lighting, animation), and live `activate` / `deactivate` syncing across rooms, world map, and badges.
+
+### Private Server Single-Shard Fix
+- **Fix live room details on private servers advertising a custom single shard name**: Private `@screeps/backend` servers (such as `screepsmod-admin-utils` setting `serverData.shards: ["customName"]`) use unsharded WebSocket channels (`room:<room>`, `roomMap2:<room>`, `mapVisual:<uid>`). Updated `session.svelte.ts` (matching official client behavior) to only use shard-prefixed channels on official servers or genuine multi-shard (`shards.length > 1`) private servers.
+
 ## v0.0.9
 
 ### Automatic Reconnect & Session Recovery

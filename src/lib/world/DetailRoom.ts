@@ -36,6 +36,7 @@ export class DetailRoom {
   terrain: string | null = null;
   private fadeStart = 0;
   private decorations: any[] = [];
+  private seenUsers = new Set<string>();
   private historyOverride = false;
   /** true once initial spawn queue finishes and room has been revealed for fade-in */
   hasRevealed = false;
@@ -95,20 +96,7 @@ export class DetailRoom {
       world.applyState({ objects: terrainToObjects(terrain, this.name), setTerrain: true }, 0, false);
 
       // best-effort room decorations (official servers only; private servers lack this route)
-      if (session.isOfficial) {
-        session.api
-          ?.roomDecorations(this.name, session.shard ?? undefined)
-          .then((res) => {
-            if (this.destroyed || !res?.decorations?.length) return;
-            this.decorations = res.decorations.map((item: any) =>
-              Object.assign({ user: item.user }, item.active || {}, { decoration: item.decoration }),
-            );
-            if (this.world && this.decorations.length) {
-              this.renderer.setRoomDecorations(this.name, this.decorations);
-            }
-          })
-          .catch(() => {});
-      }
+      void this.loadDecorations();
 
       const socket = session.socket;
       if (socket) {
@@ -134,6 +122,29 @@ export class DetailRoom {
       this.status = 'error';
       this.error = String(e?.message || e);
       this.onChange?.(this);
+    }
+  }
+
+  /** Fetches active decorations for this room (official servers) and re-applies terrain, walls, creeps, and objects. */
+  async loadDecorations() {
+    if (!session.isOfficial || !session.api || this.destroyed) return;
+    try {
+      const res = await session.api.roomDecorations(this.name, session.shard ?? undefined);
+      if (this.destroyed || !this.world) return;
+      const next = Array.isArray(res?.decorations)
+        ? res.decorations.map((item: any) =>
+            Object.assign({ user: item.user }, item.active || {}, { decoration: item.decoration }),
+          )
+        : [];
+      const hadAny = this.decorations.length > 0;
+      this.decorations = next;
+      if (next.length > 0 || hadAny) {
+        this.renderer.setRoomDecorations(this.name, next);
+        // Re-run applyState immediately so already-spawned creeps, roads, and structures pick up/drop skins
+        this.scheduleApply(true);
+      }
+    } catch {
+      /* ignore on servers without room-decorations */
     }
   }
 
@@ -272,6 +283,19 @@ export class DetailRoom {
       this.dirtyImmediate = true;
     }
     this.state.apply(data);
+    if (session.isOfficial && data?.users && typeof data.users === 'object') {
+      let hasNewUser = false;
+      for (const uid in data.users) {
+        if (uid && !this.seenUsers.has(uid)) {
+          this.seenUsers.add(uid);
+          hasNewUser = true;
+        }
+      }
+      // If a new player enters this room after initial load, re-fetch room-decorations so their creep skins appear
+      if (hasNewUser && this.hasRevealed) {
+        void this.loadDecorations();
+      }
+    }
     if (data?.gameTime) session.setGameTime(data.gameTime, true);
     this.status = 'live';
     this.lastEventAt = performance.now();

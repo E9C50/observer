@@ -9,6 +9,7 @@ import { Container, Sprite, Texture, Graphics, BitmapText, BitmapFont, BaseTextu
 import { terrainRepo } from '../game/terrain';
 import type { RoomState } from '../game/RoomState';
 import { loadBadgeTexture } from './badges';
+import { renderMapRoomDecorations, type MapDecorationItem } from './mapDecorations';
 import { ROOM_SIZE, roomToXY, xyToRoom, isHighway } from '../game/rooms';
 import { MINERAL_COLORS } from '../game/format';
 import { proxify } from '../api/http';
@@ -114,6 +115,7 @@ const STATS_RETRY_MS = 5000;
 export class MapLayer {
   root = new Container();
   private sectorRoot = new Container();
+  private decorationRoot = new Container();
   private contentRoot = new Container();
   private statsRoot = new Container();
   labelRoot = new Container();
@@ -128,6 +130,10 @@ export class MapLayer {
   private lastSocket: any = null;
   private stats = new Map<string, StatsEntry>();
   private statsUsers: Record<string, any> = {};
+  private statsDecorations: Record<string, any> = {};
+  private decoSprites = new Map<string, { sig: string; sprite: Sprite }>();
+  private pendingDecoRooms = new Map<string, { sig: string; items: MapDecorationItem[] }>();
+  private decoDesiredSig = new Map<string, string>();
   private statsSprites = new Map<string, Container>();
   private labels = new Map<string, { root: Container; corners: [BitmapText, BitmapText, BitmapText, BitmapText] }>();
   private pendingStats = new Set<string>();
@@ -140,7 +146,7 @@ export class MapLayer {
   onStatsUpdated: (() => void) | null = null;
 
   constructor() {
-    this.root.addChild(this.sectorRoot, this.contentRoot, this.statsRoot);
+    this.root.addChild(this.sectorRoot, this.decorationRoot, this.contentRoot, this.statsRoot);
     this.offTerrain = terrainRepo.onLoaded((room, t) => {
       this.paintQueue.push({ room, terrain: t });
     });
@@ -182,6 +188,9 @@ export class MapLayer {
     });
     this.statsSprites.forEach((c, name) => {
       c.visible = !this.detailRooms.has(name);
+    });
+    this.decoSprites.forEach((entry, name) => {
+      entry.sprite.visible = !this.detailRooms.has(name);
     });
   }
 
@@ -345,6 +354,13 @@ export class MapLayer {
       sec.lastSeen = this.frame;
     }
     if (sec) sec.paint(rx - sx * SECTOR_ROOMS, ry - sy * SECTOR_ROOMS, terrain);
+    if (terrain) {
+      const pending = this.pendingDecoRooms.get(room);
+      if (pending) {
+        this.pendingDecoRooms.delete(room);
+        this.renderRoomDecorationSprite(room, terrain, pending.sig, pending.items);
+      }
+    }
   }
 
   // ------------------------------------------------------------- update
@@ -580,6 +596,8 @@ export class MapLayer {
         const st = this.stats.get(name);
         if ((!st || now - st.fetchedAt > STATS_TTL_MS) && !this.pendingStats.has(name)) need.push(name);
         if (c) c.visible = !this.detailRooms.has(name);
+        const deco = this.decoSprites.get(name);
+        if (deco) deco.sprite.visible = !this.detailRooms.has(name);
       }
     }
     if (need.length) {
@@ -608,6 +626,9 @@ export class MapLayer {
         const res = await api.mapStats(chunk, statName, session.shard ?? undefined);
         if (gen !== this.resetGen) return;
         Object.assign(this.statsUsers, res.users || {});
+        if (res.decorations && typeof res.decorations === 'object') {
+          Object.assign(this.statsDecorations, res.decorations);
+        }
         const now = Date.now();
         for (const name of chunk) {
           const prev = this.stats.get(name)?.data;
@@ -622,6 +643,7 @@ export class MapLayer {
             : null;
           this.stats.set(name, { fetchedAt: now, data });
           this.drawStats(name, data);
+          this.syncRoomDecorations(name, data?.decorations);
         }
         this.onStatsUpdated?.();
       } catch (e) {
@@ -666,6 +688,96 @@ export class MapLayer {
     this.stats.forEach((entry, name) => {
       if (entry.data?.own) this.drawStats(name, entry.data);
     });
+  }
+
+  /** Forces visible rooms to re-fetch `map-stats` (e.g. right after activating/deactivating map skins). */
+  invalidateStats() {
+    this.stats.forEach((entry) => {
+      entry.fetchedAt = 0;
+    });
+  }
+
+  private syncRoomDecorations(roomName: string, rawList: any[] | undefined) {
+    if (!Array.isArray(rawList) || rawList.length === 0) {
+      this.decoDesiredSig.delete(roomName);
+      this.pendingDecoRooms.delete(roomName);
+      const old = this.decoSprites.get(roomName);
+      if (old) {
+        old.sprite.destroy({ texture: true, baseTexture: true });
+        this.decoSprites.delete(roomName);
+      }
+      return;
+    }
+
+    const items: MapDecorationItem[] = [];
+    for (const raw of rawList) {
+      if (!raw) continue;
+      const meta = typeof raw.decoration === 'string' ? this.statsDecorations[raw.decoration] : raw.decoration;
+      if (!meta || !meta.type) continue;
+      items.push({
+        ...(raw.active || {}),
+        tiling: meta.tiling,
+        decoration: {
+          _id: raw._id,
+          activatedAt: raw.activatedAt,
+          type: meta.type,
+          graphics: meta.graphics,
+          foregroundUrl: meta.foregroundUrl,
+          floorForegroundUrl: meta.floorForegroundUrl,
+        },
+      });
+    }
+
+    if (items.length === 0) {
+      this.syncRoomDecorations(roomName, undefined);
+      return;
+    }
+
+    const sig = rawList
+      .map((r) => `${r?._id || ''}:${r?.activatedAt || 0}:${JSON.stringify(r?.active || {})}`)
+      .join('|');
+    if (this.decoDesiredSig.get(roomName) === sig && (this.decoSprites.has(roomName) || this.pendingDecoRooms.has(roomName))) {
+      return;
+    }
+    this.decoDesiredSig.set(roomName, sig);
+
+    const terrain = terrainRepo.get(roomName);
+    if (!terrain) {
+      this.pendingDecoRooms.set(roomName, { sig, items });
+      return;
+    }
+    this.pendingDecoRooms.delete(roomName);
+    this.renderRoomDecorationSprite(roomName, terrain, sig, items);
+  }
+
+  private renderRoomDecorationSprite(roomName: string, terrain: string, sig: string, items: MapDecorationItem[]) {
+    const gen = this.resetGen;
+    renderMapRoomDecorations(terrain, items)
+      .then((canvas) => {
+        if (gen !== this.resetGen) return;
+        if (this.decoDesiredSig.get(roomName) !== sig) return;
+        const old = this.decoSprites.get(roomName);
+        if (old) {
+          old.sprite.destroy({ texture: true, baseTexture: true });
+          this.decoSprites.delete(roomName);
+        }
+        if (!canvas) return;
+        const base = BaseTexture.from(canvas, {
+          scaleMode: SCALE_MODES.LINEAR,
+          mipmap: MIPMAP_MODES.ON,
+        });
+        const sprite = new Sprite(new Texture(base));
+        const [rx, ry] = roomToXY(roomName);
+        sprite.position.set(rx * ROOM_SIZE, ry * ROOM_SIZE);
+        sprite.width = ROOM_SIZE;
+        sprite.height = ROOM_SIZE;
+        sprite.visible = !this.detailRooms.has(roomName);
+        this.decorationRoot.addChild(sprite);
+        this.decoSprites.set(roomName, { sig, sprite });
+      })
+      .catch((err) => {
+        console.warn('[map] decoration composite failed', roomName, err);
+      });
   }
 
   getRoomStats(room: string): any {
@@ -862,8 +974,13 @@ export class MapLayer {
     this.mapRooms.clear();
     this.statsSprites.forEach((c) => c.destroy({ children: true }));
     this.statsSprites.clear();
+    this.decoSprites.forEach((entry) => entry.sprite.destroy({ texture: true, baseTexture: true }));
+    this.decoSprites.clear();
+    this.pendingDecoRooms.clear();
+    this.decoDesiredSig.clear();
     this.stats.clear();
     this.statsUsers = {};
+    this.statsDecorations = {};
     this.labels.forEach((entry) => entry.root.destroy({ children: true }));
     this.labels.clear();
   }
