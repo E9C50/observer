@@ -12,6 +12,9 @@
   import Toast from './Toast.svelte';
   import WelcomeDialog from './WelcomeDialog.svelte';
   import BadgeModal from './BadgeModal.svelte';
+  import PlannerModal from './planner/PlannerModal.svelte';
+  import { planner } from '../lib/planner/strategies.svelte';
+  import { clearPlannerObjectsCache, evaluateCenterRoomLayout } from '../lib/planner/controller';
   import { clearSelection } from './actions';
 
   let bodyEl = $state<HTMLDivElement | null>(null);
@@ -64,6 +67,49 @@
     }
   });
 
+  // Live Room Auto-Layout Planner preview: re-run active JS strategy whenever center room,
+  // strategy code/selection, shard, or preview toggle changes.
+  $effect(() => {
+    const enabled = planner.previewEnabled;
+    const room = ui.cameraRoom;
+    const world = ui.world;
+    void planner.activeId;
+    void planner.revision;
+    void session.shard;
+    if (!world) return;
+    if (!enabled) {
+      world.setLayoutPreview(null, []);
+      return;
+    }
+    if (room) {
+      void evaluateCenterRoomLayout(room);
+    }
+  });
+
+  // Re-filter RCL level on cached blueprint without re-running strategy JS
+  $effect(() => {
+    const rcl = planner.rclFilter;
+    const res = planner.lastResult;
+    if (planner.previewEnabled && ui.world && res && !res.error && res.roomName === ui.cameraRoom) {
+      ui.world.setLayoutPreview(res.roomName, res.buildings, rcl, planner.opacity);
+    }
+  });
+
+  // Adjust blueprint transparency on GPU without re-rasterizing
+  $effect(() => {
+    const op = planner.opacity;
+    if (planner.previewEnabled && ui.world) {
+      ui.world.setLayoutPreviewOpacity(op);
+    }
+  });
+
+  // Clear cached room objects when switching server/shard
+  $effect(() => {
+    void session.connectionSeq;
+    void session.shard;
+    clearPlannerObjectsCache();
+  });
+
   // Automatically display the server's `welcomeText` announcement once per connection
   // (matching official Screeps `dlg-world-welcome`).
   $effect(() => {
@@ -80,6 +126,7 @@
   onDestroy(() => {
     ui.welcomeOpen = false;
     ui.badgeEditorOpen = false;
+    planner.editorOpen = false;
   });
 
   // pause the WebGL loop while a full page covers the world (saves CPU/GPU)
@@ -93,6 +140,13 @@
   });
 
   function onKey(e: KeyboardEvent) {
+    if (planner.editorOpen) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        planner.editorOpen = false;
+      }
+      return;
+    }
     if (ui.badgeEditorOpen) {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -173,6 +227,7 @@
   <SideMenu />
   <WelcomeDialog />
   <BadgeModal />
+  <PlannerModal />
   <Toast />
   {#if showConnBanner}
     <div class="conn-banner" class:auth-err={session.authExpired}>

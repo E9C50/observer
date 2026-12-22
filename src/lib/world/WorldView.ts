@@ -14,8 +14,10 @@ import { resourceMap } from './resources';
 import { Camera } from './Camera';
 import { MapLayer, type VisibleRange } from './MapLayer';
 import { MapVisualLayer } from './MapVisuals';
+import { LayoutPreviewLayer } from './LayoutPreviewLayer';
 import { DetailRoom } from './DetailRoom';
 import type { VisualViewport } from './RoomVisuals';
+import type { PlannedBuilding } from '../planner/types';
 import { ROOM_SIZE, CELL_SIZE, roomOrigin, roomToXY, xyToRoom, worldToRoomPos, terrainAt } from '../game/rooms';
 import { terrainRepo } from '../game/terrain';
 import { session } from '../state/session.svelte';
@@ -55,6 +57,7 @@ export class WorldView {
   camera = new Camera();
   map = new MapLayer();
   mapVisuals = new MapVisualLayer();
+  layoutPreview = new LayoutPreviewLayer();
   details = new Map<string, DetailRoom>();
   private detailArr: DetailRoom[] = [];
   private el: HTMLElement | null = null;
@@ -154,7 +157,14 @@ export class WorldView {
       return;
     }
     this.renderer.mapRoot.addChild(this.map.root);
-    this.renderer.overlayRoot.addChild(this.grid, this.map.labelRoot, this.mapVisuals.root, this.visualsRoot, this.overlay);
+    this.renderer.overlayRoot.addChild(
+      this.grid,
+      this.map.labelRoot,
+      this.mapVisuals.root,
+      this.visualsRoot,
+      this.layoutPreview.root,
+      this.overlay,
+    );
     this.mapVisuals.setVisible(session.settings.showMapVisuals);
     this.mapVisuals.subscribe();
     this.camera.resize(el.clientWidth, el.clientHeight);
@@ -1102,6 +1112,7 @@ export class WorldView {
     this.map.reset();
     this.mapVisuals.clear();
     this.mapVisuals.subscribe();
+    this.layoutPreview.clear();
     terrainRepo.resetScope();
     this.lastMapKey = '';
     this.lastGridKey = '';
@@ -1140,6 +1151,20 @@ export class WorldView {
     this.lastCameraVersion = -1;
   }
 
+  /** Renders or clears the room auto-layout blueprint preview over `roomName`. */
+  setLayoutPreview(roomName: string | null, buildings: PlannedBuilding[], maxRcl = 8, opacity = 0.62) {
+    if (!roomName || !buildings.length) {
+      this.layoutPreview.clear();
+      return;
+    }
+    this.layoutPreview.render(roomName, buildings, maxRcl, opacity);
+  }
+
+  /** Adjusts the blueprint preview transparency without re-rasterizing. */
+  setLayoutPreviewOpacity(opacity: number) {
+    this.layoutPreview.setOpacity(opacity);
+  }
+
   metrics() {
     return this.renderer.metrics;
   }
@@ -1149,6 +1174,7 @@ export class WorldView {
     this.disposers.forEach((d) => d());
     this.resizeObs?.disconnect();
     [...this.details.keys()].forEach((n) => this.destroyDetail(n));
+    this.layoutPreview.destroy();
     this.mapVisuals.destroy();
     this.map.destroy();
     try {

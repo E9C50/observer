@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.0.12
+
+### Room Auto-Layout Planner (Custom JS Strategies & Live Blueprint Preview)
+- **Sandboxed JS strategy engine (`src/lib/planner/runner.ts`, `controller.ts`)**: Executes user-authored JavaScript layout strategies off-thread in an isolated Web Worker (with 1500ms timeout protection), providing complete room terrain data (`terrain.raw`, `terrain.grid`, `terrain.buffer`, `get`, `isWall`, `isSwamp`, `isWalkable`, `getRawBuffer`) along with `roomName`, `controller`, `sources`, `mineral`, `terminalNode` / `terminalNodes`, `exits`, `objects`, and `constants`.
+- **Distinct translucent shadowed blueprint preview (`LayoutPreviewLayer.ts`)**: Renders planned buildings for the current center room onto a high-resolution offscreen Canvas2D blueprint layer (single GPU quad at 60 FPS) with floating drop shadows, translucent cyan/emerald hologram fills, dashed cell frames, connected dashed roads, translucent rampart shield overlays, and red wall-conflict markers — clearly distinct from real constructed structures.
+- **Multi-strategy management & CodeMirror 6 editor (`PlannerModal.svelte`, `strategies.svelte.ts`)**: Create, duplicate, rename, delete, and switch between multiple persisted strategies with live preview in the center room; includes built-in Bunker Distance-Transform & Minimal templates, live opacity slider, RCL 1–8 filter, inline API docs, per-structure counts, wall conflict warnings, and captured `console.log` output.
+
 ## v0.0.11
 
 ### Right Inspector Ordering, Auto-Collapse & Unclaimed Structure Hits

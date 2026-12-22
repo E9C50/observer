@@ -6,6 +6,7 @@
   import { isRoomName } from '../lib/game/rooms';
   import { RoomHistory } from '../lib/world/RoomHistory';
   import { openExternalUrl } from '../lib/api/http';
+  import { planner } from '../lib/planner/strategies.svelte';
   import { cancelMoveFlag } from './actions';
 
   // Floating official world-map search & shard selector
@@ -542,7 +543,7 @@
 </div>
 
 {#if ui.mode === 'flag'}
-  <div class="tool-popup fade-in">
+  <div class="tool-popup fade-in" class:below-planner={planner.previewEnabled}>
     <div class="popup-title">Flag name</div>
     <div class="flag-name-row">
       <input
@@ -577,13 +578,13 @@
     <div class="hint">Click a tile in a detailed room to place directly (Shift+Click for multiple)</div>
   </div>
 {:else if ui.mode === 'moveFlag' && ui.movingFlag}
-  <div class="tool-popup fade-in">
+  <div class="tool-popup fade-in" class:below-planner={planner.previewEnabled}>
     <div class="popup-title">Move flag: <span class="amber">{ui.movingFlag.name}</span></div>
     <div class="hint">Click any tile (even in another room) to move this flag. Right-click or Esc to cancel.</div>
     <button type="button" class="btn small block" style="margin-top:6px" onclick={cancelMoveFlag}>Cancel</button>
   </div>
 {:else if ui.mode === 'spawn'}
-  <div class="tool-popup fade-in">
+  <div class="tool-popup fade-in" class:below-planner={planner.previewEnabled}>
     <div class="popup-title">Place your spawn</div>
     <div class="hint">Zoom into a free room (green = novice area, blue = respawn area) and click a plain tile.</div>
   </div>
@@ -599,6 +600,20 @@
   </button>
   <button type="button" class="lbtn" class:active={historyOpen} title="Replay room history" onclick={toggleHistory}>
     <img src="/icons/ic_videocam_white_36px.svg" alt="Replay history" />
+  </button>
+  <button
+    type="button"
+    class="lbtn planner-lbtn"
+    class:active={planner.previewEnabled || planner.editorOpen}
+    title="房间自动布局预览 (Auto Layout Planner)"
+    onclick={() => planner.togglePreview()}
+  >
+    <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true">
+      <path
+        d="M3 3h8v8H3V3zm2 2v4h4V5H5zm8-2h8v8h-8V3zm2 2v4h4V5h-4zM3 13h8v8H3v-8zm2 2v4h4v-4H5zm10 0h2v2h2v2h-2v2h-2v-2h-2v-2h2v-2z"
+        fill="currentColor"
+      />
+    </svg>
   </button>
 
   <div class="zoom-controls">
@@ -635,6 +650,85 @@
     {#if hoverStats.st.sign}
       <div class="sign">{hoverStats.st.sign.text}</div>
     {/if}
+  </div>
+{/if}
+
+<!-- Compact top-center floating Auto-Layout Planner preview bar -->
+{#if planner.previewEnabled}
+  {@const pRes = planner.lastResult}
+  <div class="planner-bar fade-in">
+    <span class="pb-badge" title="自动布局预览已开启">布局预览</span>
+    <select
+      class="pb-select"
+      value={planner.activeId}
+      onchange={(e) => planner.selectStrategy((e.currentTarget as HTMLSelectElement).value)}
+      aria-label="切换布局策略"
+      title="切换自动布局策略（立即在当前中心房间预览）"
+    >
+      {#each planner.strategies as st (st.id)}
+        <option value={st.id}>{st.name}</option>
+      {/each}
+    </select>
+    <select
+      class="pb-rcl"
+      value={planner.rclFilter}
+      onchange={(e) => planner.setRclFilter(Number((e.currentTarget as HTMLSelectElement).value))}
+      aria-label="RCL 等级上限"
+      title="筛选显示的 RCL 等级建筑"
+    >
+      {#each [1, 2, 3, 4, 5, 6, 7, 8] as lv}
+        <option value={lv}>RCL {lv}</option>
+      {/each}
+    </select>
+    <label class="pb-alpha" title="调整预览透明度 ({Math.round(planner.opacity * 100)}%)">
+      <input
+        type="range"
+        min="0.2"
+        max="0.95"
+        step="0.05"
+        value={planner.opacity}
+        oninput={(e) => planner.setOpacity(Number((e.currentTarget as HTMLInputElement).value))}
+      />
+    </label>
+    {#if planner.running}
+      <span class="pb-stat">计算中…</span>
+    {:else if pRes?.error}
+      <button
+        type="button"
+        class="pb-err"
+        title={pRes.error}
+        onclick={() => (planner.editorOpen = true)}
+      >
+        ✖ 策略报错
+      </button>
+    {:else if pRes}
+      <span
+        class="pb-stat"
+        title="{pRes.roomName} · {pRes.buildings.length} 个建筑 · {pRes.durationMs.toFixed(1)}ms{pRes.wallConflicts ? ` · ⚠ ${pRes.wallConflicts} 墙冲突` : ''}"
+      >
+        {pRes.roomName} · {pRes.buildings.length}
+        {#if pRes.wallConflicts > 0}
+          <span class="pb-warn">⚠{pRes.wallConflicts}</span>
+        {/if}
+      </span>
+    {/if}
+    <button
+      type="button"
+      class="pb-edit-btn"
+      onclick={() => (planner.editorOpen = true)}
+      title="打开 JS 策略编辑器（新增 / 编辑 / 管理多套布局策略）"
+    >
+      ✎ 编辑策略
+    </button>
+    <button
+      type="button"
+      class="pb-close-btn"
+      onclick={() => planner.setPreviewEnabled(false)}
+      title="关闭布局预览"
+      aria-label="Close layout preview"
+    >
+      ✕
+    </button>
   </div>
 {/if}
 
@@ -996,6 +1090,125 @@
   .lbtn.active img {
     opacity: 1;
   }
+  .planner-lbtn {
+    color: rgba(255, 255, 255, 0.8);
+  }
+  .planner-lbtn.active {
+    background: #2b7b9e;
+    color: #fff;
+    box-shadow: 0 0 10px rgba(106, 216, 255, 0.45);
+  }
+
+  .planner-bar {
+    position: absolute;
+    top: 66px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 23;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 10px;
+    border-radius: 5px;
+    background: rgba(20, 26, 36, 0.9);
+    border: 1px solid rgba(106, 216, 255, 0.35);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+    backdrop-filter: blur(5px);
+    max-width: calc(100% - 120px);
+    font-size: 11.5px;
+  }
+  .pb-badge {
+    padding: 2px 6px;
+    border-radius: 3px;
+    background: rgba(106, 216, 255, 0.18);
+    color: #8ee4ff;
+    font-weight: 600;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .pb-select,
+  .pb-rcl {
+    height: 24px;
+    background: #141822;
+    border: 1px solid rgba(236, 239, 255, 0.16);
+    border-radius: 3px;
+    color: #e4e8f7;
+    font-size: 11.5px;
+    padding: 0 6px;
+    cursor: pointer;
+    outline: none;
+  }
+  .pb-select {
+    max-width: 190px;
+  }
+  .pb-select:focus,
+  .pb-rcl:focus {
+    border-color: #6ad8ff;
+  }
+  .pb-alpha {
+    display: inline-flex;
+    align-items: center;
+  }
+  .pb-alpha input[type='range'] {
+    width: 62px;
+    accent-color: #6ad8ff;
+    cursor: pointer;
+    margin: 0;
+  }
+  .pb-stat {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #9be8ff;
+    white-space: nowrap;
+  }
+  .pb-warn {
+    color: #ffd180;
+    margin-left: 3px;
+  }
+  .pb-err {
+    border: 1px solid rgba(255, 100, 110, 0.5);
+    background: rgba(220, 60, 60, 0.22);
+    color: #ff9fa4;
+    border-radius: 3px;
+    padding: 2px 6px;
+    font-size: 11px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .pb-edit-btn {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 3px;
+    border: 1px solid rgba(106, 216, 255, 0.4);
+    background: rgba(63, 81, 181, 0.45);
+    color: #e6f6ff;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .pb-edit-btn:hover {
+    background: rgba(89, 115, 255, 0.65);
+    color: #fff;
+  }
+  .pb-close-btn {
+    width: 22px;
+    height: 22px;
+    border: none;
+    border-radius: 3px;
+    background: transparent;
+    color: #9aa2bc;
+    font-size: 13px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+  .pb-close-btn:hover {
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+  }
 
   .zoom-controls {
     margin-top: 26px;
@@ -1037,6 +1250,9 @@
     padding: 10px 12px;
     z-index: 22;
     min-width: 260px;
+  }
+  .tool-popup.below-planner {
+    top: 108px;
   }
   .popup-title {
     font-size: 10px;
@@ -1200,6 +1416,16 @@
       right: 10px;
       padding: 3px 6px;
       gap: 5px;
+    }
+    .planner-bar {
+      top: 96px;
+      max-width: calc(100% - 76px);
+      gap: 5px;
+      padding: 4px 7px;
+    }
+    .pb-badge,
+    .pb-alpha {
+      display: none;
     }
     .search-form input {
       width: 120px;
