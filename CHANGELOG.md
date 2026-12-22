@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.0.14
+
+### Memory Treemap Block Analysis, Multi-Language Support (EN / 简体中文 / 繁體中文) & Performance Polish
+- **Memory Treemap (`MAP` tab in `Memory.svelte`, `MemoryTreemap.svelte`)**:
+  - Added a dark-themed ECharts Treemap analyzer right below `MEM` and `SEG` that automatically fetches and decodes the current player's live `Memory` (with optional offline `JSON.stringify(Memory)` paste mode), computes exact O(N) serialized character footprints, and adapts subdivision depth dynamically to viewport area (`Auto` / `Depth 1–3` & `Fine / Normal / Coarse`).
+  - Added a 2 MB `RawMemory` quota meter, interactive top-bar breadcrumb navigation (`Memory › rooms › ...`) with one-click `Watch` jump to `MEM`, vivid color-coded Level-1 headers, bounded incremental tooltip preview (`stringifyBounded`), tiny-subtree pruning, and zero-jank Canvas2D rendering.
+- **Console / Memory Splitter Drag & UI Polish (`BottomPanel.svelte`, `WorldView.ts`, `Console.svelte`)**:
+  - Coalesced panel resize dragging to `requestAnimationFrame` and deferred heavy Treemap & WorldView visibility recalculation until drag release (`ui.panelResizing`) for locked 60 FPS dragging without black flashes.
+  - Replaced the Console custom-button settings gear SVG with the crisp symmetric official `cog.svg` vector icon.
+- **Full Multi-Language i18n (`English` / `简体中文` / `繁體中文`)**:
+  - Added a strongly-typed reactive i18n system (`src/lib/i18n/`, 1,388 keys with compile-time parity across `en`, `zh-CN`, and `zh-TW`) covering all 38 UI views, modals, tooltips, inspector cards, panels, and full-screen pages, with automatic OS language detection and instant live switchers in Login, Header, and Settings.
+- **Rewritten `README.md` with Official Server Screenshots**:
+  - Documented the complete feature comparison against the official Screeps client and added 6 live screenshots captured from Official `screeps.com` (`shard3`) under `docs/screenshots/`.
+- **Single-Runner macOS Release CI**:
+  - Merged macOS Apple Silicon (`aarch64`) and Intel (`x86_64`) builds onto a single `macos-latest` runner in `.github/workflows/release.yml` to prevent macOS runner queue cancellations.
+
 ## v0.0.13
 
 ### Official Structure Icons in Room Auto-Layout Preview & 5×5 World Map Detail Cutoff

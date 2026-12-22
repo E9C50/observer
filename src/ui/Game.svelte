@@ -15,6 +15,7 @@
   import PlannerModal from './planner/PlannerModal.svelte';
   import { planner } from '../lib/planner/strategies.svelte';
   import { clearPlannerObjectsCache, evaluateCenterRoomLayout } from '../lib/planner/controller';
+  import { t } from '../lib/i18n/index.svelte';
   import { clearSelection } from './actions';
 
   let bodyEl = $state<HTMLDivElement | null>(null);
@@ -49,7 +50,7 @@
     const seq = session.reconnectSeq;
     if (seq > 0 && seq !== lastReconnectSeq) {
       lastReconnectSeq = seq;
-      ui.showToast('已重新连接服务器');
+      ui.showToast(t('game.reconnected'));
     }
   });
 
@@ -161,8 +162,8 @@
       }
       return;
     }
-    const t = e.target as HTMLElement;
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable || t.closest('.cm-editor'))) return;
+    const target = e.target as HTMLElement;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable || target.closest('.cm-editor'))) return;
     const w = ui.world;
     if (!w || ui.page !== 'world') return;
     const step = 120;
@@ -234,18 +235,22 @@
       <span class="conn-dot"></span>
       <span class="conn-text">
         {#if session.authExpired}
-          认证已失效，请重试或重新登录
+          {t('game.authExpired')}
         {:else if session.socketState === 'reauthing'}
-          连接中断 — 正在重新认证…
+          {t('game.reauthing')}
         {:else if session.socketState === 'connecting' || session.socketState === 'open'}
-          连接中断 — 正在重连…{session.reconnectAttempt > 1 ? ` (第 ${session.reconnectAttempt} 次)` : ''}
+          {session.reconnectAttempt > 1
+            ? t('game.reconnectingAttempt', { count: session.reconnectAttempt })
+            : t('game.reconnecting')}
         {:else}
-          连接中断 — 等待重连…{retryInSec > 0 ? ` (${retryInSec}s)` : ''}
+          {retryInSec > 0
+            ? t('game.waitingReconnectSec', { sec: retryInSec })
+            : t('game.waitingReconnect')}
         {/if}
       </span>
-      <button type="button" class="conn-btn" onclick={() => session.reconnectNow()}>立即重连</button>
+      <button type="button" class="conn-btn" onclick={() => session.reconnectNow()}>{t('game.reconnectNow')}</button>
       {#if session.authExpired}
-        <button type="button" class="conn-btn danger" onclick={() => session.disconnect()}>重新登录</button>
+        <button type="button" class="conn-btn danger" onclick={() => session.disconnect()}>{t('game.relogin')}</button>
       {/if}
     </div>
   {/if}

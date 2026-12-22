@@ -18,26 +18,33 @@
   import { clearRoomThumbnailCache } from './RoomThumbnail.svelte';
   import PageBar from './PageBar.svelte';
   import { badgeUrl, fmtCredits } from './helpers';
+  import { LOCALE_OPTIONS, i18n, setLocale, t, type PagesKey } from '../../lib/i18n/index.svelte';
 
-  const BTN_COLORS = [
-    { value: '', label: 'Default' },
-    { value: '#3f51b5', label: 'Indigo' },
-    { value: '#4db6ac', label: 'Teal' },
-    { value: '#d98a2b', label: 'Amber' },
-    { value: '#c54444', label: 'Crimson' },
-    { value: '#4c9a57', label: 'Green' },
+  const BTN_COLORS: { value: string; labelKey: PagesKey }[] = [
+    { value: '', labelKey: 'pages.settings.colorDefault' },
+    { value: '#3f51b5', labelKey: 'pages.settings.colorIndigo' },
+    { value: '#4db6ac', labelKey: 'pages.settings.colorTeal' },
+    { value: '#d98a2b', labelKey: 'pages.settings.colorAmber' },
+    { value: '#c54444', labelKey: 'pages.settings.colorCrimson' },
+    { value: '#4c9a57', labelKey: 'pages.settings.colorGreen' },
   ];
 
-  const NOTIFY_INTERVALS = [
-    { value: 0, label: 'Disabled' },
-    { value: 5, label: '5 minutes' },
-    { value: 10, label: '10 minutes' },
-    { value: 30, label: '30 minutes' },
-    { value: 60, label: '1 hour' },
-    { value: 180, label: '3 hours' },
-    { value: 360, label: '6 hours' },
-    { value: 720, label: '12 hours' },
-    { value: 1440, label: '24 hours' },
+  const NOTIFY_INTERVALS: { value: number; labelKey: PagesKey }[] = [
+    { value: 0, labelKey: 'pages.settings.intervalDisabled' },
+    { value: 5, labelKey: 'pages.settings.interval5m' },
+    { value: 10, labelKey: 'pages.settings.interval10m' },
+    { value: 30, labelKey: 'pages.settings.interval30m' },
+    { value: 60, labelKey: 'pages.settings.interval1h' },
+    { value: 180, labelKey: 'pages.settings.interval3h' },
+    { value: 360, labelKey: 'pages.settings.interval6h' },
+    { value: 720, labelKey: 'pages.settings.interval12h' },
+    { value: 1440, labelKey: 'pages.settings.interval24h' },
+  ];
+
+  const PANEL_DOCK_OPTIONS: { id: 'left' | 'bottom' | 'right'; labelKey: PagesKey }[] = [
+    { id: 'left', labelKey: 'pages.settings.dockLeft' },
+    { id: 'bottom', labelKey: 'pages.settings.dockBottom' },
+    { id: 'right', labelKey: 'pages.settings.dockRight' },
   ];
 
   // Official Account notification preferences (POST /api/user/notify-prefs)
@@ -56,10 +63,17 @@
 
   // Cache clearing state
   let clearingCache = $state(false);
-  let cacheStatus = $state('');
+  let cacheStatusState = $state<null | { kind: 'tauri' } | { kind: 'web' } | { kind: 'err'; msg: string }>(null);
   let badgeFailed = $state(false);
 
   let myBadge = $derived(session.user?.username ? badgeUrl(session.user.username) : '');
+  let cacheStatus = $derived.by(() => {
+    const st = cacheStatusState;
+    if (!st) return '';
+    if (st.kind === 'err') return t('pages.settings.cacheClearFailed', { msg: st.msg });
+    if (st.kind === 'tauri') return t('pages.settings.cacheClearedTauri');
+    return t('pages.settings.cacheClearedWeb');
+  });
 
   $effect(() => {
     void session.badgeVersion;
@@ -76,13 +90,16 @@
       consoleButtons: DEFAULT_CONSOLE_BUTTONS.map((b) => ({ ...b })),
     });
     session.saveSettings();
-    ui.showToast('Settings reset to defaults');
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = session.settings.language;
+    }
+    ui.showToast(t('pages.settings.toastReset'));
   }
 
   function makeButton(index: number): ConsoleButtonConfig {
     return {
       id: 'btn-' + Math.random().toString(36).slice(2, 9),
-      label: `Cmd ${index + 1}`,
+      label: t('pages.settings.cmdDefaultLabel', { n: index + 1 }),
       command: '',
       color: '',
     };
@@ -139,9 +156,9 @@
       if (session.user) {
         session.user = { ...session.user, notifyPrefs: { ...(session.user.notifyPrefs || {}), ...prefs } };
       }
-      ui.showToast('Notification preferences saved');
+      ui.showToast(t('pages.settings.toastNotifySaved'));
     } catch (e: any) {
-      ui.showToast(e?.message || 'Failed to update notification preferences', 'error');
+      ui.showToast(e?.message || t('pages.settings.toastNotifyFailed'), 'error');
     } finally {
       savingNotify = false;
     }
@@ -181,7 +198,7 @@
     newName = '';
     newUrl = '';
     addingServer = false;
-    ui.showToast(`Added server "${name}"`);
+    ui.showToast(t('pages.settings.toastServerAdded', { name }));
   }
 
   function startEdit(s: ServerConfig) {
@@ -200,19 +217,19 @@
     s.url = url;
     session.saveServers();
     editingId = null;
-    ui.showToast(`Updated server "${name}"`);
+    ui.showToast(t('pages.settings.toastServerUpdated', { name }));
   }
 
   function deleteServer(s: ServerConfig) {
     if (s.builtin) return;
     if (session.server?.id === s.id) {
-      ui.showToast('Disconnect before deleting the active server', 'error');
+      ui.showToast(t('pages.settings.toastServerDeleteActive'), 'error');
       return;
     }
     session.servers = session.servers.filter((x) => x.id !== s.id);
     session.saveServers();
     if (editingId === s.id) editingId = null;
-    ui.showToast(`Removed server "${s.name}"`);
+    ui.showToast(t('pages.settings.toastServerRemoved', { name: s.name }));
   }
 
   function moveServer(index: number, delta: -1 | 1) {
@@ -228,13 +245,17 @@
   function toggleHideServer(s: ServerConfig) {
     s.hidden = !s.hidden;
     session.saveServers();
-    ui.showToast(s.hidden ? `Hidden "${s.name}" from login list` : `Restored "${s.name}" to login list`);
+    ui.showToast(
+      s.hidden
+        ? t('pages.settings.toastServerHidden', { name: s.name })
+        : t('pages.settings.toastServerRestored', { name: s.name }),
+    );
   }
 
   async function clearAllCaches() {
     if (clearingCache) return;
     clearingCache = true;
-    cacheStatus = '';
+    cacheStatusState = null;
     try {
       // 1. Destroy live map sectors, detail rooms & stats before clearing caches so nothing
       //    retains stale terrain textures or badge sprites.
@@ -249,15 +270,15 @@
       await idbClear();
       if (isTauri) {
         await invoke('clear_proxy_cache');
-        cacheStatus = 'Cleared memory, terrain IndexedDB, badge, and native HTTP proxy caches. Map will reload fresh data.';
+        cacheStatusState = { kind: 'tauri' };
       } else {
-        cacheStatus = 'Cleared memory, terrain IndexedDB, and badge caches. Map will reload fresh data.';
+        cacheStatusState = { kind: 'web' };
       }
       badgeFailed = false;
-      ui.showToast('Cache cleared — map will reload');
+      ui.showToast(t('pages.settings.toastCacheCleared'));
     } catch (e: any) {
-      cacheStatus = 'Failed to clear cache: ' + (e?.message || String(e));
-      ui.showToast('Failed to clear cache', 'error');
+      cacheStatusState = { kind: 'err', msg: e?.message || String(e) };
+      ui.showToast(t('pages.settings.toastCacheFailed'), 'error');
     } finally {
       clearingCache = false;
     }
@@ -267,75 +288,101 @@
 <div class="page-scroll">
   <section class="account">
     <PageBar
-      title="Account & Settings"
-      subtitle="Official account management and client display preferences"
+      title={t('pages.settings.title')}
+      subtitle={t('pages.settings.subtitle')}
       maxWidth="760px"
     >
       {#snippet actions()}
-        <button type="button" class="md-btn" onclick={resetDefaults}>Reset defaults</button>
+        <button type="button" class="md-btn" onclick={resetDefaults}>{t('pages.settings.resetDefaults')}</button>
       {/snippet}
     </PageBar>
 
     <div class="account-body">
+      <!-- General / Language Selector -->
+      <div class="account-block">
+        <h2>{t('pages.settings.general')}</h2>
+        <div class="account-option">
+          <div>
+            <div class="opt-label">{t('pages.settings.language')}</div>
+            <p class="opt-help">{t('pages.settings.languageHelp')}</p>
+          </div>
+          <div class="opt-val">
+            <div class="lang-row" role="group" aria-label={t('pages.settings.language')}>
+              {#each LOCALE_OPTIONS as opt (opt.value)}
+                <button
+                  type="button"
+                  class="lang-btn"
+                  class:active={i18n.locale === opt.value}
+                  aria-pressed={i18n.locale === opt.value}
+                  onclick={() => setLocale(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- Official Account block -->
       <div class="account-block">
-        <h2>Account</h2>
+        <h2>{t('pages.settings.account')}</h2>
 
         <div class="account-option">
-          <div class="opt-label">Username</div>
+          <div class="opt-label">{t('pages.settings.username')}</div>
           <div class="opt-val">
             <span class="val-strong">{session.user?.username ?? '—'}</span>
-            <button type="button" class="link-btn" onclick={() => ui.openProfile()}>View profile</button>
+            <button type="button" class="link-btn" onclick={() => ui.openProfile()}>{t('pages.settings.viewProfile')}</button>
           </div>
         </div>
 
         <div class="account-option">
-          <div class="opt-label">Badge</div>
+          <div class="opt-label">{t('pages.settings.badge')}</div>
           <div class="opt-val">
             {#if myBadge && !badgeFailed}
               <img class="val-badge" src={myBadge} alt="" onerror={() => (badgeFailed = true)} />
             {:else}
-              <span class="val-muted">None</span>
+              <span class="val-muted">{t('pages.none')}</span>
             {/if}
             <button type="button" class="md-btn small" onclick={() => (ui.badgeEditorOpen = true)}>
-              Change badge
+              {t('pages.settings.changeBadge')}
             </button>
           </div>
         </div>
 
         {#if session.user?.email}
           <div class="account-option">
-            <div class="opt-label">Email</div>
+            <div class="opt-label">{t('pages.settings.email')}</div>
             <div class="opt-val"><span class="val-muted">{session.user.email}</span></div>
           </div>
         {/if}
 
         <div class="account-option">
-          <div class="opt-label">CPU Limit</div>
+          <div class="opt-label">{t('pages.settings.cpuLimit')}</div>
           <div class="opt-val"><span class="val-accent">{session.user?.cpu ?? 0}</span></div>
         </div>
 
         <div class="account-option">
-          <div class="opt-label">Credits</div>
+          <div class="opt-label">{t('pages.settings.credits')}</div>
           <div class="opt-val"><span class="val-amber">{fmtCredits(session.user?.money ?? 0)}</span></div>
         </div>
 
         <div class="account-option">
-          <div class="opt-label">Power Creeps</div>
+          <div class="opt-label">{t('pages.settings.powerCreeps')}</div>
           <div class="opt-val">
             <button type="button" class="md-btn primary small" onclick={() => (ui.page = 'power')}>
-              Manage Power Creeps
+              {t('pages.settings.managePowerCreeps')}
             </button>
           </div>
         </div>
 
         <div class="account-option">
-          <div class="opt-label">Current Server</div>
+          <div class="opt-label">{t('pages.settings.currentServer')}</div>
           <div class="opt-val">
             <span class="val-muted">{session.server?.name ?? '—'}{session.shard ? ` (${session.shard})` : ''}</span>
             <div class="inline-btns">
-              <button type="button" class="md-btn small" onclick={() => session.disconnect()}>Change server</button>
-              <button type="button" class="md-btn danger small" onclick={() => session.logout()}>Sign out</button>
+              <button type="button" class="md-btn small" onclick={() => session.disconnect()}>{t('pages.settings.changeServer')}</button>
+              <button type="button" class="md-btn danger small" onclick={() => session.logout()}>{t('pages.settings.signOut')}</button>
             </div>
           </div>
         </div>
@@ -343,12 +390,12 @@
 
       <!-- Official Notifications Preferences (section.account notifyPrefs) -->
       <div class="account-block">
-        <h2>Notifications</h2>
+        <h2>{t('pages.settings.notifications')}</h2>
 
         <div class="account-option">
           <div>
-            <div class="opt-label">Send notifications when online</div>
-            <p class="opt-help">Deliver email notifications even while you have an active game session.</p>
+            <div class="opt-label">{t('pages.settings.notifyOnline')}</div>
+            <p class="opt-help">{t('pages.settings.notifyOnlineHelp')}</p>
           </div>
           <div class="opt-val">
             <input
@@ -363,8 +410,8 @@
 
         <div class="account-option">
           <div>
-            <div class="opt-label">Script error notification interval</div>
-            <p class="opt-help">How often uncaught script exception summaries are emailed.</p>
+            <div class="opt-label">{t('pages.settings.notifyErrorsInterval')}</div>
+            <p class="opt-help">{t('pages.settings.notifyErrorsIntervalHelp')}</p>
           </div>
           <div class="opt-val">
             <select
@@ -374,7 +421,7 @@
               onchange={saveNotifyPrefs}
             >
               {#each NOTIFY_INTERVALS as opt (opt.value)}
-                <option value={opt.value}>{opt.label}</option>
+                <option value={opt.value}>{t(opt.labelKey)}</option>
               {/each}
             </select>
           </div>
@@ -382,8 +429,8 @@
 
         <div class="account-option">
           <div>
-            <div class="opt-label">Disable notifications on incoming messages</div>
-            <p class="opt-help">Mute email alerts when other players send you private messages.</p>
+            <div class="opt-label">{t('pages.settings.notifyDisableMessages')}</div>
+            <p class="opt-help">{t('pages.settings.notifyDisableMessagesHelp')}</p>
           </div>
           <div class="opt-val">
             <input
@@ -399,11 +446,11 @@
 
       <!-- Unified World View -->
       <div class="account-block">
-        <h2>Unified World View</h2>
+        <h2>{t('pages.settings.worldView')}</h2>
 
         <div class="account-option col">
           <div class="opt-top">
-            <label class="opt-label" for="max-detail">Max detailed rooms</label>
+            <label class="opt-label" for="max-detail">{t('pages.settings.maxDetailRooms')}</label>
             <div class="preset-row">
               {#each [1, 4, 9, 16, 25] as n}
                 <button
@@ -429,14 +476,13 @@
             oninput={save}
           />
           <p class="opt-help">
-            Simultaneous live detailed rooms (supports up to 4×4 = 16 or 5×5 = 25 on private servers with lifted
-            subscription limits; throttled rooms automatically fall back to simplified map view).
+            {t('pages.settings.maxDetailRoomsHelp')}
           </p>
         </div>
 
         <div class="account-option col">
           <div class="opt-top">
-            <label class="opt-label" for="detail-px">Detail zoom threshold</label>
+            <label class="opt-label" for="detail-px">{t('pages.settings.detailZoomThreshold')}</label>
             <span class="val-pill">{session.settings.detailMinRoomPx} px</span>
           </div>
           <input
@@ -449,22 +495,22 @@
             onchange={save}
             oninput={save}
           />
-          <p class="opt-help">Minimum on-screen room size before activating full detail rendering.</p>
+          <p class="opt-help">{t('pages.settings.detailZoomThresholdHelp')}</p>
         </div>
 
         <div class="account-option">
-          <div class="opt-label">Map overlay</div>
+          <div class="opt-label">{t('pages.settings.mapOverlay')}</div>
           <div class="opt-val">
             <select class="off-select" bind:value={session.settings.mapOverlay} onchange={save}>
-              <option value="owner">Owner control level</option>
-              <option value="minerals">Minerals</option>
-              <option value="none">None</option>
+              <option value="owner">{t('pages.settings.overlayOwner')}</option>
+              <option value="minerals">{t('pages.settings.overlayMinerals')}</option>
+              <option value="none">{t('pages.none')}</option>
             </select>
           </div>
         </div>
 
         <div class="account-option">
-          <div class="opt-label">Show room names</div>
+          <div class="opt-label">{t('pages.settings.showRoomNames')}</div>
           <div class="opt-val">
             <input type="checkbox" class="off-check" bind:checked={session.settings.showRoomNames} onchange={save} />
           </div>
@@ -473,78 +519,78 @@
 
       <!-- Display & Graphics -->
       <div class="account-block">
-        <h2>Display &amp; Graphics</h2>
+        <h2>{t('pages.settings.displayGraphics')}</h2>
 
         <div class="account-option">
-          <div class="opt-label">Lighting</div>
+          <div class="opt-label">{t('pages.settings.lighting')}</div>
           <div class="opt-val">
             <select class="off-select" bind:value={session.settings.lighting} onchange={save}>
-              <option value="normal">Normal</option>
-              <option value="low">Low</option>
-              <option value="disabled">Disabled</option>
+              <option value="normal">{t('pages.settings.lightingNormal')}</option>
+              <option value="low">{t('pages.settings.lightingLow')}</option>
+              <option value="disabled">{t('pages.settings.lightingDisabled')}</option>
             </select>
           </div>
         </div>
 
         <div class="account-option">
-          <div class="opt-label">Swamp texture</div>
+          <div class="opt-label">{t('pages.settings.swampTexture')}</div>
           <div class="opt-val">
             <select class="off-select" bind:value={session.settings.swampTexture} onchange={save}>
-              <option value="animated">Animated</option>
-              <option value="static">Static</option>
-              <option value="disabled">Disabled</option>
+              <option value="animated">{t('pages.settings.swampAnimated')}</option>
+              <option value="static">{t('pages.settings.swampStatic')}</option>
+              <option value="disabled">{t('pages.settings.swampDisabled')}</option>
             </select>
           </div>
         </div>
 
         <div class="account-option">
-          <div class="opt-label">Frame rate limit</div>
+          <div class="opt-label">{t('pages.settings.fpsLimit')}</div>
           <div class="opt-val">
             <select class="off-select" bind:value={session.settings.maxFPS} onchange={save}>
-              <option value={0}>Native VSync (recommended)</option>
-              <option value={60}>60 FPS</option>
-              <option value={30}>30 FPS (power saving)</option>
+              <option value={0}>{t('pages.settings.fpsVsync')}</option>
+              <option value={60}>{t('pages.settings.fps60')}</option>
+              <option value={30}>{t('pages.settings.fps30')}</option>
             </select>
           </div>
         </div>
 
         <div class="account-option">
-          <div class="opt-label">Show my creep names</div>
+          <div class="opt-label">{t('pages.settings.showMyNames')}</div>
           <div class="opt-val">
             <input type="checkbox" class="off-check" bind:checked={session.settings.showMyNames} onchange={save} />
           </div>
         </div>
 
         <div class="account-option">
-          <div class="opt-label">Show hostile creep names</div>
+          <div class="opt-label">{t('pages.settings.showEnemyNames')}</div>
           <div class="opt-val">
             <input type="checkbox" class="off-check" bind:checked={session.settings.showEnemyNames} onchange={save} />
           </div>
         </div>
 
         <div class="account-option">
-          <div class="opt-label">Show flag names</div>
+          <div class="opt-label">{t('pages.settings.showFlagsNames')}</div>
           <div class="opt-val">
             <input type="checkbox" class="off-check" bind:checked={session.settings.showFlagsNames} onchange={save} />
           </div>
         </div>
 
         <div class="account-option">
-          <div class="opt-label">Show creep speech</div>
+          <div class="opt-label">{t('pages.settings.showCreepSpeech')}</div>
           <div class="opt-val">
             <input type="checkbox" class="off-check" bind:checked={session.settings.showCreepSpeech} onchange={save} />
           </div>
         </div>
 
         <div class="account-option">
-          <div class="opt-label">Show RoomVisual overlays</div>
+          <div class="opt-label">{t('pages.settings.showRoomVisuals')}</div>
           <div class="opt-val">
             <input type="checkbox" class="off-check" bind:checked={session.settings.showRoomVisuals} onchange={save} />
           </div>
         </div>
 
         <div class="account-option">
-          <div class="opt-label">Show MapVisual overlays</div>
+          <div class="opt-label">{t('pages.settings.showMapVisuals')}</div>
           <div class="opt-val">
             <input type="checkbox" class="off-check" bind:checked={session.settings.showMapVisuals} onchange={save} />
           </div>
@@ -554,36 +600,32 @@
       <!-- Console & Custom Buttons -->
       <div class="account-block" id="settings-consoleButtons">
         <div class="block-head">
-          <h2>Console &amp; Custom Buttons</h2>
+          <h2>{t('pages.settings.consoleButtons')}</h2>
           <button
             type="button"
             class="md-btn primary small"
             disabled={session.settings.consoleButtons.length >= 20}
             onclick={addConsoleButton}
           >
-            + Add button
+            {t('pages.settings.addButton')}
           </button>
         </div>
 
         <div class="account-option">
-          <div class="opt-label">Console panel dock</div>
+          <div class="opt-label">{t('pages.settings.panelDock')}</div>
           <div class="opt-val">
             <div class="preset-row">
-              {#each [
-                { id: 'left', label: 'Left Split' },
-                { id: 'bottom', label: 'Bottom' },
-                { id: 'right', label: 'Right Split' },
-              ] as opt (opt.id)}
+              {#each PANEL_DOCK_OPTIONS as opt (opt.id)}
                 <button
                   type="button"
                   class="preset-btn"
                   class:active={session.settings.panelDock === opt.id}
                   onclick={() => {
-                    session.settings.panelDock = opt.id as any;
+                    session.settings.panelDock = opt.id;
                     save();
                   }}
                 >
-                  {opt.label}
+                  {t(opt.labelKey)}
                 </button>
               {/each}
             </div>
@@ -592,7 +634,7 @@
 
         <div class="account-option col">
           <div class="opt-top">
-            <label class="opt-label" for="console-lines">Console max lines</label>
+            <label class="opt-label" for="console-lines">{t('pages.settings.consoleMaxLines')}</label>
             <span class="val-pill">{session.settings.consoleMaxLines}</span>
           </div>
           <input
@@ -608,7 +650,7 @@
         </div>
 
         <div class="account-option">
-          <div class="opt-label">Custom button count (0–20)</div>
+          <div class="opt-label">{t('pages.settings.buttonCount')}</div>
           <div class="opt-val count-ctrl">
             <button
               type="button"
@@ -639,7 +681,7 @@
 
         {#if session.settings.consoleButtons.length === 0}
           <p class="opt-help" style="padding: 12px 0">
-            No custom console buttons configured. Click "+ Add button" or raise the count above to add one-click command buttons to the left of Console.
+            {t('pages.settings.noConsoleButtons')}
           </p>
         {:else}
           <div class="cbtn-list">
@@ -650,27 +692,27 @@
                   type="text"
                   class="cbtn-label"
                   maxlength="18"
-                  placeholder="Label"
+                  placeholder={t('pages.settings.btnLabelPlaceholder')}
                   bind:value={btn.label}
                   oninput={save}
                 />
                 <input
                   type="text"
                   class="cbtn-cmd"
-                  placeholder="JavaScript command (e.g. Game.cpu.bucket)"
+                  placeholder={t('pages.settings.btnCmdPlaceholder')}
                   bind:value={btn.command}
                   oninput={save}
                 />
-                <select class="off-select cbtn-color" bind:value={btn.color} onchange={save} title="Button color">
-                  {#each BTN_COLORS as c}
-                    <option value={c.value}>{c.label}</option>
+                <select class="off-select cbtn-color" bind:value={btn.color} onchange={save} title={t('pages.settings.btnColorTitle')}>
+                  {#each BTN_COLORS as c (c.value)}
+                    <option value={c.value}>{t(c.labelKey)}</option>
                   {/each}
                 </select>
                 <div class="cbtn-ops">
                   <button
                     type="button"
                     class="mini-op"
-                    title="Move up"
+                    title={t('pages.settings.moveUp')}
                     disabled={idx === 0}
                     onclick={() => moveConsoleButton(idx, -1)}
                   >
@@ -679,7 +721,7 @@
                   <button
                     type="button"
                     class="mini-op"
-                    title="Move down"
+                    title={t('pages.settings.moveDown')}
                     disabled={idx === session.settings.consoleButtons.length - 1}
                     onclick={() => moveConsoleButton(idx, 1)}
                   >
@@ -688,7 +730,7 @@
                   <button
                     type="button"
                     class="mini-op del"
-                    title="Remove button"
+                    title={t('pages.settings.removeButton')}
                     onclick={() => removeConsoleButton(btn.id)}
                   >
                     ✕
@@ -703,17 +745,17 @@
       <!-- Servers -->
       <div class="account-block">
         <div class="block-head">
-          <h2>Servers</h2>
+          <h2>{t('pages.settings.servers')}</h2>
           <button type="button" class="md-btn primary small" onclick={() => (addingServer = !addingServer)}>
-            {addingServer ? 'Cancel' : '+ Add server'}
+            {addingServer ? t('pages.cancel') : t('pages.settings.addServer')}
           </button>
         </div>
 
         {#if addingServer}
           <form class="srv-form" onsubmit={addCustomServer}>
-            <input type="text" placeholder="Server name" bind:value={newName} />
+            <input type="text" placeholder={t('pages.settings.serverNamePlaceholder')} bind:value={newName} />
             <input type="text" placeholder="http://host:21025/" bind:value={newUrl} required />
-            <button type="submit" class="md-btn primary small">Save</button>
+            <button type="submit" class="md-btn primary small">{t('pages.save')}</button>
           </form>
         {/if}
 
@@ -721,20 +763,20 @@
           <div class="account-option" class:srv-hidden={s.hidden}>
             {#if editingId === s.id}
               <form class="srv-form inline" onsubmit={(e) => commitEdit(e, s)}>
-                <input type="text" bind:value={editName} placeholder="Name" />
-                <input type="text" bind:value={editUrl} placeholder="URL" required />
-                <button type="submit" class="md-btn primary small">Save</button>
-                <button type="button" class="md-btn small" onclick={() => (editingId = null)}>Cancel</button>
+                <input type="text" bind:value={editName} placeholder={t('pages.settings.namePlaceholder')} />
+                <input type="text" bind:value={editUrl} placeholder={t('pages.settings.urlPlaceholder')} required />
+                <button type="submit" class="md-btn primary small">{t('pages.save')}</button>
+                <button type="button" class="md-btn small" onclick={() => (editingId = null)}>{t('pages.cancel')}</button>
               </form>
             {:else}
               <div class="srv-info">
                 <div class="srv-name">
                   {s.name}
                   {#if session.server?.id === s.id}
-                    <span class="active-tag">ACTIVE</span>
+                    <span class="active-tag">{t('pages.settings.tagActive')}</span>
                   {/if}
                   {#if s.hidden}
-                    <span class="hidden-tag">HIDDEN</span>
+                    <span class="hidden-tag">{t('pages.settings.tagHidden')}</span>
                   {/if}
                 </div>
                 <div class="srv-url">{s.url}</div>
@@ -743,7 +785,7 @@
                 <button
                   type="button"
                   class="mini-op"
-                  title="Move up"
+                  title={t('pages.settings.moveUp')}
                   disabled={idx === 0}
                   onclick={() => moveServer(idx, -1)}
                 >
@@ -752,7 +794,7 @@
                 <button
                   type="button"
                   class="mini-op"
-                  title="Move down"
+                  title={t('pages.settings.moveDown')}
                   disabled={idx === session.servers.length - 1}
                   onclick={() => moveServer(idx, 1)}
                 >
@@ -763,11 +805,11 @@
                   class="md-btn small"
                   onclick={() => toggleHideServer(s)}
                 >
-                  {s.hidden ? 'Show' : 'Hide'}
+                  {s.hidden ? t('pages.settings.show') : t('pages.settings.hide')}
                 </button>
                 {#if !s.builtin}
-                  <button type="button" class="md-btn small" onclick={() => startEdit(s)}>Edit</button>
-                  <button type="button" class="md-btn danger small" onclick={() => deleteServer(s)}>Delete</button>
+                  <button type="button" class="md-btn small" onclick={() => startEdit(s)}>{t('pages.edit')}</button>
+                  <button type="button" class="md-btn danger small" onclick={() => deleteServer(s)}>{t('pages.delete')}</button>
                 {/if}
               </div>
             {/if}
@@ -777,12 +819,12 @@
 
       <!-- Cache & Storage -->
       <div class="account-block">
-        <h2>Cache &amp; Storage</h2>
+        <h2>{t('pages.settings.cacheStorage')}</h2>
         <div class="account-option">
-          <div class="opt-label">Local terrain &amp; proxy cache</div>
+          <div class="opt-label">{t('pages.settings.localCache')}</div>
           <div class="opt-val">
             <button type="button" class="md-btn small" disabled={clearingCache} onclick={clearAllCaches}>
-              {clearingCache ? 'Clearing…' : 'Clear cache'}
+              {clearingCache ? t('pages.settings.clearingCache') : t('pages.settings.clearCache')}
             </button>
           </div>
         </div>
@@ -916,6 +958,34 @@
     display: flex;
     align-items: center;
     gap: 4px;
+  }
+  .lang-row {
+    display: inline-flex;
+    border: 1px solid #444;
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .lang-btn {
+    padding: 6px 14px;
+    border: none;
+    border-right: 1px solid #3c3c3c;
+    background: #2b2b2b;
+    color: #bbb;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.14s, color 0.14s;
+  }
+  .lang-btn:last-child {
+    border-right: none;
+  }
+  .lang-btn:hover {
+    background: #383838;
+    color: #fff;
+  }
+  .lang-btn.active {
+    background: #3f51b5;
+    color: #fff;
   }
   .preset-btn {
     padding: 3px 8px;

@@ -135,6 +135,10 @@
     view?.applySettings();
   });
 
+  $effect(() => {
+    view?.setPanelResizing(ui.panelResizing);
+  });
+
   let lastShard = session.shard;
   $effect(() => {
     const sh = session.shard;

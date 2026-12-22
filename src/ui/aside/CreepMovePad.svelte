@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, type AsideKey } from '../../lib/i18n/index.svelte';
   import { terrainRepo } from '../../lib/game/terrain';
   import { moveCreep } from '../actions';
 
@@ -19,19 +20,19 @@
     dx: number;
     dy: number;
     arrow: string;
-    label: string;
+    labelKey?: AsideKey;
   }
 
   const GRID: DirCell[] = [
-    { dir: 8, dx: -1, dy: -1, arrow: '↖', label: 'TOP_LEFT' },
-    { dir: 1, dx: 0, dy: -1, arrow: '↑', label: 'TOP' },
-    { dir: 2, dx: 1, dy: -1, arrow: '↗', label: 'TOP_RIGHT' },
-    { dir: 7, dx: -1, dy: 0, arrow: '←', label: 'LEFT' },
-    { dir: 0, dx: 0, dy: 0, arrow: '•', label: 'CENTER' },
-    { dir: 3, dx: 1, dy: 0, arrow: '→', label: 'RIGHT' },
-    { dir: 6, dx: -1, dy: 1, arrow: '↙', label: 'BOTTOM_LEFT' },
-    { dir: 5, dx: 0, dy: 1, arrow: '↓', label: 'BOTTOM' },
-    { dir: 4, dx: 1, dy: 1, arrow: '↘', label: 'BOTTOM_RIGHT' },
+    { dir: 8, dx: -1, dy: -1, arrow: '↖', labelKey: 'aside.movePad.dir.8' },
+    { dir: 1, dx: 0, dy: -1, arrow: '↑', labelKey: 'aside.movePad.dir.1' },
+    { dir: 2, dx: 1, dy: -1, arrow: '↗', labelKey: 'aside.movePad.dir.2' },
+    { dir: 7, dx: -1, dy: 0, arrow: '←', labelKey: 'aside.movePad.dir.7' },
+    { dir: 0, dx: 0, dy: 0, arrow: '•' },
+    { dir: 3, dx: 1, dy: 0, arrow: '→', labelKey: 'aside.movePad.dir.3' },
+    { dir: 6, dx: -1, dy: 1, arrow: '↙', labelKey: 'aside.movePad.dir.6' },
+    { dir: 5, dx: 0, dy: 1, arrow: '↓', labelKey: 'aside.movePad.dir.5' },
+    { dir: 4, dx: 1, dy: 1, arrow: '↘', labelKey: 'aside.movePad.dir.4' },
   ];
 
   let queuedDir = $state<number | null>(null);
@@ -71,33 +72,36 @@
 
 <div class="move-pad-block">
   <div class="mp-head">
-    <span class="label">Manual Move</span>
+    <span class="label">{t('aside.movePad.title')}</span>
     {#if queuedDir !== null}
-      <span class="mp-queued">Next: {GRID.find((c) => c.dir === queuedDir)?.arrow}</span>
+      <span class="mp-queued">{t('aside.movePad.queued', { arrow: GRID.find((c) => c.dir === queuedDir)?.arrow ?? '' })}</span>
     {:else if fatigue > 0}
-      <span class="mp-warn">Fatigue {fatigue}</span>
+      <span class="mp-warn">{t('aside.movePad.fatigue', { fatigue })}</span>
     {:else}
-      <span class="mp-hint">Next tick</span>
+      <span class="mp-hint">{t('aside.movePad.nextTick')}</span>
     {/if}
   </div>
 
-  <div class="dpad" role="group" aria-label="Manual creep movement keypad">
+  <div class="dpad" role="group" aria-label={t('aside.movePad.ariaLabel')}>
     {#each GRID as cell (cell.dir)}
       {#if cell.dir === 0}
-        <div class="dpad-center" title="Current position: ({x}, {y})">
+        <div class="dpad-center" title={t('aside.movePad.currentPos', { x, y })}>
           {x},{y}
         </div>
       {:else}
         {@const wall = isWallTile(cell.dx, cell.dy)}
         {@const nx = x + cell.dx}
         {@const ny = y + cell.dy}
+        {@const dirName = cell.labelKey ? t(cell.labelKey) : String(cell.dir)}
         <button
           type="button"
           class="dpad-btn"
           class:queued={queuedDir === cell.dir}
           class:wall
           disabled={sending}
-          title="Move {cell.label} ({cell.dir}) → ({nx}, {ny}){wall ? ' [Wall]' : ''}"
+          title={wall
+            ? t('aside.movePad.moveWallTip', { dirName, dir: cell.dir, x: nx, y: ny })
+            : t('aside.movePad.moveTip', { dirName, dir: cell.dir, x: nx, y: ny })}
           onclick={() => onMove(cell)}
         >
           {cell.arrow}

@@ -3,6 +3,7 @@
   import { ui } from '../lib/state/ui.svelte';
   import { proxify } from '../lib/api/http';
   import { badgeToDataUrl, normalizeBadge } from '../lib/game/badgeSvg';
+  import { t, LOCALE_OPTIONS, i18n, setLocale } from '../lib/i18n/index.svelte';
 
   let badgeUrl = $derived.by(() => {
     void session.badgeVersion;
@@ -14,6 +15,8 @@
   });
 
   let profileOpen = $state(false);
+  let langOpen = $state(false);
+  let currentLocaleOpt = $derived(LOCALE_OPTIONS.find((o) => o.value === i18n.locale) ?? LOCALE_OPTIONS[0]);
 
   let cpuLimit = $derived(session.user?.cpu || 100);
   let cpuUsedNum = $derived(typeof session.cpu.cpu === 'number' ? session.cpu.cpu : 0);
@@ -31,7 +34,12 @@
   }
 </script>
 
-<svelte:window onclick={() => (profileOpen = false)} />
+<svelte:window
+  onclick={() => {
+    profileOpen = false;
+    langOpen = false;
+  }}
+/>
 
 <header class="navbar">
   <div class="navbar-header">
@@ -40,7 +48,7 @@
       class="burger"
       class:active={ui.menuOpen}
       onclick={(e) => (e.stopPropagation(), (ui.menuOpen = !ui.menuOpen))}
-      aria-label="Menu"
+      aria-label={t('header.menu')}
     >
       <span class="b1"><i></i><i></i></span>
       <span class="b2"></span>
@@ -57,7 +65,7 @@
         ui.menuOpen = false;
         ui.page = 'world';
       }}
-      title="Screeps — World"
+      title={t('header.brandTitle')}
     >
       <img class="logotype" src="/icons/logotype.svg" alt="Screeps" />
     </button>
@@ -73,7 +81,9 @@
           type="button"
           class="res-link credits"
           onclick={() => (ui.page = 'market')}
-          title="Credits: {session.user.money.toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 })}"
+          title={t('header.creditsTitle', {
+            amount: session.user.money.toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 }),
+          })}
         >
           <img class="res-ico" src="/icons/resource-credits.svg" alt="" />
           <span>{fmtCredits(session.user.money)}</span>
@@ -84,17 +94,17 @@
           type="button"
           class="res-group"
           onclick={() => (ui.page = 'inventory')}
-          title="Open Inventory (Skins, Pixels, CPU Unlocks, Access Keys)"
+          title={t('header.inventoryTitle')}
         >
-          <span class="res-item cpu-unlock" title="CPU Unlocks">
+          <span class="res-item cpu-unlock" title={t('header.cpuUnlocks')}>
             <img class="res-ico" src="/icons/resource-cpu-unlock.svg" alt="" />
             <span>{session.user.resources.cpuUnlock || 0}</span>
           </span>
-          <span class="res-item pixels" title="Pixels">
+          <span class="res-item pixels" title={t('header.pixels')}>
             <img class="res-ico" src="/icons/resource-pixel.svg" alt="" />
             <span>{session.user.resources.pixel || 0}</span>
           </span>
-          <span class="res-item keys" title="Access Keys">
+          <span class="res-item keys" title={t('header.accessKeys')}>
             <img class="res-ico" src="/icons/resource-access-key.svg" alt="" />
             <span>{session.user.resources.accessKey || 0}</span>
           </span>
@@ -109,8 +119,8 @@
         class="navbar-notice"
         class:active={ui.welcomeOpen}
         onclick={() => (ui.welcomeOpen = true)}
-        title="Server announcement / 服务器公告"
-        aria-label="Server announcement"
+        title={t('header.serverAnnouncement')}
+        aria-label={t('header.serverAnnouncement')}
       >
         <svg class="notice-ico" viewBox="0 0 24 24" aria-hidden="true">
           <path d="M18 11v2h4v-2h-4zm-2 6.61c.96.71 2.21 1.65 3.2 2.39.4-.53.8-1.07 1.2-1.6-.99-.74-2.24-1.68-3.2-2.4-.4.54-.8 1.08-1.2 1.61zM20.4 5.6c-.4-.53-.8-1.07-1.2-1.6-.99.74-2.24 1.68-3.2 2.4.4.53.8 1.07 1.2 1.6.96-.72 2.21-1.65 3.2-2.4zM4 9c-1.1 0-2 .9-2 2v2c0 1.1.9 2 2 2h1v4h2v-4h1l5 3V6L8 9H4zm11.5 3c0-1.33-.58-2.53-1.5-3.35v6.69c.92-.81 1.5-2.01 1.5-3.34z" />
@@ -118,13 +128,54 @@
       </button>
     {/if}
 
+    <!-- Subtle compact language switcher dropdown -->
+    <div class="navbar-lang" class:open={langOpen} role="presentation" onclick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        class="navbar-lang-btn"
+        class:active={langOpen}
+        onclick={() => {
+          langOpen = !langOpen;
+          if (langOpen) profileOpen = false;
+        }}
+        title={`${t('common.language')}: ${currentLocaleOpt.label}`}
+        aria-label={t('common.language')}
+        aria-expanded={langOpen}
+      >
+        <svg class="lang-ico" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 2a10 10 0 100 20 10 10 0 000-20zm6.93 6h-2.95a15.65 15.65 0 00-1.38-3.56A8.03 8.03 0 0118.93 8zM12 4.04c.83 1.2 1.48 2.53 1.91 3.96h-3.82c.43-1.43 1.08-2.76 1.91-3.96zM4.26 14C4.1 13.36 4 12.69 4 12s.1-1.36.26-2h3.38c-.08.66-.14 1.32-.14 2s.06 1.34.14 2H4.26zm.81 2h2.95c.32 1.25.78 2.45 1.38 3.56A7.99 7.99 0 015.07 16zm2.95-8H5.07a7.99 7.99 0 014.33-3.56A15.65 15.65 0 008.02 8zM12 19.96c-.83-1.2-1.48-2.53-1.91-3.96h3.82c-.43 1.43-1.08 2.76-1.91 3.96zM14.34 14H9.66c-.09-.66-.16-1.32-.16-2s.07-1.35.16-2h4.68c.09.65.16 1.32.16 2s-.07 1.34-.16 2zm.26 5.56c.6-1.11 1.06-2.31 1.38-3.56h2.95a8.03 8.03 0 01-4.33 3.56zM16.36 14c.08-.66.14-1.32.14-2s-.06-1.34-.14-2h3.38c.16.64.26 1.31.26 2s-.1 1.36-.26 2h-3.38z" />
+        </svg>
+        <span class="lang-short">{currentLocaleOpt.short}</span>
+      </button>
+
+      {#if langOpen}
+        <div class="lang-dd" role="menu">
+          {#each LOCALE_OPTIONS as opt (opt.value)}
+            <button
+              type="button"
+              role="menuitemradio"
+              aria-checked={i18n.locale === opt.value}
+              class:selected={i18n.locale === opt.value}
+              onclick={() => {
+                setLocale(opt.value);
+                langOpen = false;
+              }}
+            >
+              <span class="lang-opt-label">{opt.label}</span>
+              <span class="lang-opt-tag">{opt.short}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+
     <!-- Official .navbar-messages -->
     <button
       type="button"
       class="navbar-messages"
       class:unread={session.unreadMessages > 0}
       onclick={() => (ui.page = 'messages')}
-      title="Messages"
+      title={t('header.messages')}
     >
       <svg class="mail-ico" viewBox="0 0 24 24" aria-hidden="true">
         <path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z" />
@@ -138,8 +189,11 @@
         type="button"
         class="navbar-profile-btn"
         class:open={profileOpen}
-        onclick={() => (profileOpen = !profileOpen)}
-        title="CPU {cpuUsedNum} / {cpuLimit} · Mem {Math.round(session.cpu.memory / 1024)} / 2048 KB"
+        onclick={() => {
+          profileOpen = !profileOpen;
+          if (profileOpen) langOpen = false;
+        }}
+        title={t('header.sysbarTitle', { cpu: cpuUsedNum, cpuLimit, mem: Math.round(session.cpu.memory / 1024) })}
       >
         <span class="profile-left">
           {#if badgeUrl}
@@ -191,21 +245,21 @@
                 </div>
               </div>
               <div class="dd-bar-title">
-                <span>Mem:</span> <strong>{Math.round(session.cpu.memory / 1024)}</strong> / 2048 KB
+                <span>{t('header.memLabel')}</span> <strong>{Math.round(session.cpu.memory / 1024)}</strong> / 2048 KB
               </div>
             </div>
           </div>
 
           <div class="profile-options">
-            <button type="button" onclick={() => ((profileOpen = false), ui.openProfile())}>View profile</button>
-            <button type="button" onclick={() => ((profileOpen = false), (ui.badgeEditorOpen = true))}>Change badge</button>
-            <button type="button" onclick={() => ((ui.page = 'inventory'), (profileOpen = false))}>Inventory &amp; Skins</button>
-            <button type="button" onclick={() => ((ui.page = 'overview'), (profileOpen = false))}>Overview</button>
-            <button type="button" onclick={() => ((ui.page = 'power'), (profileOpen = false))}>Power Creeps</button>
-            <button type="button" onclick={() => ((ui.page = 'leaderboard'), (profileOpen = false))}>Leaderboard</button>
-            <button type="button" onclick={() => ((ui.page = 'settings'), (profileOpen = false))}>Manage account</button>
-            <button type="button" onclick={() => ((profileOpen = false), session.disconnect())}>Change server</button>
-            <button type="button" class="danger" onclick={() => ((profileOpen = false), session.logout())}>Sign out</button>
+            <button type="button" onclick={() => ((profileOpen = false), ui.openProfile())}>{t('header.viewProfile')}</button>
+            <button type="button" onclick={() => ((profileOpen = false), (ui.badgeEditorOpen = true))}>{t('header.changeBadge')}</button>
+            <button type="button" onclick={() => ((ui.page = 'inventory'), (profileOpen = false))}>{t('header.inventorySkins')}</button>
+            <button type="button" onclick={() => ((ui.page = 'overview'), (profileOpen = false))}>{t('menu.overview')}</button>
+            <button type="button" onclick={() => ((ui.page = 'power'), (profileOpen = false))}>{t('menu.powerCreeps')}</button>
+            <button type="button" onclick={() => ((ui.page = 'leaderboard'), (profileOpen = false))}>{t('menu.leaderboard')}</button>
+            <button type="button" onclick={() => ((ui.page = 'settings'), (profileOpen = false))}>{t('header.manageAccount')}</button>
+            <button type="button" onclick={() => ((profileOpen = false), session.disconnect())}>{t('menu.changeServer')}</button>
+            <button type="button" class="danger" onclick={() => ((profileOpen = false), session.logout())}>{t('header.signOut')}</button>
           </div>
         </div>
       {/if}
@@ -215,7 +269,7 @@
 
 {#if isPtr}
   <div class="ptr-header">
-    This is the Public Test Realm. This server is intended for testing purposes only.
+    {t('header.ptrBanner')}
   </div>
 {/if}
 
@@ -425,6 +479,88 @@
     height: 17px;
     fill: currentColor;
     display: block;
+  }
+
+  /* Subtle compact language switcher */
+  .navbar-lang {
+    position: relative;
+    display: flex;
+    align-items: stretch;
+  }
+  .navbar-lang-btn {
+    height: 100%;
+    padding: 0 9px;
+    background: none;
+    border: none;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: rgba(236, 239, 255, 0.5);
+    font-size: 11px;
+    font-weight: 500;
+    transition: background 0.15s, color 0.15s;
+  }
+  .navbar-lang-btn:hover,
+  .navbar-lang-btn.active {
+    background: #292929;
+    color: rgba(236, 239, 255, 0.92);
+  }
+  .lang-ico {
+    width: 15px;
+    height: 15px;
+    fill: currentColor;
+    display: block;
+    flex-shrink: 0;
+  }
+  .lang-short {
+    letter-spacing: 0.2px;
+    line-height: 1;
+  }
+  .lang-dd {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    min-width: 132px;
+    padding: 4px;
+    background: #1e2028;
+    border: 1px solid rgba(236, 239, 255, 0.12);
+    border-top: none;
+    border-radius: 0 0 4px 4px;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    z-index: 1200;
+  }
+  .lang-dd button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    padding: 6px 9px;
+    border: none;
+    border-radius: 3px;
+    background: transparent;
+    color: rgba(236, 239, 255, 0.78);
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .lang-dd button:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: #fff;
+  }
+  .lang-dd button.selected {
+    background: rgba(89, 115, 255, 0.22);
+    color: #b7c6ff;
+    font-weight: 500;
+  }
+  .lang-opt-tag {
+    font-size: 10px;
+    opacity: 0.6;
   }
 
   /* Official .navbar-messages */

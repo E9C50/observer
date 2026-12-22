@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { session, type ConsoleLine } from '../../lib/state/session.svelte';
   import { ui } from '../../lib/state/ui.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
   import type { ConsoleButtonConfig } from '../../lib/state/config';
   import { sanitizeHtml } from './sanitize';
   import {
@@ -1165,7 +1166,10 @@
       return res;
     } catch (err) {
       console.warn('[console] failed to run HTML handler:', err, code);
-      ui.showToast(`Console button error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      ui.showToast(
+        t('panel.console.buttonError', { error: err instanceof Error ? err.message : String(err) }),
+        'error',
+      );
       return undefined;
     }
   }
@@ -1184,7 +1188,10 @@
       }
     } catch (err) {
       console.warn('[console] failed to run HTML script:', err, code);
-      ui.showToast(`Console script error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      ui.showToast(
+        t('panel.console.scriptError', { error: err instanceof Error ? err.message : String(err) }),
+        'error',
+      );
     }
   }
 
@@ -1444,13 +1451,13 @@
     class="tools console-controls"
     class:has-custom={session.settings.consoleButtons.length > 0}
     role="toolbar"
-    aria-label="Console controls"
+    aria-label={t('panel.console.controlsAria')}
   >
     <button
       class="tool-btn"
       onclick={() => session.clearConsole()}
-      title="Clear console"
-      aria-label="Clear console"
+      title={t('panel.console.clear')}
+      aria-label={t('panel.console.clear')}
     >
       <svg viewBox="0 0 16 16" class="ico" aria-hidden="true">
         <path d="M5.5 2h5l.5 1.5H14v1H2v-1h3L5.5 2zm-2 4h9l-.7 8H4.2L3.5 6z" />
@@ -1461,8 +1468,8 @@
       class="tool-btn"
       class:active={autoScroll}
       onclick={toggleAutoScroll}
-      title={autoScroll ? 'Auto-scroll: ON (click to pause)' : 'Auto-scroll: OFF (click to pin to bottom)'}
-      aria-label="Toggle auto-scroll"
+      title={autoScroll ? t('panel.console.autoScrollOn') : t('panel.console.autoScrollOff')}
+      aria-label={t('panel.console.autoScrollAria')}
       aria-pressed={autoScroll}
     >
       <svg viewBox="0 0 16 16" class="ico" aria-hidden="true">
@@ -1476,7 +1483,7 @@
       class="tool-btn filter-btn"
       class:active={kindFilter === 'all'}
       onclick={() => (kindFilter = 'all')}
-      title="Show all messages"
+      title={t('panel.console.showAll')}
     >
       ALL
     </button>
@@ -1484,7 +1491,7 @@
       class="tool-btn filter-btn"
       class:active={kindFilter === 'logs'}
       onclick={() => (kindFilter = 'logs')}
-      title="Show logs & results only"
+      title={t('panel.console.showLogs')}
     >
       LOG
     </button>
@@ -1493,7 +1500,7 @@
       class:active={kindFilter === 'errors'}
       class:has-err={errorCount > 0}
       onclick={() => (kindFilter = 'errors')}
-      title={`Show errors only (${errorCount})`}
+      title={t('panel.console.showErrors', { count: errorCount })}
     >
       ERR
     </button>
@@ -1505,8 +1512,8 @@
         class:active={shardOnly}
         onclick={() => (shardOnly = !shardOnly)}
         title={shardOnly
-          ? `Filtering to ${session.shard ?? 'current shard'} (click for all shards)`
-          : 'Showing all shards (click to filter to current shard)'}
+          ? t('panel.console.shardFilterOn', { shard: session.shard ?? t('panel.console.currentShard') })
+          : t('panel.console.shardFilterOff')}
         aria-pressed={shardOnly}
       >
         {shardOnly ? (session.shard?.replace('shard', 'S') || 'SH') : 'ALL\nSH'}
@@ -1524,22 +1531,27 @@
         class:tinted={!!btn.color}
         class:unbound={!btn.command.trim()}
         title={btn.command.trim()
-          ? `${btn.label || 'Command'}\nClick to run: ${btn.command}\nShift+Click to insert into input`
-          : `${btn.label || 'Button'} (no command bound — click to configure)`}
+          ? t('panel.console.customBtnBoundTitle', {
+              label: btn.label || t('panel.console.customCmdFallback'),
+              command: btn.command,
+            })
+          : t('panel.console.customBtnUnboundTitle', {
+              label: btn.label || t('panel.console.customBtnFallback'),
+            })}
         onclick={(e) => runCustomButton(btn, e)}
       >
-        <span>{btn.label.trim() || 'Cmd'}</span>
+        <span>{btn.label.trim() || t('panel.console.customCmdShort')}</span>
       </button>
     {/each}
 
     <button
       class="tool-btn cfg-btn"
       onclick={() => ui.openSettingsSection('consoleButtons')}
-      title="Configure custom console buttons in Settings"
-      aria-label="Configure custom console buttons"
+      title={t('panel.console.configButtonsTitle')}
+      aria-label={t('panel.console.configButtonsAria')}
     >
-      <svg viewBox="0 0 16 16" class="ico" aria-hidden="true">
-        <path d="M9.4 1.5l.4 1.6c.4.1.8.3 1.2.6l1.5-.6 1 1.7-1.2 1.1c.1.4.1.8.1 1.1s0 .7-.1 1.1l1.2 1.1-1 1.7-1.5-.6c-.4.3-.8.5-1.2.6l-.4 1.6h-2l-.4-1.6c-.4-.1-.8-.3-1.2-.6l-1.5.6-1-1.7 1.2-1.1c-.1-.4-.1-.8-.1-1.1s0-.7.1-1.1L3.3 4.8l1-1.7 1.5.6c.4-.3.8-.5 1.2-.6l.4-1.6h2zM8.4 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z" />
+      <svg viewBox="0 0 32 32" class="ico" aria-hidden="true">
+        <path d="M29.181 19.070c-1.679-2.908-0.669-6.634 2.255-8.328l-3.145-5.447c-0.898 0.527-1.943 0.829-3.058 0.829-3.361 0-6.085-2.742-6.085-6.125h-6.289c0.008 1.044-0.252 2.103-0.811 3.070-1.679 2.908-5.411 3.897-8.339 2.211l-3.144 5.447c0.905 0.515 1.689 1.268 2.246 2.234 1.676 2.903 0.672 6.623-2.241 8.319l3.145 5.447c0.895-0.522 1.935-0.82 3.044-0.82 3.35 0 6.067 2.725 6.084 6.092h6.289c-0.003-1.034 0.259-2.080 0.811-3.038 1.676-2.903 5.399-3.894 8.325-2.219l3.145-5.447c-0.899-0.515-1.678-1.266-2.232-2.226zM16 22.479c-3.578 0-6.479-2.901-6.479-6.479s2.901-6.479 6.479-6.479c3.578 0 6.479 2.901 6.479 6.479s-2.901 6.479-6.479 6.479z" />
       </svg>
     </button>
   </div>
@@ -1566,9 +1578,9 @@
       {#if filteredLines.length === 0}
         <div class="empty">
           {#if session.consoleLines.length === 0}
-            Console ready. Enter JavaScript expressions below.
+            {t('panel.console.emptyReady')}
           {:else}
-            No messages match the current filter.
+            {t('panel.console.emptyFiltered')}
           {/if}
         </div>
       {:else}
@@ -1607,10 +1619,10 @@
     <div class="input-wrap">
       <!-- Live Screeps Console Autocomplete Popup -->
       {#if acResult && acResult.items.length > 0}
-        <div class="ac-popup" role="listbox" aria-label="Console suggestions">
+        <div class="ac-popup" role="listbox" aria-label={t('panel.console.suggestionsAria')}>
           <div class="ac-head">
-            <span>Suggestions</span>
-            <span class="ac-keys">Tab accept · ↑↓ select · Esc close</span>
+            <span>{t('panel.console.suggestions')}</span>
+            <span class="ac-keys">{t('panel.console.suggestionsHint')}</span>
           </div>
           <div class="ac-list">
             {#each acResult.items as item, i (`${item.kind}:${item.label}`)}
@@ -1653,28 +1665,34 @@
 
       <!-- Deduplicated Command History List Popover -->
       {#if historyOpen}
-        <div class="hist-popup" role="dialog" aria-label="Command history">
+        <div class="hist-popup" role="dialog" aria-label={t('panel.console.historyAria')}>
           <div class="hist-head">
-            <span class="hist-title">History ({history.length})</span>
+            <span class="hist-title">{t('panel.console.historyTitle', { count: history.length })}</span>
             {#if history.length > 5}
               <input
                 type="search"
                 class="hist-search"
-                placeholder="Filter…"
+                placeholder={t('panel.console.historyFilterPlaceholder')}
                 bind:value={historyFilter}
               />
             {/if}
             <div class="hist-head-acts">
               {#if history.length > 0}
-                <button type="button" class="hist-clear" onclick={clearHistory}>Clear</button>
+                <button type="button" class="hist-clear" onclick={clearHistory}>{t('panel.console.historyClear')}</button>
               {/if}
-              <button type="button" class="hist-close" onclick={() => (historyOpen = false)}>✕</button>
+              <button
+                type="button"
+                class="hist-close"
+                title={t('common.close')}
+                aria-label={t('common.close')}
+                onclick={() => (historyOpen = false)}
+              >✕</button>
             </div>
           </div>
           <div class="hist-list">
             {#if historyNewestFirst.length === 0}
               <div class="hist-empty">
-                {history.length === 0 ? 'No commands executed yet.' : 'No matching history entries.'}
+                {history.length === 0 ? t('panel.console.historyEmpty') : t('panel.console.historyNoMatch')}
               </div>
             {:else}
               {#each historyNewestFirst as cmd (cmd)}
@@ -1682,7 +1700,7 @@
                   <button
                     type="button"
                     class="hist-cmd"
-                    title="Click to insert into input: {cmd}"
+                    title={t('panel.console.historyInsertTitle', { cmd })}
                     onclick={() => fillFromHistory(cmd, false)}
                   >
                     {cmd}
@@ -1690,7 +1708,7 @@
                   <button
                     type="button"
                     class="hist-run"
-                    title="Run immediately"
+                    title={t('panel.console.historyRunTitle')}
                     onclick={() => fillFromHistory(cmd, true)}
                   >
                     ▶
@@ -1698,7 +1716,7 @@
                   <button
                     type="button"
                     class="hist-del"
-                    title="Remove from history"
+                    title={t('panel.console.historyRemoveTitle')}
                     onclick={() => removeHistoryEntry(cmd)}
                   >
                     ×
@@ -1719,7 +1737,7 @@
           rows="1"
           spellcheck="false"
           autocomplete="off"
-          placeholder="Type console command... (Enter run, Tab complete, Ctrl+Space tips, ↑/↓ history)"
+          placeholder={t('panel.console.inputPlaceholder')}
           oninput={onTextareaInput}
           onkeydown={onInputKeydown}
           onblur={() => setTimeout(closeAutocomplete, 120)}
@@ -1728,8 +1746,8 @@
           type="button"
           class="hist-toggle"
           class:active={historyOpen}
-          title="Deduplicated command history ({history.length})"
-          aria-label="Toggle command history"
+          title={t('panel.console.historyToggleTitle', { count: history.length })}
+          aria-label={t('panel.console.historyToggleAria')}
           onclick={() => {
             closeAutocomplete();
             historyOpen = !historyOpen;

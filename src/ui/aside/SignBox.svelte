@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { fmtDate } from '../../lib/game/format';
   import { badgeUrl } from './helpers';
 
@@ -30,7 +31,7 @@
 {#if sign && sign.text}
   <div class="controller-sign">
     <div class="controller-sign__text selectable">
-      <span class="label">Sign:</span>
+      <span class="label">{t('aside.sign')}:</span>
       &ldquo;{sign.text}&rdquo;
     </div>
     {#if isHard || author}
@@ -49,8 +50,8 @@
       </div>
     {/if}
     {#if dateStr || sign.time}
-      <div class="controller-sign__date" title={sign.time ? `tick # ${sign.time}` : undefined}>
-        {dateStr || `tick # ${sign.time}`}
+      <div class="controller-sign__date" title={sign.time ? t('aside.tickNum', { tick: sign.time }) : undefined}>
+        {dateStr || t('aside.tickNum', { tick: sign.time ?? '' })}
       </div>
     {/if}
   </div>

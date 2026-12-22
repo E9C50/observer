@@ -97,8 +97,21 @@ export interface ConsoleButtonConfig {
 }
 
 export type PanelDock = 'bottom' | 'left' | 'right';
+export type Language = 'en' | 'zh-CN' | 'zh-TW';
+
+export function detectDefaultLanguage(): Language {
+  if (typeof navigator === 'undefined') return 'en';
+  const raw = (navigator.language || '').toLowerCase();
+  if (raw.startsWith('zh-tw') || raw.startsWith('zh-hk') || raw.startsWith('zh-mo') || raw.includes('hant')) {
+    return 'zh-TW';
+  }
+  if (raw.startsWith('zh')) return 'zh-CN';
+  return 'en';
+}
 
 export interface Settings {
+  /** UI display language */
+  language: Language;
   /** max number of rooms rendered in full detail at the same time (1..25) */
   maxDetailRooms: number;
   /** minimum on-screen size (px) of a room before it is rendered in detail */
@@ -132,6 +145,7 @@ export const DEFAULT_CONSOLE_BUTTONS: ConsoleButtonConfig[] = [
 ];
 
 export const DEFAULT_SETTINGS: Settings = {
+  language: detectDefaultLanguage(),
   maxDetailRooms: 9,
   detailMinRoomPx: 220,
   lighting: 'normal',
@@ -178,6 +192,9 @@ export function loadSettings(): Settings {
           command: typeof b.command === 'string' ? b.command : '',
           color: typeof b.color === 'string' ? b.color : undefined,
         }));
+    }
+    if (merged.language !== 'en' && merged.language !== 'zh-CN' && merged.language !== 'zh-TW') {
+      merged.language = detectDefaultLanguage();
     }
     if (merged.panelDock !== 'bottom' && merged.panelDock !== 'left' && merged.panelDock !== 'right') {
       merged.panelDock = 'bottom';

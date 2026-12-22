@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { session } from '../../lib/state/session.svelte';
   import { ui } from '../../lib/state/ui.svelte';
   import { fmtNum } from '../../lib/game/format';
@@ -10,8 +11,10 @@
   let roomName = $derived(ui.selectedRoom || ui.cameraRoom || '');
   let heading = $derived(
     roomName
-      ? `${session.shards.length > 1 && session.shard ? `${session.shard} / ` : ''}room ${roomName}`
-      : 'Room',
+      ? session.shards.length > 1 && session.shard
+        ? t('aside.roomHeadingShard', { shard: session.shard, room: roomName })
+        : t('aside.roomHeading', { room: roomName })
+      : t('aside.room'),
   );
 
   let roomInfo = $derived.by(() => {
@@ -85,9 +88,9 @@
   function elapsedDays(ts: number): string {
     const ms = Math.max(0, ts - Date.now());
     const days = Math.floor(ms / 86400000);
-    if (days >= 1) return `${days}d`;
+    if (days >= 1) return t('aside.room.days', { n: days });
     const hours = Math.max(1, Math.floor(ms / 3600000));
-    return `${hours}h`;
+    return t('aside.room.hours', { n: hours });
   }
 </script>
 
@@ -95,7 +98,7 @@
   <div class="world-room">
     {#if roomInfo}
       <div class="owner-line">
-        <span class="label">Owner:</span>
+        <span class="label">{t('aside.owner')}:</span>
         {#if roomInfo.ownerId}
           {#if roomInfo.isNpc}
             <span class="owner-npc">{roomInfo.ownerName}</span>
@@ -108,29 +111,29 @@
             </span>
           {/if}
         {:else if roomInfo.resUser}
-          <span class="owner-link" title="Reserved">
+          <span class="owner-link" title={t('aside.reserved')}>
             {#if badgeUrl(roomInfo.resUser)}
               <img class="tiny-badge" src={badgeUrl(roomInfo.resUser)} alt="" />
             {/if}
             {roomInfo.resUser}
           </span>
         {:else}
-          <span>None</span>
+          <span>{t('aside.none')}</span>
         {/if}
       </div>
 
       {#if roomInfo.novice}
-        <div class="room-novice">Novice area ({elapsedDays(roomInfo.novice)} left)</div>
+        <div class="room-novice">{t('aside.room.noviceArea', { time: elapsedDays(roomInfo.novice) })}</div>
       {/if}
       {#if roomInfo.respawn}
-        <div class="room-respawn">Respawn area ({elapsedDays(roomInfo.respawn)} left)</div>
+        <div class="room-respawn">{t('aside.room.respawnArea', { time: elapsedDays(roomInfo.respawn) })}</div>
       {/if}
       {#if roomInfo.outOfBorders}
-        <div class="room-disabled">Not available</div>
+        <div class="room-disabled">{t('aside.notAvailable')}</div>
       {/if}
       {#if roomInfo.safeTicks !== null}
         <div class="room-protected">
-          Safe mode{#if roomInfo.safeTicks > 0} ({fmtNum(roomInfo.safeTicks)}){/if}
+          {t('aside.safeMode')}{#if roomInfo.safeTicks > 0} ({fmtNum(roomInfo.safeTicks)}){/if}
         </div>
       {/if}
 
@@ -138,7 +141,7 @@
         <SignBox sign={roomInfo.sign} author={roomInfo.signAuthor} isHard={roomInfo.signIsHard} />
       {/if}
     {:else}
-      <div class="muted">None</div>
+      <div class="muted">{t('aside.none')}</div>
     {/if}
   </div>
 </AsideBlock>

@@ -93,6 +93,7 @@ export class WorldView {
   private perfSumLis = 0;
   private hover: HoverInfo | null = null;
   private resizeObs: ResizeObserver | null = null;
+  private panelResizing = false;
   private destroyed = false;
   private pointers = new Map<number, { x: number; y: number }>();
   private drag: { x: number; y: number; sx: number; sy: number; moved: boolean; t: number; button: number } | null = null;
@@ -175,19 +176,21 @@ export class WorldView {
       const w = this.el.clientWidth;
       const h = this.el.clientHeight;
       if (w <= 0 || h <= 0) return;
-      this.cachedRect = this.el.getBoundingClientRect();
       this.renderer.resize(w, h);
       this.camera.resize(w, h);
       // Sync stage transform & render immediately so resizing the console/aside never flashes black
       const stage = this.renderer.camera;
       stage.scale.set(this.camera.zoom);
       stage.position.set(w / 2 - this.camera.x * this.camera.zoom, h / 2 - this.camera.y * this.camera.zoom);
-      this.lastMapKey = '';
-      this.lastGridKey = '';
-      this.updateVisible(performance.now(), false);
-      if (this.overlayDirty || this.selectedId) {
-        this.drawOverlay();
-        this.overlayDirty = false;
+      if (!this.panelResizing) {
+        this.cachedRect = this.el.getBoundingClientRect();
+        this.lastMapKey = '';
+        this.lastGridKey = '';
+        this.updateVisible(performance.now(), false);
+        if (this.overlayDirty || this.selectedId) {
+          this.drawOverlay();
+          this.overlayDirty = false;
+        }
       }
       this.renderer.app.render();
     });
@@ -291,21 +294,23 @@ export class WorldView {
     p.visRoom = p.delRoom = p.appRoom = '';
 
     const tCam0 = now;
-    if (cam.version !== this.lastCameraVersion) {
-      this.lastCameraVersion = cam.version;
-      this.lastCamChangeAt = now;
-      this.updateVisible(now, false);
-      const room = this.centerRoom;
-      const rpx = Math.round(this.roomPx);
-      if (room !== this.lastCameraEmitRoom || (rpx !== this.lastCameraEmitPx && now - this.lastCameraEmitAt > 80)) {
-        this.lastCameraEmitRoom = room;
-        this.lastCameraEmitPx = rpx;
-        this.lastCameraEmitAt = now;
-        this.onCamera?.({ room, roomPx: this.roomPx, zoom: cam.zoom });
+    if (!this.panelResizing) {
+      if (cam.version !== this.lastCameraVersion) {
+        this.lastCameraVersion = cam.version;
+        this.lastCamChangeAt = now;
+        this.updateVisible(now, false);
+        const room = this.centerRoom;
+        const rpx = Math.round(this.roomPx);
+        if (room !== this.lastCameraEmitRoom || (rpx !== this.lastCameraEmitPx && now - this.lastCameraEmitAt > 80)) {
+          this.lastCameraEmitRoom = room;
+          this.lastCameraEmitPx = rpx;
+          this.lastCameraEmitAt = now;
+          this.onCamera?.({ room, roomPx: this.roomPx, zoom: cam.zoom });
+        }
+        if (this.hover || this.selectedId) this.overlayDirty = true;
+      } else if (now - this.lastDetailCheck > 500) {
+        this.updateVisible(now, true);
       }
-      if (this.hover || this.selectedId) this.overlayDirty = true;
-    } else if (now - this.lastDetailCheck > 500) {
-      this.updateVisible(now, true);
     }
     p.cam = performance.now() - tCam0;
 
@@ -1109,6 +1114,22 @@ export class WorldView {
     if (!prev || prev.room !== info.room || prev.x !== info.x || prev.y !== info.y) {
       this.overlayDirty = true;
       this.onHover?.(info);
+    }
+  }
+
+  setPanelResizing(active: boolean) {
+    if (this.panelResizing === active) return;
+    this.panelResizing = active;
+    if (!active && this.el && !this.destroyed) {
+      this.cachedRect = this.el.getBoundingClientRect();
+      this.lastMapKey = '';
+      this.lastGridKey = '';
+      this.lastCameraVersion = -1;
+      this.updateVisible(performance.now(), false);
+      if (this.overlayDirty || this.selectedId) {
+        this.drawOverlay();
+        this.overlayDirty = false;
+      }
     }
   }
 

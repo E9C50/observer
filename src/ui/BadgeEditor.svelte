@@ -9,6 +9,7 @@
     type CustomBadgeShape,
   } from '../lib/game/badgeSvg';
   import type { BadgeDecorationSkin } from '../lib/state/session.svelte';
+  import { t, type CommonKey } from '../lib/i18n/index.svelte';
 
   const RARITY_COLOR: Record<number, string> = {
     1: '#6e787c',
@@ -42,8 +43,8 @@
   let previewNoBorderUrl = $derived(badgeToDataUrl(badge, false));
   let canFlip = $derived(badgeSupportsFlip(badge.type));
 
-  function selectType(t: number | CustomBadgeShape) {
-    badge = { ...badge, type: t, param: 0, flip: false };
+  function selectType(badgeType: number | CustomBadgeShape) {
+    badge = { ...badge, type: badgeType, param: 0, flip: false };
   }
 
   function randomize() {
@@ -77,10 +78,10 @@
     }
   }
 
-  function symbolPreviewUrl(t: number | CustomBadgeShape): string {
+  function symbolPreviewUrl(badgeType: number | CustomBadgeShape): string {
     return badgeToDataUrl(
       {
-        type: t,
+        type: badgeType,
         color1: badge.color1,
         color2: badge.color2,
         color3: badge.color3,
@@ -90,17 +91,23 @@
       true,
     );
   }
+
+  const COLOR_SLOTS: ReadonlyArray<{ key: 'color1' | 'color2' | 'color3'; labelKey: CommonKey }> = [
+    { key: 'color1', labelKey: 'badge.color1' },
+    { key: 'color2', labelKey: 'badge.color2' },
+    { key: 'color3', labelKey: 'badge.color3' },
+  ];
 </script>
 
 <div class="badge-editor" class:compact>
   <!-- Top preview + controls -->
   <div class="editor-top">
     <div class="preview-col">
-      <div class="main-preview" title="Badge preview">
-        <img src={previewUrl} alt="Badge preview" />
+      <div class="main-preview" title={t('badge.previewAlt')}>
+        <img src={previewUrl} alt={t('badge.previewAlt')} />
       </div>
       {#if !compact}
-        <div class="ingame-previews" title="In-game Spawn & Creep preview">
+        <div class="ingame-previews" title={t('badge.ingamePreviewTitle')}>
           <div class="mini-spawn">
             <span class="spawn-ring">
               <img src={previewNoBorderUrl} alt="" />
@@ -120,7 +127,7 @@
             d="M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"
           />
         </svg>
-        Random
+        {t('common.random')}
       </button>
     </div>
 
@@ -128,7 +135,7 @@
       {#if typeof badge.type === 'number'}
         <div class="ctrl-row">
           <div class="ctrl-label">
-            <span>Shape</span>
+            <span>{t('badge.shape')}</span>
             <span class="param-val">{badge.param}</span>
           </div>
           <div class="shape-line">
@@ -147,7 +154,7 @@
                   checked={badge.flip}
                   onchange={(e) => (badge = { ...badge, flip: (e.currentTarget as HTMLInputElement).checked })}
                 />
-                <span>Flip</span>
+                <span>{t('badge.flip')}</span>
               </label>
             {/if}
           </div>
@@ -155,16 +162,12 @@
       {/if}
 
       <div class="colors-grid">
-        {#each [
-          { key: 'color1' as const, label: 'Color 1' },
-          { key: 'color2' as const, label: 'Color 2' },
-          { key: 'color3' as const, label: 'Color 3' },
-        ] as slot}
+        {#each COLOR_SLOTS as slot}
           {@const hex = badge[slot.key]}
           <div class="color-item">
-            <span class="ctrl-label">{slot.label}</span>
+            <span class="ctrl-label">{t(slot.labelKey)}</span>
             <div class="color-box">
-              <label class="swatch-pick" style="background:{hex}" title="Pick custom color">
+              <label class="swatch-pick" style="background:{hex}" title={t('badge.pickColor')}>
                 <input
                   type="color"
                   value={hex}
@@ -183,7 +186,7 @@
                 type="button"
                 class="pal-btn"
                 class:active={activeColorSlot === slot.key}
-                title="Official Screeps color palette"
+                title={t('badge.officialPaletteTitle')}
                 onclick={() => (activeColorSlot = activeColorSlot === slot.key ? null : slot.key)}
               >
                 ▾
@@ -195,10 +198,11 @@
 
       {#if activeColorSlot}
         {@const slot = activeColorSlot}
+        {@const slotLabel = t(slot === 'color1' ? 'badge.color1' : slot === 'color2' ? 'badge.color2' : 'badge.color3')}
         <div class="palette-pop">
           <div class="palette-head">
-            <span>Official Palette · {slot === 'color1' ? 'Color 1' : slot === 'color2' ? 'Color 2' : 'Color 3'}</span>
-            <button type="button" class="pal-close" onclick={() => (activeColorSlot = null)}>×</button>
+            <span>{t('badge.officialPaletteSlot', { slot: slotLabel })}</span>
+            <button type="button" class="pal-close" aria-label={t('common.close')} onclick={() => (activeColorSlot = null)}>×</button>
           </div>
           <div class="palette-grid">
             {#each BADGE_COLORS as c (c.index)}
@@ -221,9 +225,9 @@
   {#if hasCustomSection}
     <div class="symbols-section">
       <div class="ctrl-label">
-        <span>Custom &amp; Skin Badges ({(showCustomBadge ? 1 : 0) + badgeDecorations.length})</span>
+        <span>{t('badge.customAndSkins', { count: (showCustomBadge ? 1 : 0) + badgeDecorations.length })}</span>
         {#if badgeDecorations.some((s) => !s.active)}
-          <span class="skin-hint">Click an inactive skin to activate</span>
+          <span class="skin-hint">{t('badge.clickToActivateHint')}</span>
         {/if}
       </div>
       <div class="skins-grid">
@@ -233,11 +237,11 @@
             class="skin-btn"
             class:active={isSameType(badge.type, customBadge)}
             style="--rarity:#5973ff"
-            title="Account Custom Badge"
+            title={t('badge.accountCustomTitle')}
             onclick={() => selectType(customBadge)}
           >
-            <span class="skin-thumb"><img src={symbolPreviewUrl(customBadge)} alt="Custom" /></span>
-            <span class="skin-name">Custom Badge</span>
+            <span class="skin-thumb"><img src={symbolPreviewUrl(customBadge)} alt={t('common.custom')} /></span>
+            <span class="skin-name">{t('badge.customBadge')}</span>
           </button>
         {/if}
         {#each badgeDecorations as skin (skin.id)}
@@ -250,13 +254,13 @@
             class:inactive={!skin.active}
             style="--rarity:{rarityCol}"
             disabled={busy}
-            title={skin.active ? `${skin.name} (Active)` : `${skin.name} (Inactive — click to activate)`}
+            title={skin.active ? t('badge.skinActiveTitle', { name: skin.name }) : t('badge.skinInactiveTitle', { name: skin.name })}
             onclick={() => selectBadgeSkin(skin)}
           >
             <span class="skin-thumb">
               <img src={symbolPreviewUrl(skin.shape)} alt={skin.name} />
               {#if !skin.active}
-                <span class="skin-lock">{busy ? '…' : 'Activate'}</span>
+                <span class="skin-lock">{busy ? '…' : t('badge.activate')}</span>
               {/if}
             </span>
             <span class="skin-name">{skin.name}</span>
@@ -268,17 +272,17 @@
 
   <!-- 24 Official Symbols Grid -->
   <div class="symbols-section">
-    <div class="ctrl-label">Symbol (24 official patterns)</div>
+    <div class="ctrl-label">{t('badge.symbolsTitle')}</div>
     <div class="symbols-grid">
-      {#each BADGE_TYPES as t (t)}
+      {#each BADGE_TYPES as sym (sym)}
         <button
           type="button"
           class="sym-btn"
-          class:active={isSameType(badge.type, t)}
-          title={`Symbol #${t}`}
-          onclick={() => selectType(t)}
+          class:active={isSameType(badge.type, sym)}
+          title={t('badge.symbolNum', { num: sym })}
+          onclick={() => selectType(sym)}
         >
-          <img src={symbolPreviewUrl(t)} alt={`#${t}`} />
+          <img src={symbolPreviewUrl(sym)} alt={`#${sym}`} />
         </button>
       {/each}
     </div>

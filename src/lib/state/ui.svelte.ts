@@ -18,6 +18,8 @@ class UiState {
   bottomOpen = $state(true);
   bottomHeight = $state(260);
   bottomTab = $state<'console' | 'memory' | 'script'>('console');
+  /** true while user is actively dragging the Console/Memory/Script splitter */
+  panelResizing = $state(false);
   mode = $state<ToolMode>('view');
   constructType = $state<string>('road');
   flagName = $state('');

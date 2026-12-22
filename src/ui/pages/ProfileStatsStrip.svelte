@@ -1,5 +1,6 @@
 <script lang="ts">
   import { fmtNum, fmtRound } from '../../lib/game/format';
+  import { t, type PagesKey } from '../../lib/i18n/index.svelte';
 
   interface Props {
     stats: Record<string, number> | null | undefined;
@@ -11,14 +12,14 @@
   let { stats, normalize = false, approxTicks = 28800, dim = false }: Props = $props();
 
   // Exact official components/common/profile-stats/profile-stats.html order & app.css colors
-  const ITEMS = [
-    { key: 'energyControl', l1: 'Control', l2: 'points', color: '#A7FFEB' },
-    { key: 'energyHarvested', l1: 'Energy', l2: 'harvested', color: '#ffe56d' },
-    { key: 'energyConstruction', l1: 'Energy', l2: 'on construct', color: '#eee' },
-    { key: 'energyCreeps', l1: 'Energy', l2: 'on creeps', color: '#eee' },
-    { key: 'creepsProduced', l1: 'Creeps', l2: 'produced', color: '#65fd62' },
-    { key: 'creepsLost', l1: 'Creeps', l2: 'lost', color: '#f96e76' },
-    { key: 'powerProcessed', l1: 'Power', l2: 'processed', color: '#E04040' },
+  const ITEMS: { key: string; labelKey: PagesKey; color: string }[] = [
+    { key: 'energyControl', labelKey: 'pages.stats.energyControl', color: '#A7FFEB' },
+    { key: 'energyHarvested', labelKey: 'pages.stats.energyHarvested', color: '#ffe56d' },
+    { key: 'energyConstruction', labelKey: 'pages.stats.energyConstruction', color: '#eee' },
+    { key: 'energyCreeps', labelKey: 'pages.stats.energyCreeps', color: '#eee' },
+    { key: 'creepsProduced', labelKey: 'pages.stats.creepsProduced', color: '#65fd62' },
+    { key: 'creepsLost', labelKey: 'pages.stats.creepsLost', color: '#f96e76' },
+    { key: 'powerProcessed', labelKey: 'pages.stats.powerProcessed', color: '#E04040' },
   ];
 </script>
 
@@ -28,7 +29,7 @@
     {@const perTick = approxTicks > 0 ? val / approxTicks : 0}
     <div class="stat-col">
       <div class="stat-box" style="color:{item.color}">
-        <div class="profile-stat-title">{item.l1}<br />{item.l2}</div>
+        <div class="profile-stat-title">{t(item.labelKey)}</div>
         <div class="profile-stat-value" title={fmtNum(val)}>
           {#if normalize}
             {perTick >= 10 ? fmtRound(perTick) : perTick.toFixed(2)}
@@ -37,7 +38,7 @@
           {/if}
         </div>
         {#if normalize}
-          <div class="profile-stat-per-tick">tick</div>
+          <div class="profile-stat-per-tick">{t('pages.stats.perTick')}</div>
         {/if}
       </div>
     </div>
@@ -81,6 +82,11 @@
     text-transform: uppercase;
     color: #999;
     line-height: 1.3;
+    white-space: pre-line;
+    min-height: 2.6em;
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
   .profile-stat-value {
     margin-top: 6px;

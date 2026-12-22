@@ -4,7 +4,38 @@
   import { ui } from '../../lib/state/ui.svelte';
   import { gplLevel, fmtNum, fmtRound } from '../../lib/game/format';
   import { OPERATOR_POWERS, POWER_MAP, powersAreValid, type PowerMeta } from '../../lib/game/powers';
+  import { t, type PagesKey } from '../../lib/i18n/index.svelte';
   import { badgeUrl, jumpToRoom } from './helpers';
+
+  const POWER_DESC_KEYS: Record<number, PagesKey> = {
+    1: 'pages.power.desc.1',
+    2: 'pages.power.desc.2',
+    3: 'pages.power.desc.3',
+    4: 'pages.power.desc.4',
+    5: 'pages.power.desc.5',
+    6: 'pages.power.desc.6',
+    7: 'pages.power.desc.7',
+    8: 'pages.power.desc.8',
+    9: 'pages.power.desc.9',
+    10: 'pages.power.desc.10',
+    11: 'pages.power.desc.11',
+    12: 'pages.power.desc.12',
+    13: 'pages.power.desc.13',
+    14: 'pages.power.desc.14',
+    15: 'pages.power.desc.15',
+    16: 'pages.power.desc.16',
+    17: 'pages.power.desc.17',
+    18: 'pages.power.desc.18',
+    19: 'pages.power.desc.19',
+  };
+
+  function classLabel(cls?: string): string {
+    const c = (cls || 'operator').toLowerCase();
+    if (c === 'operator') return t('pages.power.classOperator');
+    if (c === 'commander') return t('pages.power.classCommander');
+    if (c === 'executor') return t('pages.power.classExecutor');
+    return cls || '';
+  }
 
   interface PowerCreepPower {
     level: number;
@@ -90,9 +121,9 @@
   let createNameTrim = $derived(createName.trim());
   let createNameError = $derived.by(() => {
     if (!createNameTrim) return '';
-    if (createNameTrim.length > 50) return 'Name is too long (max 50 chars)';
+    if (createNameTrim.length > 50) return t('pages.power.errNameTooLong');
     if (creeps.some((c) => c.name.toLowerCase() === createNameTrim.toLowerCase())) {
-      return 'A Power Creep with this name already exists';
+      return t('pages.power.errNameExists');
     }
     return '';
   });
@@ -122,7 +153,7 @@
 
   function requestDelete(pc: PowerCreep) {
     if (isSpawned(pc)) {
-      ui.showToast('You cannot delete a Power Creep which is spawned in the world', 'error');
+      ui.showToast(t('pages.power.toastCannotDeleteSpawned'), 'error');
       return;
     }
     confirmRenameId = null;
@@ -135,9 +166,9 @@
     const h = Math.floor(totalSec / 3600);
     const m = Math.floor((totalSec % 3600) / 60);
     const s = totalSec % 60;
-    if (h > 0) return `${h}h ${m}m ${s}s`;
-    if (m > 0) return `${m}m ${s}s`;
-    return `${s}s`;
+    if (h > 0) return t('pages.power.timeHms', { h, m, s });
+    if (m > 0) return t('pages.power.timeMs', { m, s });
+    return t('pages.power.timeS', { s });
   }
 
   function powerConstShort(p: PowerMeta): string {
@@ -172,28 +203,12 @@
 
   function powerDescriptionParts(p: PowerMeta): { before: string; after: string; vals: string[] | null } {
     const vals = powerValuesList(p);
-    switch (p.id) {
-      case 1: return { before: 'Generate ', after: ' ops resource units.', vals };
-      case 2: return { before: 'Set spawn time multiplier to ', after: '.', vals };
-      case 3: return { before: 'Set damage, repair and heal effectiveness to ', after: '.', vals };
-      case 4: return { before: 'Increase capacity by ', after: ' units.', vals };
-      case 5: return { before: 'Increase reaction amount by ', after: ' units.', vals };
-      case 6: return { before: 'Instantly fill ', after: ' of all extensions in the room using energy from target structure.', vals };
-      case 7: return { before: 'Grant unlimited range for ', after: ' ticks.', vals };
-      case 8: return { before: 'Set transfer energy cost & cooldown multiplier to ', after: '.', vals };
-      case 9: return { before: 'Pause spawning process for ', after: ' ticks.', vals };
-      case 10: return { before: 'Reduce hostile tower effectiveness to ', after: '.', vals };
-      case 11: return { before: 'Pause energy regeneration for ', after: ' ticks.', vals };
-      case 12: return { before: 'Create a temporary non-repairable rampart with ', after: ' hits.', vals };
-      case 13: return { before: 'Regenerate ', after: ' energy in a Source every 15 ticks.', vals };
-      case 14: return { before: 'Regenerate ', after: ' mineral units in a deposit every 10 ticks.', vals };
-      case 15: return { before: 'Block withdrawals from a hostile Terminal (costs ', after: ' ops).', vals };
-      case 16: return { before: 'Increase Power Spawn processing speed by ', after: ' power/tick.', vals };
-      case 17: return { before: 'Make a Wall or Rampart invulnerable for ', after: ' ticks.', vals };
-      case 18: return { before: 'Increase RCL 8 Controller upgrade cap by ', after: ' energy/tick.', vals };
-      case 19: return { before: 'Set Factory to level ', after: ' for producing commodities.', vals };
-      default: return { before: p.desc, after: '', vals: null };
+    const key = POWER_DESC_KEYS[p.id];
+    if (key) {
+      const [before, after = ''] = t(key).split('{vals}');
+      return { before, after, vals };
     }
+    return { before: p.desc, after: '', vals: null };
   }
 
   function nextRequiredLevel(p: PowerMeta, curLvl: number): number {
@@ -310,17 +325,17 @@
             await session.api.powerCreepsUpgrade(created._id, payload);
           }
         }
-        ui.showToast(`Created Operator "${name}" (Lvl ${draftLevel})`);
+        ui.showToast(t('pages.power.toastCreated', { name, lvl: draftLevel }));
       } else {
         await session.api.powerCreepsUpgrade(toolCreep._id, payload);
-        ui.showToast(`Upgraded "${toolCreep.name}" to Lvl ${draftLevel}`);
+        ui.showToast(t('pages.power.toastUpgraded', { name: toolCreep.name, lvl: draftLevel }));
       }
 
       confirmSaveOpen = false;
       mode = 'list';
       await loadAll();
     } catch (e: any) {
-      toolError = e?.message || 'Operation failed';
+      toolError = e?.message || t('pages.power.errOpFailed');
       confirmSaveOpen = false;
     } finally {
       savingTool = false;
@@ -342,7 +357,7 @@
       list.sort((a, b) => (b.level || 0) - (a.level || 0) || a.name.localeCompare(b.name));
       creeps = list;
     } catch (e: any) {
-      error = e?.message || 'Power Creeps endpoint unavailable on this server';
+      error = e?.message || t('pages.power.errUnavailable');
     } finally {
       loading = false;
       refreshing = false;
@@ -362,7 +377,7 @@
     renamingId = null;
     if (!trimmed || trimmed === pc.name) return;
     if (creeps.some((c) => c._id !== pc._id && c.name.toLowerCase() === trimmed.toLowerCase())) {
-      ui.showToast('A Power Creep with that name already exists', 'error');
+      ui.showToast(t('pages.power.toastNameExists'), 'error');
       return;
     }
     pendingRenameValue = trimmed;
@@ -375,10 +390,10 @@
     try {
       await session.api.powerCreepsRename(pc._id, pendingRenameValue);
       confirmRenameId = null;
-      ui.showToast(`Renamed to "${pendingRenameValue}"`);
+      ui.showToast(t('pages.power.toastRenamed', { name: pendingRenameValue }));
       await loadAll(true);
     } catch (e: any) {
-      ui.showToast(e?.message || 'Rename failed', 'error');
+      ui.showToast(e?.message || t('pages.power.errRename'), 'error');
     } finally {
       renamingBusy = false;
     }
@@ -390,10 +405,14 @@
     try {
       await session.api.powerCreepsDelete(pc._id);
       confirmDeleteId = null;
-      ui.showToast(expActive ? `Deleted "${pc.name}"` : `Scheduled "${pc.name}" for deletion`);
+      ui.showToast(
+        expActive
+          ? t('pages.power.toastDeleted', { name: pc.name })
+          : t('pages.power.toastDeleteScheduled', { name: pc.name }),
+      );
       await loadAll(true);
     } catch (e: any) {
-      ui.showToast(e?.message || 'Delete failed', 'error');
+      ui.showToast(e?.message || t('pages.power.errDelete'), 'error');
     } finally {
       deletingId = null;
     }
@@ -403,10 +422,10 @@
     if (!session.api) return;
     try {
       await session.api.powerCreepsCancelDelete(pc._id);
-      ui.showToast(`Cancelled deletion of "${pc.name}"`);
+      ui.showToast(t('pages.power.toastDeleteCancelled', { name: pc.name }));
       await loadAll(true);
     } catch (e: any) {
-      ui.showToast(e?.message || 'Failed to cancel deletion', 'error');
+      ui.showToast(e?.message || t('pages.power.errCancelDelete'), 'error');
     }
   }
 
@@ -417,10 +436,10 @@
     try {
       await session.api.powerCreepsExperimentation();
       expConfirmOpen = false;
-      ui.showToast('24h Power Experimentation period activated');
+      ui.showToast(t('pages.power.toastExpActivated'));
       await loadAll(true);
     } catch (e: any) {
-      expErr = e?.message || 'Failed to activate experimentation period';
+      expErr = e?.message || t('pages.power.errExpFailed');
     } finally {
       expStarting = false;
     }
@@ -514,7 +533,7 @@
   {@const desc = powerDescriptionParts(p)}
   <div class="pwr-icon-box">
     {#if !readonly && !available && lvl < 5}
-      <img class="pwr-lock" src="/powers/lock.svg" alt="Locked" />
+      <img class="pwr-lock" src="/powers/lock.svg" alt={t('pages.power.locked')} />
     {/if}
     <img class="pwr-img" src={p.icon} alt={powerConstShort(p)} />
     <!-- Exact official 5-segment crimson progress arc SVG -->
@@ -532,7 +551,7 @@
       {:else}
         <div class="pwr-req">
           <div class="req-num">{reqLvl}</div>
-          <div class="req-lbl">Required level</div>
+          <div class="req-lbl">{t('pages.power.requiredLevel')}</div>
         </div>
       {/if}
     {/if}
@@ -542,7 +561,7 @@
 
   {#if !compact}
     <div class="pwr-name">{powerConstShort(p)}</div>
-    <div class="pwr-lvl">{lvl > 0 ? `lvl ${lvl}` : ''}</div>
+    <div class="pwr-lvl">{lvl > 0 ? t('pages.power.lvlLower', { lvl }) : ''}</div>
   {/if}
 
   <!-- Exact official app-power-info hover popover -->
@@ -550,7 +569,7 @@
     <div class="power-info-pop">
       <div class="pi-head">
         <span class="pi-name">{powerConstShort(p)}</span>
-        <span class="pi-lvl">lvl {lvl}</span>
+        <span class="pi-lvl">{t('pages.power.lvlLower', { lvl })}</span>
         {#if !readonly && !available && lvl < 5}
           <img class="pi-lock" src="/powers/lock.svg" alt="" />
         {/if}
@@ -559,15 +578,15 @@
         {desc.before}{#if desc.vals}{#each desc.vals as v, idx}<b class:cur={lvl === idx + 1}>{v}</b>{#if idx < desc.vals.length - 1}<span class="sl">/</span>{/if}{/each}{/if}{desc.after}
       </div>
       <div class="pi-specs">
-        {#if p.ops !== undefined}<span>Ops: <em>{Array.isArray(p.ops) ? p.ops.join('/') : p.ops}</em></span>{/if}
-        {#if p.energy !== undefined}<span>Energy: <em>{p.energy}</em></span>{/if}
-        {#if p.cooldown > 0}<span>Cooldown: <em>{p.cooldown}</em></span>{/if}
-        {#if p.range !== undefined}<span>Range: <em>{p.range}</em></span>{/if}
-        {#if p.duration !== undefined && !Array.isArray(p.duration)}<span>Duration: <em>{p.duration}</em></span>{/if}
+        {#if p.ops !== undefined}<span>{t('pages.power.specOps')} <em>{Array.isArray(p.ops) ? p.ops.join('/') : p.ops}</em></span>{/if}
+        {#if p.energy !== undefined}<span>{t('pages.power.specEnergy')} <em>{p.energy}</em></span>{/if}
+        {#if p.cooldown > 0}<span>{t('pages.power.specCooldown')} <em>{p.cooldown}</em></span>{/if}
+        {#if p.range !== undefined}<span>{t('pages.power.specRange')} <em>{p.range}</em></span>{/if}
+        {#if p.duration !== undefined && !Array.isArray(p.duration)}<span>{t('pages.power.specDuration')} <em>{p.duration}</em></span>{/if}
       </div>
       {#if !readonly && lvl < 5}
         <div class="pi-req">
-          Required creep level:
+          {t('pages.power.requiredCreepLevel')}
           {#each p.levels as r, idx}
             <b class:next={lvl === idx}>{r}</b>{#if idx < 4}<span class="sl">/</span>{/if}
           {/each}
@@ -612,22 +631,22 @@
   <div class="power-shell">
     {#if error}
       <div class="power-header">
-        <button type="button" class="back-link" onclick={() => (ui.page = 'overview')}>Back to Overview</button>
-        <h2>Power creeps</h2>
+        <button type="button" class="back-link" onclick={() => (ui.page = 'overview')}>{t('pages.backToOverview')}</button>
+        <h2>{t('pages.power.title')}</h2>
       </div>
       <div class="err-box">{error}</div>
     {:else if loading && creeps.length === 0}
       <div class="power-header">
-        <button type="button" class="back-link" onclick={() => (ui.page = 'overview')}>Back to Overview</button>
-        <h2>Power creeps</h2>
+        <button type="button" class="back-link" onclick={() => (ui.page = 'overview')}>{t('pages.backToOverview')}</button>
+        <h2>{t('pages.power.title')}</h2>
       </div>
-      <div class="loading-msg">Loading Power Creeps…</div>
+      <div class="loading-msg">{t('pages.power.loading')}</div>
     {:else if mode === 'create-type'}
       <!-- Official app-power-creep-types (Create creep -> Name + 3 class cards) -->
       <section class="create-type-section">
         <header class="power-header">
-          <button type="button" class="back-link" onclick={backToList}>Back to Power Creeps</button>
-          <h2 class="upper">Create creep</h2>
+          <button type="button" class="back-link" onclick={backToList}>{t('pages.power.backToList')}</button>
+          <h2 class="upper">{t('pages.power.createCreep')}</h2>
         </header>
 
         <div class="create-form-box">
@@ -636,18 +655,18 @@
               type="text"
               class="creep-name-input"
               maxlength="50"
-              placeholder="Enter creep name"
+              placeholder={t('pages.power.namePlaceholder')}
               bind:value={createName}
             />
             {#if createNameError}
               <div class="field-err">{createNameError}</div>
             {:else if freeLevels <= 0}
-              <div class="field-err">You need at least 1 free Power Level (GPL) to create a Power Creep.</div>
+              <div class="field-err">{t('pages.power.errNeedGpl')}</div>
             {/if}
           </div>
 
           <fieldset class="class-fieldset" class:dimmed={!canSelectCreateClass}>
-            <legend>Select class</legend>
+            <legend>{t('pages.power.selectClass')}</legend>
 
             <div class="class-cards">
               <button
@@ -659,7 +678,7 @@
                 onclick={selectOperatorForCreate}
               >
                 {@render operatorSvg(null, true)}
-                <span>OPERATOR</span>
+                <span>{t('pages.power.classOperator')}</span>
               </button>
 
               <button
@@ -670,7 +689,7 @@
                 onmouseleave={() => hoveredClass === 'commander' && (hoveredClass = null)}
               >
                 {@render commanderSvg(true)}
-                <span>COMMANDER</span>
+                <span>{t('pages.power.classCommander')}</span>
               </button>
 
               <button
@@ -681,25 +700,23 @@
                 onmouseleave={() => hoveredClass === 'executor' && (hoveredClass = null)}
               >
                 {@render executorSvg(true)}
-                <span>EXECUTOR</span>
+                <span>{t('pages.power.classExecutor')}</span>
               </button>
             </div>
 
             <div class="class-hints">
               {#if hoveredClass === 'commander'}
                 <p>
-                  This power creep is not very useful on its own, but it's a team player. It influences and affects regular creeps, both friendly and hostile.
-                  <br /><strong class="white">(Under development)</strong>
+                  {t('pages.power.hintCommander')}
+                  <br /><strong class="white">{t('pages.power.underDev')}</strong>
                 </p>
               {:else if hoveredClass === 'executor'}
                 <p>
-                  This creep class prefers working alone. Due to its skills, it's a very effective performer in your economy or as a war machine when defending or attacking.
-                  <br /><strong class="white">(Under development)</strong>
+                  {t('pages.power.hintExecutor')}
+                  <br /><strong class="white">{t('pages.power.underDev')}</strong>
                 </p>
               {:else}
-                <p>
-                  A creep working mainly in the rear, at your base, though it can be used as a saboteur in offensive operations.
-                </p>
+                <p>{t('pages.power.hintOperator')}</p>
               {/if}
             </div>
           </fieldset>
@@ -709,8 +726,8 @@
       <!-- Official app-power-creep-tool (Full-page Create / Upgrade Power Creep tool) -->
       <section class="creep-tool-section">
         <header class="power-header">
-          <button type="button" class="back-link" onclick={backToList}>Back to Power Creeps</button>
-          <h2>{isNewCreep ? 'Create creep' : 'Upgrade creep'}</h2>
+          <button type="button" class="back-link" onclick={backToList}>{t('pages.power.backToList')}</button>
+          <h2>{isNewCreep ? t('pages.power.createCreep') : t('pages.power.upgradeCreep')}</h2>
         </header>
 
         <!-- Official floating pill app-power-level-tool -->
@@ -720,7 +737,7 @@
               <button
                 type="button"
                 class="ico-undo"
-                title="Undo last power upgrade"
+                title={t('pages.power.undoTip')}
                 disabled={undoStack.length === 0 || savingTool}
                 onclick={undoLastStep}
               >
@@ -732,12 +749,12 @@
                 disabled={undoStack.length === 0 || savingTool}
                 onclick={() => (confirmResetOpen = true)}
               >
-                Reset
+                {t('pages.power.reset')}
               </button>
             </div>
             <span class="lt-sep"></span>
             <p class="lt-gpl">
-              Global Power Level:
+              {t('pages.power.gplLabel')}
               <b class:warn={remainingFreeInTool === 0}>{remainingFreeInTool}</b>/<span>{gpl.level}</span>
             </p>
           </div>
@@ -749,7 +766,7 @@
               disabled={!canSaveTool || savingTool}
               onclick={() => (confirmSaveOpen = true)}
             >
-              {savingTool ? 'Saving…' : 'Save'}
+              {savingTool ? t('pages.saving') : t('pages.save')}
             </button>
           </div>
         </div>
@@ -763,25 +780,25 @@
           <div class="tc-left">
             <div class="tc-icon-lg">{@render operatorSvg(draftLevel, false)}</div>
             <div class="tc-name">{toolCreep.name}</div>
-            <span class="ct-level">Lvl {draftLevel}</span>
-            <span class="tc-class">{toolCreep.className || 'operator'}</span>
+            <span class="ct-level">{t('pages.power.lvlShort', { lvl: draftLevel })}</span>
+            <span class="tc-class">{classLabel(toolCreep.className)}</span>
             {#if draftAdded > 0}
-              <span class="tc-delta">Lvl {baseLevel} → {draftLevel} (+{draftAdded})</span>
+              <span class="tc-delta">{t('pages.power.lvlDelta', { base: baseLevel, draft: draftLevel, added: draftAdded })}</span>
             {/if}
           </div>
           <div class="tc-right">
-            <span class="creep-char" title="Max Hits">♥ {fmtNum((draftLevel + 1) * 1000)}</span>
-            <span class="creep-char" title="Carry Capacity">⬡ {fmtNum((draftLevel + 1) * 100)}</span>
+            <span class="creep-char" title={t('pages.power.maxHits')}>♥ {fmtNum((draftLevel + 1) * 1000)}</span>
+            <span class="creep-char" title={t('pages.power.carryCapacity')}>⬡ {fmtNum((draftLevel + 1) * 100)}</span>
           </div>
         </div>
 
         <!-- Reset confirmation bar -->
         {#if confirmResetOpen}
           <div class="inline-confirm">
-            <span>Do you really want to reset all changes?</span>
+            <span>{t('pages.power.confirmReset')}</span>
             <div class="ic-btns">
-              <button type="button" class="btn-primary-sm" onclick={resetToolDraft}>Yes</button>
-              <button type="button" class="btn-ghost-sm" onclick={() => (confirmResetOpen = false)}>No</button>
+              <button type="button" class="btn-primary-sm" onclick={resetToolDraft}>{t('pages.yes')}</button>
+              <button type="button" class="btn-ghost-sm" onclick={() => (confirmResetOpen = false)}>{t('pages.no')}</button>
             </div>
           </div>
         {/if}
@@ -797,26 +814,25 @@
 
         <!-- Official Save Confirmation Overlay (._confirm.--save) -->
         {#if confirmSaveOpen}
+          {@const savePromptParts = t('pages.power.savePrompt').split('{cost}')}
           <div class="save-overlay">
             <div class="save-box">
               <div class="save-icon">{@render operatorSvg(draftLevel, true)}</div>
               <div class="save-name">{toolCreep.name}</div>
               <div class="save-lvl">
                 {#if !isNewCreep}
-                  <span>Lvl {baseLevel}</span><b> → </b>
+                  <span>{t('pages.power.lvlShort', { lvl: baseLevel })}</span><b> → </b>
                 {/if}
-                <span>Lvl {draftLevel}</span>
+                <span>{t('pages.power.lvlShort', { lvl: draftLevel })}</span>
               </div>
-              <div class="save-warn">This action cannot be undone without deleting the creep.</div>
-              <div class="save-prompt">
-                Do you want to proceed and use <b>{totalGplCost} GPL</b> for this creep?
-              </div>
+              <div class="save-warn">{t('pages.power.saveWarn')}</div>
+              <div class="save-prompt">{savePromptParts[0]}<b>{totalGplCost} GPL</b>{savePromptParts[1] ?? ''}</div>
               <div class="save-btns">
                 <button type="button" class="btn-primary-sm" disabled={savingTool} onclick={commitToolSave}>
-                  {savingTool ? 'Saving…' : 'Yes'}
+                  {savingTool ? t('pages.saving') : t('pages.yes')}
                 </button>
                 <button type="button" class="btn-ghost-sm" disabled={savingTool} onclick={() => (confirmSaveOpen = false)}>
-                  No
+                  {t('pages.no')}
                 </button>
               </div>
             </div>
@@ -826,41 +842,41 @@
     {:else if creeps.length === 0}
       <!-- Official Empty State (--nocreeps with 3 rotated silhouettes & gradient button) -->
       <section class="nocreeps-section">
-        <button type="button" class="back-link top-back" onclick={() => (ui.page = 'overview')}>← Back to Overview</button>
+        <button type="button" class="back-link top-back" onclick={() => (ui.page = 'overview')}>← {t('pages.backToOverview')}</button>
         <div class="nocreeps-trio" aria-hidden="true">
           <div class="trio-op">{@render operatorSvg(null, false)}</div>
           <div class="trio-ex">{@render executorSvg(false)}</div>
           <div class="trio-cm">{@render commanderSvg(false)}</div>
         </div>
-        <h1>Power Creeps</h1>
+        <h1>{t('pages.power.titleCap')}</h1>
         <p class="nocreeps-p">
-          You have no Power Creeps yet.<br />
-          You need 1 free Power Level in your account to create a new Power Creep.<br />
-          <span class="gpl-stat">Available GPL: <b>{freeLevels}</b> / {gpl.level}</span>
+          {t('pages.power.emptyLine1')}<br />
+          {t('pages.power.emptyLine2')}<br />
+          <span class="gpl-stat">{t('pages.power.availableGpl')} <b>{freeLevels}</b> / {gpl.level}</span>
         </p>
         <div class="nocreeps-cta">
-          <button type="button" class="btn-create-hero" onclick={openCreateFlow}>Create creep</button>
+          <button type="button" class="btn-create-hero" onclick={openCreateFlow}>{t('pages.power.createCreep')}</button>
         </div>
       </section>
     {:else}
       <!-- Official Power Creeps List View (app-power-creeps) -->
       <section class="creeps-list-section">
         <header class="power-header">
-          <button type="button" class="back-link" onclick={() => (ui.page = 'overview')}>Back to Overview</button>
-          <h2>Power creeps</h2>
+          <button type="button" class="back-link" onclick={() => (ui.page = 'overview')}>{t('pages.backToOverview')}</button>
+          <h2>{t('pages.power.title')}</h2>
         </header>
 
         <!-- Official floating pill toolbar (app-power-level-tool) -->
         <div class="level-tool-pill">
           <div class="lt-left">
             <p class="lt-gpl">
-              Global Power Level:
+              {t('pages.power.gplLabel')}
               <b class:warn={freeLevels === 0}>{freeLevels}</b>/<span>{gpl.level}</span>
             </p>
             <span class="lt-sep"></span>
             <div class="lt-exp">
               {#if expActive}
-                <span>Experimentation period active: <b class="white">{fmtCountdown(expEndTime)}</b></span>
+                <span>{t('pages.power.expActive')} <b class="white">{fmtCountdown(expEndTime)}</b></span>
               {:else}
                 <button
                   type="button"
@@ -871,7 +887,9 @@
                     expConfirmOpen = true;
                   }}
                 >
-                  You have {expCredits} experimentation {expCredits === 1 ? 'period' : 'periods'} left
+                  {expCredits === 1
+                    ? t('pages.power.expLeftOne', { count: 1 })
+                    : t('pages.power.expLeftMany', { count: expCredits })}
                 </button>
               {/if}
             </div>
@@ -882,7 +900,7 @@
               type="button"
               class="ico-refresh"
               class:spinning={refreshing}
-              title="Refresh"
+              title={t('pages.refresh')}
               onclick={() => loadAll(true)}
             >
               ↻
@@ -891,14 +909,14 @@
             <button
               type="button"
               class="toggle-exp-btn"
-              title={expanded ? 'Collapse powers' : 'Expand powers'}
+              title={expanded ? t('pages.power.collapsePowers') : t('pages.power.expandPowers')}
               onclick={() => (expanded = !expanded)}
             >
-              {expanded ? 'Collapse' : 'Expand'}
+              {expanded ? t('pages.power.collapse') : t('pages.power.expand')}
             </button>
             <span class="lt-sep"></span>
             <button type="button" class="text-link primary-link" onclick={openCreateFlow}>
-              Create new creep
+              {t('pages.power.createNewCreep')}
             </button>
           </div>
         </div>
@@ -919,11 +937,11 @@
               {#if isDeleteConfirm}
                 <div class="card-confirm">
                   <div class="cc-text">
-                    <b>Do you really want to delete "{pc.name}"?</b>
+                    <b>{t('pages.power.confirmDeleteTitle', { name: pc.name })}</b>
                     {#if expActive}
-                      <span>Experimentation mode active — instant deletion &amp; full GPL refund.</span>
+                      <span>{t('pages.power.confirmDeleteExp')}</span>
                     {:else}
-                      <span>This starts a 24-hour deletion countdown before refunding {(pc.level || 0) + 1} GPL.</span>
+                      <span>{t('pages.power.confirmDeleteNormal', { gpl: (pc.level || 0) + 1 })}</span>
                     {/if}
                   </div>
                   <div class="ic-btns">
@@ -933,31 +951,31 @@
                       disabled={deletingId === pc._id}
                       onclick={() => executeDelete(pc)}
                     >
-                      {deletingId === pc._id ? '…' : 'Yes'}
+                      {deletingId === pc._id ? '…' : t('pages.yes')}
                     </button>
-                    <button type="button" class="btn-ghost-sm" onclick={() => (confirmDeleteId = null)}>No</button>
+                    <button type="button" class="btn-ghost-sm" onclick={() => (confirmDeleteId = null)}>{t('pages.no')}</button>
                   </div>
                 </div>
               {:else if isRenameConfirm}
                 <div class="card-confirm">
                   <div class="cc-text">
-                    <b>Do you really want to rename "{pc.name}" to "{pendingRenameValue}"?</b>
+                    <b>{t('pages.power.confirmRename', { name: pc.name, newName: pendingRenameValue })}</b>
                   </div>
                   <div class="ic-btns">
                     <button type="button" class="btn-primary-sm" disabled={renamingBusy} onclick={() => executeRename(pc)}>
-                      {renamingBusy ? '…' : 'Yes'}
+                      {renamingBusy ? '…' : t('pages.yes')}
                     </button>
-                    <button type="button" class="btn-ghost-sm" onclick={() => (confirmRenameId = null)}>No</button>
+                    <button type="button" class="btn-ghost-sm" onclick={() => (confirmRenameId = null)}>{t('pages.no')}</button>
                   </div>
                 </div>
               {:else if isScheduledDelete}
                 <div class="card-confirm cancel-del">
                   <div class="cc-text">
-                    <span>This creep will be deleted soon</span>
+                    <span>{t('pages.power.scheduledDelete')}</span>
                     <b class="del-timer">{fmtCountdown(pc.deleteTime!)}</b>
                   </div>
                   <button type="button" class="text-link primary-link" onclick={() => cancelDelete(pc)}>
-                    Cancel deletion
+                    {t('pages.power.cancelDeletion')}
                   </button>
                 </div>
               {/if}
@@ -981,13 +999,13 @@
                     <h6 class="ct-name">{pc.name}</h6>
                   {/if}
 
-                  <span class="ct-level" title="Total level {lvl} (uses {lvl + 1} GPL)">Lvl {lvl}</span>
+                  <span class="ct-level" title={t('pages.power.levelTooltip', { lvl, gpl: lvl + 1 })}>{t('pages.power.lvlShort', { lvl })}</span>
 
                   {#if !spawned && !pc.deleteTime}
                     <button
                       type="button"
                       class="ico-edit"
-                      title="Rename creep"
+                      title={t('pages.power.renameTip')}
                       onclick={() => startInlineRename(pc)}
                     >
                       ✎
@@ -996,38 +1014,38 @@
 
                   <div class="ct-status">
                     {#if spawned && pc.room}
-                      <span>in</span>
+                      <span>{t('pages.power.statusIn')}</span>
                       <button type="button" class="text-link primary-link" onclick={() => jumpToRoom(pc.room!, pc.shard)}>
                         {pc.room}
                       </button>
                       {#if pc.shard}<span>| {pc.shard}</span>{/if}
                     {:else if spawned}
-                      <span>spawned{#if pc.shard} | {pc.shard}{/if}</span>
+                      <span>{t('pages.power.statusSpawned')}{#if pc.shard} | {pc.shard}{/if}</span>
                     {:else if pc.spawnCooldownTime && pc.spawnCooldownTime > now}
-                      <span>cannot be spawned: <b>({fmtCountdown(pc.spawnCooldownTime)} left)</b></span>
+                      <span>{t('pages.power.statusCooldown')} <b>{t('pages.power.statusCooldownLeft', { time: fmtCountdown(pc.spawnCooldownTime) })}</b></span>
                     {:else}
-                      <span>not spawned</span>
+                      <span>{t('pages.power.statusNotSpawned')}</span>
                     {/if}
                   </div>
                 </div>
 
                 <div class="ct-right">
-                  <span class="creep-char" title="Hits">♥ {fmtNum(maxHits)}</span>
-                  <span class="creep-char" title="Carry">⬡ {fmtNum(maxStore)}</span>
+                  <span class="creep-char" title={t('pages.power.hits')}>♥ {fmtNum(maxHits)}</span>
+                  <span class="creep-char" title={t('pages.power.carry')}>⬡ {fmtNum(maxStore)}</span>
 
                   <div class="ct-actions">
                     <button type="button" class="btn-upgrade-pill" onclick={() => openUpgradeTool(pc)}>
-                      Upgrade
+                      {t('pages.power.upgrade')}
                     </button>
                     {#if !isScheduledDelete}
                       <button
                         type="button"
                         class="btn-delete-pill"
                         class:spawned-locked={spawned}
-                        title={spawned ? 'Cannot delete while spawned in the world' : 'Delete creep'}
+                        title={spawned ? t('pages.power.deleteSpawnedTip') : t('pages.power.deleteTip')}
                         onclick={() => requestDelete(pc)}
                       >
-                        Delete
+                        {t('pages.delete')}
                       </button>
                     {/if}
                   </div>
@@ -1057,21 +1075,18 @@
       class="modal-box"
       role="dialog"
       aria-modal="true"
-      aria-label="Activate Power Experimentation"
+      aria-label={t('pages.power.expModalAria')}
       tabindex="-1"
       onclick={(e) => e.stopPropagation()}
       onkeydown={(e) => e.key === 'Escape' && !expStarting && (expConfirmOpen = false)}
     >
-      <h3>Activate Power Experimentation Period?</h3>
-      <p>
-        This uses <b>1</b> experimentation credit ({expCredits} remaining) and enables <b>instant</b> Power Creep deletion
-        with immediate GPL refunds for the next <b>24 hours</b>.
-      </p>
+      <h3>{t('pages.power.expModalTitle')}</h3>
+      <p>{t('pages.power.expModalBody', { remaining: expCredits })}</p>
       {#if expErr}<div class="tool-err">{expErr}</div>{/if}
       <div class="modal-btns">
-        <button type="button" class="btn-ghost-sm" disabled={expStarting} onclick={() => (expConfirmOpen = false)}>Cancel</button>
+        <button type="button" class="btn-ghost-sm" disabled={expStarting} onclick={() => (expConfirmOpen = false)}>{t('pages.cancel')}</button>
         <button type="button" class="btn-primary-sm" disabled={expStarting} onclick={activateExperimentation}>
-          {expStarting ? 'Activating…' : 'Activate'}
+          {expStarting ? t('pages.power.activating') : t('pages.power.activate')}
         </button>
       </div>
     </div>

@@ -20,6 +20,7 @@
   import { STRUCTURE_NAMES } from '../../lib/game/format';
   import { ui } from '../../lib/state/ui.svelte';
   import { planner } from '../../lib/planner/strategies.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
 
   let editorHost: HTMLDivElement | null = $state(null);
   let editorView: EditorView | null = null;
@@ -208,7 +209,7 @@
     class="pl-backdrop"
     role="dialog"
     aria-modal="true"
-    aria-label="房间自动布局策略编辑器"
+    aria-label={t('planner.modalAria')}
     tabindex="-1"
     onclick={(e) => {
       if (e.target === e.currentTarget) close();
@@ -226,9 +227,9 @@
               fill="currentColor"
             />
           </svg>
-          <h3>房间自动布局策略 (Auto Layout Planner)</h3>
+          <h3>{t('planner.title')}</h3>
           {#if currentRoom}
-            <span class="pl-room-tag">当前中心房间: {currentRoom}</span>
+            <span class="pl-room-tag">{t('planner.centerRoom', { room: currentRoom })}</span>
           {/if}
         </div>
         <div class="pl-head-actions">
@@ -238,7 +239,7 @@
             class:on={showDocs}
             onclick={() => (showDocs = !showDocs)}
           >
-            {showDocs ? '收起 API 说明' : 'API 说明'}
+            {showDocs ? t('planner.hideApiDocs') : t('planner.apiDocs')}
           </button>
           <button
             type="button"
@@ -249,17 +250,17 @@
               planner.togglePreview();
             }}
           >
-            {planner.previewEnabled ? '● 预览已开启' : '○ 开启预览'}
+            {planner.previewEnabled ? t('planner.previewOn') : t('planner.previewOff')}
           </button>
           <button
             type="button"
             class="pl-btn primary"
             onclick={() => saveCurrent(true)}
-            title="保存策略并在当前中心房间实时预览 (Ctrl+Enter)"
+            title={t('planner.saveAndPreviewTitle')}
           >
-            ▶ 保存并预览
+            {t('planner.saveAndPreview')}
           </button>
-          <button type="button" class="pl-close" onclick={close} aria-label="Close">×</button>
+          <button type="button" class="pl-close" onclick={close} aria-label={t('common.close')}>×</button>
         </div>
       </header>
 
@@ -267,9 +268,9 @@
         <!-- Left sidebar: strategy manager -->
         <aside class="pl-sidebar">
           <div class="pl-side-head">
-            <span>策略列表 ({planner.strategies.length})</span>
-            <button type="button" class="pl-add-btn" onclick={handleNewStrategy} title="新建策略">
-              + 新建
+            <span>{t('planner.strategyList', { count: planner.strategies.length })}</span>
+            <button type="button" class="pl-add-btn" onclick={handleNewStrategy} title={t('planner.newStrategyTitle')}>
+              {t('planner.newStrategyBtn')}
             </button>
           </div>
           <div class="pl-strat-list">
@@ -292,13 +293,13 @@
                   <button
                     type="button"
                     class="pl-op-btn"
-                    title="复制策略"
+                    title={t('planner.duplicateTitle')}
                     onclick={(e) => {
                       e.stopPropagation();
                       handleDuplicate(st.id);
                     }}
                   >
-                    复制
+                    {t('planner.duplicate')}
                   </button>
                   {#if planner.strategies.length > 1}
                     {#if confirmDeleteId === st.id}
@@ -310,19 +311,19 @@
                           handleDelete(st.id);
                         }}
                       >
-                        确认
+                        {t('common.confirm')}
                       </button>
                     {:else}
                       <button
                         type="button"
                         class="pl-op-btn"
-                        title="删除策略"
+                        title={t('planner.deleteTitle')}
                         onclick={(e) => {
                           e.stopPropagation();
                           confirmDeleteId = st.id;
                         }}
                       >
-                        删除
+                        {t('common.delete')}
                       </button>
                     {/if}
                   {/if}
@@ -332,7 +333,7 @@
           </div>
           <div class="pl-side-foot">
             <label class="pl-ctrl">
-              <span>预览透明度: {Math.round(planner.opacity * 100)}%</span>
+              <span>{t('planner.opacity', { pct: Math.round(planner.opacity * 100) })}</span>
               <input
                 type="range"
                 min="0.2"
@@ -343,7 +344,7 @@
               />
             </label>
             <label class="pl-ctrl">
-              <span>显示 RCL 等级上限: RCL {planner.rclFilter}</span>
+              <span>{t('planner.rclLimit', { rcl: planner.rclFilter })}</span>
               <input
                 type="range"
                 min="1"
@@ -361,35 +362,43 @@
           {#if active}
             <div class="pl-meta-bar">
               <label class="pl-name-field">
-                <span>策略名称</span>
+                <span>{t('planner.strategyName')}</span>
                 <input
                   type="text"
                   bind:value={draftName}
                   oninput={() => (dirty = true)}
                   onblur={() => saveCurrent(false)}
-                  placeholder="输入策略名称…"
+                  placeholder={t('planner.strategyNamePlaceholder')}
                 />
               </label>
-              <span class="pl-shortcut">Ctrl+S / Ctrl+Enter 保存并立即预览{dirty ? ' · 未保存' : ''}</span>
+              <span class="pl-shortcut">{t('planner.shortcutHint')}{dirty ? t('planner.unsavedSuffix') : ''}</span>
             </div>
           {/if}
 
           {#if showDocs}
             <div class="pl-docs">
               <div class="doc-col">
-                <div class="doc-title">客户端传入参数 (ctx / 顶层变量)</div>
+                <div class="doc-title">{t('planner.docs.paramsTitle')}</div>
                 <ul>
-                  <li><code>roomName</code>：当前中心房间名（如 <code>'W9N9'</code>）</li>
-                  <li><code>terrain.raw</code>：2500 字符原始地形串（<code>0</code> 平地 / <code>1</code> 墙 / <code>2</code> 沼泽）</li>
-                  <li><code>terrain.grid[y][x]</code>：50×50 二维数组；<code>terrain.buffer</code>：<code>Uint8Array(2500)</code></li>
+                  <li>
+                    <code>roomName</code>{t('planner.docs.roomNameBefore')}<code>'W9N9'</code>{t('planner.docs.roomNameAfter')}
+                  </li>
+                  <li>
+                    <code>terrain.raw</code>{t('planner.docs.terrainRaw1')}<code>0</code>{t('planner.docs.terrainRaw2')}<code>1</code>{t('planner.docs.terrainRaw3')}<code>2</code>{t('planner.docs.terrainRaw4')}
+                  </li>
+                  <li>
+                    <code>terrain.grid[y][x]</code>{t('planner.docs.terrainGrid')}<code>terrain.buffer</code>{t('planner.docs.terrainBuffer')}<code>Uint8Array(2500)</code>
+                  </li>
                   <li><code>terrain.get(x, y)</code> / <code>isWall(x, y)</code> / <code>isSwamp(x, y)</code> / <code>isWalkable(x, y)</code></li>
-                  <li><code>controller</code> / <code>sources</code> / <code>mineral</code> / <code>terminalNode</code>（含 <code>terminalNodes</code>）</li>
+                  <li>
+                    <code>controller</code> / <code>sources</code> / <code>mineral</code> / <code>terminalNode</code>{t('planner.docs.terminalNodesBefore')}<code>terminalNodes</code>{t('planner.docs.terminalNodesAfter')}
+                  </li>
                   <li><code>exits</code> / <code>objects</code> / <code>constants</code></li>
                 </ul>
               </div>
               <div class="doc-col">
-                <div class="doc-title">返回值格式（支持数组或按建筑分组）</div>
-                <pre>{`// 方式 1：建筑列表数组（推荐）
+                <div class="doc-title">{t('planner.docs.returnTitle')}</div>
+                <pre>{`${t('planner.docs.exampleComment1')}
 function plan({ terrain, sources, controller, terminalNode }) {
   return [
     { type: 'spawn', x: 25, y: 25, rcl: 1 },
@@ -398,7 +407,7 @@ function plan({ terrain, sources, controller, terminalNode }) {
     { type: 'rampart', x: 25, y: 25, rcl: 2 },
   ];
 }
-// 方式 2：直接 return { spawn: [[25,25]], tower: [{x:23,y:25}] }`}</pre>
+${t('planner.docs.exampleComment2')}`}</pre>
               </div>
             </div>
           {/if}
@@ -408,14 +417,14 @@ function plan({ terrain, sources, controller, terminalNode }) {
           <!-- Execution result & console output bar -->
           <div class="pl-output">
             {#if planner.running}
-              <div class="out-line info">正在房间 {currentRoom} 执行策略…</div>
+              <div class="out-line info">{t('planner.runningInRoom', { room: currentRoom })}</div>
             {:else if res?.error}
               <div class="out-line err">✖ {res.error}</div>
             {:else if res}
               <div class="out-line ok">
-                <span>✓ {res.roomName} · {res.buildings.length} 个建筑 ({res.durationMs.toFixed(1)}ms)</span>
+                <span>{t('planner.resultOk', { room: res.roomName, count: res.buildings.length, ms: res.durationMs.toFixed(1) })}</span>
                 {#if res.wallConflicts > 0}
-                  <span class="out-warn">⚠ {res.wallConflicts} 个建筑落在自然墙上（图中已标红）</span>
+                  <span class="out-warn">{t('planner.wallConflicts', { count: res.wallConflicts })}</span>
                 {/if}
               </div>
               {#if countSummary.length > 0}
@@ -426,7 +435,7 @@ function plan({ terrain, sources, controller, terminalNode }) {
                 </div>
               {/if}
             {:else}
-              <div class="out-line muted">点击右上角「保存并预览」在当前中心房间查看布局预览</div>
+              <div class="out-line muted">{t('planner.idleHint')}</div>
             {/if}
 
             {#if res?.logs && res.logs.length > 0}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { ui } from '../../lib/state/ui.svelte';
   import RoomBlock from './RoomBlock.svelte';
   import CursorBlock from './CursorBlock.svelte';
@@ -9,7 +10,7 @@
 
 <div class="aside-shell" class:closed={!ui.asideOpen}>
   <div class="aside-clip">
-    <aside aria-label="Room panel">
+    <aside aria-label={t('aside.roomPanel')}>
       <RoomBlock />
       <CursorBlock />
       <ObjectView />

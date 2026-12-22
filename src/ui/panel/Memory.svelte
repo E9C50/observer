@@ -3,7 +3,9 @@
   import { ungzip, inflate } from 'pako';
   import { session } from '../../lib/state/session.svelte';
   import { ui } from '../../lib/state/ui.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
   import MemoryNode from './MemoryNode.svelte';
+  import MemoryTreemap from './MemoryTreemap.svelte';
 
   interface Props {
     active?: boolean;
@@ -25,11 +27,19 @@
     livePrimitive: boolean;
   }
 
-  let viewMode = $state<'watch' | 'segments'>('watch');
+  let viewMode = $state<'watch' | 'segments' | 'treemap'>('watch');
   let watches = $state<WatchEntry[]>([]);
   let newWatchInput = $state('');
   let highlightedPath = $state<string | null>(null);
   let loadedServerKey = '';
+
+  // Treemap (block analysis) state — synced with root watch when available
+  let treemapValue = $state<unknown>(undefined);
+  let treemapChars = $state(0);
+  let treemapLoading = $state(false);
+  let treemapLoaded = $state(false);
+  let treemapError = $state('');
+  let treemapLastFetched = 0;
 
   // Segments state
   let selectedSegment = $state(0);
@@ -174,7 +184,7 @@
     if (entry.lastFetched && now - entry.lastFetched < FETCH_THROTTLE_MS) {
       if (bypassQuiet) {
         const waitSec = Math.ceil((FETCH_THROTTLE_MS - (now - entry.lastFetched)) / 1000);
-        ui.showToast(`Memory refresh throttled (${waitSec}s cooldown)`);
+        ui.showToast(t('panel.memory.toastThrottled', { sec: waitSec }));
       }
       return false;
     }
@@ -188,6 +198,13 @@
       entry.error = decoded.error;
       entry.loaded = true;
       entry.livePrimitive = false;
+      if (entry.path === '') {
+        treemapValue = decoded.value;
+        treemapChars = decoded.bytes;
+        treemapError = decoded.error;
+        treemapLoaded = true;
+        treemapLastFetched = now;
+      }
       return true;
     } catch (e: any) {
       entry.error = String(e?.message || e);
@@ -198,9 +215,68 @@
     }
   }
 
+  async function loadTreemap(bypassQuiet = false): Promise<boolean> {
+    if (!session.api) return false;
+    const now = Date.now();
+    if (treemapLoading) return false;
+    // Reuse fresh root watch snapshot if it was just fetched recently
+    const rootWatch = watches.find((w) => w.path === '');
+    if (
+      !bypassQuiet &&
+      rootWatch &&
+      rootWatch.loaded &&
+      !rootWatch.error &&
+      rootWatch.lastFetched >= treemapLastFetched &&
+      rootWatch.value !== undefined
+    ) {
+      treemapValue = rootWatch.value;
+      treemapChars = rootWatch.bytes;
+      treemapError = '';
+      treemapLoaded = true;
+      treemapLastFetched = rootWatch.lastFetched;
+      return true;
+    }
+    if (treemapLastFetched && now - treemapLastFetched < FETCH_THROTTLE_MS) {
+      if (bypassQuiet) {
+        const waitSec = Math.ceil((FETCH_THROTTLE_MS - (now - treemapLastFetched)) / 1000);
+        ui.showToast(t('panel.memory.toastThrottled', { sec: waitSec }));
+      }
+      return false;
+    }
+    treemapLoading = true;
+    treemapError = '';
+    treemapLastFetched = now;
+    try {
+      const res = await session.api.memory('', session.shard ?? undefined);
+      const decoded = decodeMemoryPayload(res?.data);
+      treemapValue = decoded.value;
+      treemapChars = decoded.bytes;
+      treemapError = decoded.error;
+      treemapLoaded = true;
+      if (rootWatch) {
+        rootWatch.value = decoded.value;
+        rootWatch.bytes = decoded.bytes;
+        rootWatch.error = decoded.error;
+        rootWatch.loaded = true;
+        rootWatch.lastFetched = now;
+      }
+      return true;
+    } catch (e: any) {
+      treemapError = String(e?.message || e);
+      treemapLoaded = true;
+      return false;
+    } finally {
+      treemapLoading = false;
+    }
+  }
+
   async function refreshAllExpanded() {
     if (viewMode === 'segments') {
       await loadSegment(selectedSegment);
+      return;
+    }
+    if (viewMode === 'treemap') {
+      await loadTreemap(true);
       return;
     }
     const targets = watches.filter((w) => w.expanded);
@@ -217,7 +293,7 @@
       if (ok) refreshedAny = true;
     }
     if (!refreshedAny) {
-      ui.showToast('Recently refreshed (5s per-path rate limit)');
+      ui.showToast(t('panel.memory.toastRecentlyRefreshed'));
     }
   }
 
@@ -310,6 +386,7 @@
       if (w.path === '') {
         w.value = mode === 'delete' ? deleteByDotPath(w.value, fullPath) : setByDotPath(w.value, fullPath, val);
         w.error = '';
+        treemapValue = w.value;
       } else if (fullPath.startsWith(w.path + '.')) {
         const rel = fullPath.slice(w.path.length + 1);
         w.value = mode === 'delete' ? deleteByDotPath(w.value, rel) : setByDotPath(w.value, rel, val);
@@ -319,18 +396,18 @@
   }
 
   async function handleEditValue(fullPath: string, newValue: unknown) {
-    if (!session.api) throw new Error('Not connected');
+    if (!session.api) throw new Error(t('panel.memory.notConnected'));
     await session.api.setMemory(fullPath, newValue, session.shard ?? undefined);
     applyLocalMutation(fullPath, 'set', newValue);
-    ui.showToast(`Updated Memory${fullPath ? '.' + fullPath : ''}`);
+    ui.showToast(t('panel.memory.toastUpdated', { path: fullPath ? `Memory.${fullPath}` : 'Memory' }));
   }
 
   async function handleAddKey(parentPath: string, key: string, newValue: unknown) {
-    if (!session.api) throw new Error('Not connected');
+    if (!session.api) throw new Error(t('panel.memory.notConnected'));
     const fullPath = parentPath ? `${parentPath}.${key}` : key;
     await session.api.setMemory(fullPath, newValue, session.shard ?? undefined);
     applyLocalMutation(fullPath, 'set', newValue);
-    ui.showToast(`Added Memory.${fullPath}`);
+    ui.showToast(t('panel.memory.toastAdded', { path: `Memory.${fullPath}` }));
   }
 
   async function handleDeleteKey(fullPath: string) {
@@ -339,9 +416,9 @@
       // Delete in Screeps API: POST user/memory with { path, shard } and NO value key
       await session.api.post('user/memory', { path: fullPath, shard: session.shard ?? undefined });
       applyLocalMutation(fullPath, 'delete');
-      ui.showToast(`Deleted Memory.${fullPath}`);
+      ui.showToast(t('panel.memory.toastDeleted', { path: `Memory.${fullPath}` }));
     } catch (e: any) {
-      ui.showToast('Delete failed: ' + (e?.message || e), 'error');
+      ui.showToast(t('panel.memory.toastDeleteFailed', { error: e?.message || e }), 'error');
     }
   }
 
@@ -374,10 +451,10 @@
     try {
       await session.api.setMemorySegment(selectedSegment, segmentText, session.shard ?? undefined);
       segmentSavedText = segmentText;
-      ui.showToast(`Saved segment #${selectedSegment}`);
+      ui.showToast(t('panel.memory.toastSegmentSaved', { seg: selectedSegment }));
     } catch (e: any) {
       segmentError = String(e?.message || e);
-      ui.showToast('Segment save failed: ' + segmentError, 'error');
+      ui.showToast(t('panel.memory.toastSegmentSaveFailed', { error: segmentError }), 'error');
     } finally {
       segmentSaving = false;
     }
@@ -394,14 +471,18 @@
     return `${n} B`;
   }
 
+  function displayWatchError(err: string): string {
+    return err === 'Incorrect memory path' ? t('panel.memory.incorrectPath') : err;
+  }
+
   function previewText(entry: WatchEntry): string {
-    if (entry.error) return entry.error;
-    if (!entry.loaded && !entry.livePrimitive) return 'Click to load…';
+    if (entry.error) return displayWatchError(entry.error);
+    if (!entry.loaded && !entry.livePrimitive) return t('panel.memory.clickToLoad');
     const v = entry.value;
     if (v === undefined) return 'undefined';
     if (v === null) return 'null';
     if (Array.isArray(v)) return `Array(${v.length})`;
-    if (typeof v === 'object') return `Object {${Object.keys(v as object).length} keys}`;
+    if (typeof v === 'object') return t('panel.memory.objectKeys', { count: Object.keys(v as object).length });
     if (typeof v === 'string') return v.length > 60 ? JSON.stringify(v.slice(0, 57) + '…') : JSON.stringify(v);
     return String(v);
   }
@@ -416,11 +497,18 @@
       untrack(() => {
         loadWatchesForServer(sid);
         segmentLoadedOnce = false;
+        treemapLoaded = false;
+        treemapValue = undefined;
+        treemapChars = 0;
+        treemapError = '';
+        treemapLastFetched = 0;
         if (active && viewMode === 'watch' && ui.memoryWatchRequest === null) {
           const firstExpanded = watches.find((w) => w.expanded);
           if (firstExpanded) fetchWatch(firstExpanded, false);
         } else if (active && viewMode === 'segments') {
           loadSegment(selectedSegment);
+        } else if (active && viewMode === 'treemap') {
+          loadTreemap(false);
         }
       });
     }
@@ -439,6 +527,8 @@
         }
       } else if (mode === 'segments' && !segmentLoadedOnce && !segmentLoading) {
         loadSegment(selectedSegment);
+      } else if (mode === 'treemap' && !treemapLoaded && !treemapLoading) {
+        loadTreemap(false);
       }
     });
   });
@@ -518,12 +608,18 @@
 </script>
 
 <section class="memory">
-  <div class="tools" role="toolbar" aria-label="Memory controls">
+  <div class="tools" role="toolbar" aria-label={t('panel.memory.controlsAria')}>
     <button
       class="tool-btn"
       onclick={refreshAllExpanded}
-      title={viewMode === 'watch' ? 'Refresh expanded watches (max once per 5s)' : 'Reload current segment'}
-      aria-label="Refresh memory"
+      title={
+        viewMode === 'watch'
+          ? t('panel.memory.refreshWatchTitle')
+          : viewMode === 'segments'
+            ? t('panel.memory.reloadSegmentTitle')
+            : t('panel.memory.refreshTreemapTitle')
+      }
+      aria-label={t('panel.memory.refreshAria')}
     >
       <svg viewBox="0 0 16 16" class="ico" aria-hidden="true">
         <path
@@ -538,7 +634,7 @@
       class="tool-btn mode-btn"
       class:active={viewMode === 'watch'}
       onclick={() => (viewMode = 'watch')}
-      title="Memory Watch tree"
+      title={t('panel.memory.modeWatchTitle')}
       aria-pressed={viewMode === 'watch'}
     >
       <svg viewBox="0 0 16 16" class="ico" aria-hidden="true">
@@ -554,13 +650,29 @@
         viewMode = 'segments';
         if (!segmentLoadedOnce) loadSegment(selectedSegment);
       }}
-      title="RawMemory Segments (0–99)"
+      title={t('panel.memory.modeSegmentsTitle')}
       aria-pressed={viewMode === 'segments'}
     >
       <svg viewBox="0 0 16 16" class="ico" aria-hidden="true">
         <path d="M2 2h5v5H2V2zm7 0h5v5H9V2zM2 9h5v5H2V9zm7 0h5v5H9V9z" />
       </svg>
       <span>SEG</span>
+    </button>
+
+    <button
+      class="tool-btn mode-btn"
+      class:active={viewMode === 'treemap'}
+      onclick={() => {
+        viewMode = 'treemap';
+        if (!treemapLoaded) loadTreemap(false);
+      }}
+      title={t('panel.memory.modeTreemapTitle')}
+      aria-pressed={viewMode === 'treemap'}
+    >
+      <svg viewBox="0 0 16 16" class="ico" aria-hidden="true">
+        <path d="M1.5 2h7v12h-7V2zm8.5 0h4.5v5.5H10V2zm0 7h4.5v5H10V9z" />
+      </svg>
+      <span>MAP</span>
     </button>
   </div>
 
@@ -577,11 +689,11 @@
             <!-- svelte-ignore a11y_no_static_element_interactions -->
             <div class="expr-cell" onclick={() => toggleWatch(entry)}>
               <span class="exp-caret">{entry.expanded ? '▾' : '▸'}</span>
-              <span class="expr-label" class:root-label={entry.path === ''} title={entry.path || 'Memory (root)'}>
-                {entry.path === '' ? 'Memory (root)' : entry.path}
+              <span class="expr-label" class:root-label={entry.path === ''} title={entry.path || t('panel.memory.rootLabel')}>
+                {entry.path === '' ? t('panel.memory.rootLabel') : entry.path}
               </span>
               {#if entry.livePrimitive && !entry.error}
-                <span class="live-dot" title="Live WebSocket update"></span>
+                <span class="live-dot" title={t('panel.memory.liveWsTitle')}></span>
               {/if}
               <span class="expr-actions">
                 <button
@@ -591,8 +703,8 @@
                     entry.expanded = true;
                     fetchWatch(entry, true);
                   }}
-                  title="Refresh path"
-                  aria-label="Refresh path"
+                  title={t('panel.memory.refreshPath')}
+                  aria-label={t('panel.memory.refreshPath')}
                 >
                   ↻
                 </button>
@@ -602,8 +714,8 @@
                     e.stopPropagation();
                     removeWatch(entry.path);
                   }}
-                  title="Remove watch"
-                  aria-label="Remove watch"
+                  title={t('panel.memory.removeWatch')}
+                  aria-label={t('panel.memory.removeWatch')}
                 >
                   ×
                 </button>
@@ -613,9 +725,9 @@
             <div class="val-cell" class:loading={entry.loading}>
               {#if entry.expanded}
                 {#if entry.loading && !entry.loaded}
-                  <div class="status-text">Loading…</div>
+                  <div class="status-text">{t('common.loading')}</div>
                 {:else if entry.error}
-                  <div class="status-text invalid">{entry.error}</div>
+                  <div class="status-text invalid">{displayWatchError(entry.error)}</div>
                 {:else}
                   <div class="tree-meta">
                     {#if entry.bytes > 0}
@@ -650,16 +762,16 @@
         <input
           type="text"
           bind:value={newWatchInput}
-          placeholder="Add watch path (e.g. creeps.Harvester1, rooms.W3N3, or empty for root) + Enter"
+          placeholder={t('panel.memory.addWatchPlaceholder')}
           spellcheck="false"
         />
-        <button class="btn small" type="submit">+ Watch</button>
+        <button class="btn small" type="submit">{t('panel.memory.addWatchBtn')}</button>
       </form>
     </div>
-  {:else}
+  {:else if viewMode === 'segments'}
     <div class="segments-pane">
       <div class="seg-bar">
-        <label class="seg-label" for="mem-seg-select">SEGMENT</label>
+        <label class="seg-label" for="mem-seg-select">{t('panel.memory.segmentLabel')}</label>
         <select
           id="mem-seg-select"
           class="seg-select"
@@ -680,7 +792,7 @@
         </span>
 
         {#if segmentDirty}
-          <span class="seg-dirty">Modified</span>
+          <span class="seg-dirty">{t('panel.memory.modified')}</span>
         {/if}
 
         {#if segmentError}
@@ -694,7 +806,7 @@
             disabled={segmentLoading}
             onclick={() => loadSegment(selectedSegment)}
           >
-            Load
+            {t('panel.memory.load')}
           </button>
           <button
             class="btn small primary"
@@ -702,7 +814,7 @@
             disabled={segmentSaving || segmentTooLarge}
             onclick={saveSegment}
           >
-            Save
+            {t('common.save')}
           </button>
         </div>
       </div>
@@ -711,9 +823,26 @@
         class="seg-editor"
         bind:value={segmentText}
         spellcheck="false"
-        placeholder={segmentLoading ? 'Loading segment…' : `RawMemory segment #${selectedSegment} (empty)`}
+        placeholder={segmentLoading
+          ? t('panel.memory.segmentLoading')
+          : t('panel.memory.segmentEmptyPlaceholder', { seg: selectedSegment })}
       ></textarea>
     </div>
+  {:else}
+    <MemoryTreemap
+      data={treemapValue}
+      totalChars={treemapChars}
+      loading={treemapLoading}
+      loaded={treemapLoaded}
+      error={treemapError}
+      active={active && viewMode === 'treemap'}
+      onRefresh={() => loadTreemap(true)}
+      onWatchPath={(p) => {
+        const apiPath = p.replace(/\[(\d+)\]/g, '.$1').replace(/^\./, '');
+        viewMode = 'watch';
+        addWatch(apiPath, true);
+      }}
+    />
   {/if}
 </section>
 

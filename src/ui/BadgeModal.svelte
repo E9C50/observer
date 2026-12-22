@@ -2,6 +2,7 @@
   import { session, type BadgeDecorationSkin } from '../lib/state/session.svelte';
   import { ui } from '../lib/state/ui.svelte';
   import { normalizeBadge, randomBadge, type BadgeData } from '../lib/game/badgeSvg';
+  import { t } from '../lib/i18n/index.svelte';
   import BadgeEditor from './BadgeEditor.svelte';
 
   let draft = $state<BadgeData>(randomBadge());
@@ -34,7 +35,7 @@
       await session.loadBadgeDecorations();
       session.decorationsVersion++;
       draft = { ...draft, type: { ...skin.shape }, param: 0, flip: false };
-      ui.showToast(`Badge skin "${skin.name}" activated`);
+      ui.showToast(t('badge.skinActivated', { name: skin.name }));
     } catch (e: any) {
       error = e?.message || String(e);
     } finally {
@@ -60,7 +61,7 @@
     try {
       await session.updateBadge(draft);
       ui.badgeEditorOpen = false;
-      ui.showToast('Badge updated');
+      ui.showToast(t('badge.updated'));
     } catch (e: any) {
       error = e?.message || String(e);
     } finally {
@@ -75,7 +76,7 @@
     class="badge-backdrop"
     role="dialog"
     aria-modal="true"
-    aria-label="Customize badge"
+    aria-label={t('badge.modalTitle')}
     tabindex="-1"
     onclick={(e) => {
       if (e.target === e.currentTarget) close();
@@ -86,8 +87,8 @@
   >
     <div class="badge-modal">
       <header class="bm-head">
-        <h3>Customize Badge</h3>
-        <button type="button" class="bm-close" onclick={close} aria-label="Close">×</button>
+        <h3>{t('badge.modalTitle')}</h3>
+        <button type="button" class="bm-close" onclick={close} aria-label={t('common.close')}>×</button>
       </header>
       <div class="bm-body">
         <BadgeEditor
@@ -104,13 +105,13 @@
       <footer class="bm-foot">
         {#if session.isOfficial}
           <button type="button" class="bm-link" disabled={saving} onclick={openInventory}>
-            Manage Skins in Inventory →
+            {t('badge.manageInInventory')}
           </button>
         {/if}
         <div class="bm-foot-actions">
-          <button type="button" class="bm-btn ghost" disabled={saving} onclick={close}>Cancel</button>
+          <button type="button" class="bm-btn ghost" disabled={saving} onclick={close}>{t('common.cancel')}</button>
           <button type="button" class="bm-btn primary" disabled={saving} onclick={save}>
-            {saving ? 'Saving…' : 'Save badge'}
+            {saving ? t('common.saving') : t('badge.saveBadge')}
           </button>
         </div>
       </footer>

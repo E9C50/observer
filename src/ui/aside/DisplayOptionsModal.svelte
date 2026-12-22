@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { session } from '../../lib/state/session.svelte';
   import { ui } from '../../lib/state/ui.svelte';
 
@@ -19,90 +20,90 @@
 
 <!-- Exact official dlg-display-options.html 2-column #494949 modal -->
 <div class="modal-backdrop" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) close(); }}>
-  <div class="modal-dialog" role="dialog" aria-modal="true" aria-label="Display options" tabindex="-1">
+  <div class="modal-dialog" role="dialog" aria-modal="true" aria-label={t('aside.display.title')} tabindex="-1">
     <div class="modal-header">
-      <span>Display options</span>
-      <button type="button" class="close" onclick={close} aria-label="Close">&times;</button>
+      <span>{t('aside.display.title')}</span>
+      <button type="button" class="close" onclick={close} aria-label={t('aside.display.close')}>&times;</button>
     </div>
 
     <div class="modal-body">
       <div class="col">
         <div class="section">
-          <div class="section-label">Show names</div>
+          <div class="section-label">{t('aside.display.showNames')}</div>
           <label class="chk">
             <input type="checkbox" bind:checked={session.settings.showMyNames} onchange={save} />
-            <span>My creeps</span>
+            <span>{t('aside.display.myCreeps')}</span>
           </label>
           <label class="chk">
             <input type="checkbox" bind:checked={session.settings.showEnemyNames} onchange={save} />
-            <span>Hostile creeps</span>
+            <span>{t('aside.display.hostileCreeps')}</span>
           </label>
         </div>
 
         <label class="chk">
           <input type="checkbox" bind:checked={session.settings.showFlagsNames} onchange={save} />
-          <span>Show flags names</span>
+          <span>{t('aside.display.showFlagsNames')}</span>
         </label>
         <label class="chk">
           <input type="checkbox" bind:checked={session.settings.showCreepSpeech} onchange={save} />
-          <span>Show creeps speech</span>
+          <span>{t('aside.display.showCreepSpeech')}</span>
         </label>
         <label class="chk">
           <input type="checkbox" bind:checked={session.settings.showRoomVisuals} onchange={save} />
-          <span>Show visuals</span>
+          <span>{t('aside.display.showVisuals')}</span>
         </label>
         <label class="chk">
           <input type="checkbox" bind:checked={session.settings.showMapVisuals} onchange={save} />
-          <span>Show map visuals</span>
+          <span>{t('aside.display.showMapVisuals')}</span>
         </label>
         <label class="chk">
           <input type="checkbox" bind:checked={session.settings.showRoomNames} onchange={save} />
-          <span>Show room names</span>
+          <span>{t('aside.display.showRoomNames')}</span>
         </label>
       </div>
 
       <div class="col">
         <label class="field">
-          <span>Lighting:</span>
+          <span>{t('aside.display.lighting')}:</span>
           <select bind:value={session.settings.lighting} onchange={save}>
-            <option value="normal">Normal</option>
-            <option value="low">Low</option>
-            <option value="disabled">Disabled</option>
+            <option value="normal">{t('aside.display.lightingNormal')}</option>
+            <option value="low">{t('aside.display.lightingLow')}</option>
+            <option value="disabled">{t('aside.display.disabled')}</option>
           </select>
         </label>
 
         <label class="field">
-          <span>Swamp texture:</span>
+          <span>{t('aside.display.swampTexture')}:</span>
           <select bind:value={session.settings.swampTexture} onchange={save}>
-            <option value="animated">Animated</option>
-            <option value="static">Static</option>
-            <option value="disabled">Disabled</option>
+            <option value="animated">{t('aside.display.swampAnimated')}</option>
+            <option value="static">{t('aside.display.swampStatic')}</option>
+            <option value="disabled">{t('aside.display.disabled')}</option>
           </select>
         </label>
 
         <label class="field">
-          <span>Map overlay:</span>
+          <span>{t('aside.display.mapOverlay')}:</span>
           <select bind:value={session.settings.mapOverlay} onchange={save}>
-            <option value="owner">Owner control level</option>
-            <option value="minerals">Minerals</option>
-            <option value="none">None</option>
+            <option value="owner">{t('aside.display.overlayOwner')}</option>
+            <option value="minerals">{t('aside.display.overlayMinerals')}</option>
+            <option value="none">{t('aside.none')}</option>
           </select>
         </label>
 
         <label class="field">
-          <span>Max detailed rooms: <b>{session.settings.maxDetailRooms}</b></span>
+          <span>{t('aside.display.maxDetailRooms')}: <b>{session.settings.maxDetailRooms}</b></span>
           <input type="range" min="1" max="25" step="1" bind:value={session.settings.maxDetailRooms} onchange={save} />
         </label>
 
         <label class="field">
-          <span>Detail threshold: <b>{session.settings.detailMinRoomPx} px</b></span>
+          <span>{t('aside.display.detailThreshold')}: <b>{session.settings.detailMinRoomPx} px</b></span>
           <input type="range" min="90" max="600" step="10" bind:value={session.settings.detailMinRoomPx} onchange={save} />
         </label>
       </div>
     </div>
 
     <div class="modal-footer">
-      <button type="button" class="btn primary" onclick={close}>OK</button>
+      <button type="button" class="btn primary" onclick={close}>{t('aside.display.ok')}</button>
     </div>
   </div>
 </div>

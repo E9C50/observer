@@ -3,6 +3,7 @@
   import { ui } from '../lib/state/ui.svelte';
   import { openExternalUrl, proxify } from '../lib/api/http';
   import { isRoomName } from '../lib/game/rooms';
+  import { t } from '../lib/i18n/index.svelte';
 
   const DROP_WITH_CONTENT = new Set([
     'script',
@@ -242,7 +243,7 @@
     class="welcome-backdrop"
     role="dialog"
     aria-modal="true"
-    aria-label="Server announcement"
+    aria-label={t('welcome.title')}
     tabindex="-1"
     onclick={(e) => {
       if (e.target === e.currentTarget) close();
@@ -256,13 +257,13 @@
         <section class="dlg-world-welcome">
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <div class="modal-body" onclick={onBodyClick}>
-            <button type="button" class="close-x" onclick={close} aria-label="Close" title="Close">×</button>
+            <button type="button" class="close-x" onclick={close} aria-label={t('common.close')} title={t('common.close')}>×</button>
             <div class="welcome-html" class:plain={!hasHtmlTags}>
               {@html safeHtml}
             </div>
           </div>
           <div class="modal-footer">
-            <button type="button" class="ok-btn" onclick={close}>OK</button>
+            <button type="button" class="ok-btn" onclick={close}>{t('common.ok')}</button>
           </div>
         </section>
       </div>

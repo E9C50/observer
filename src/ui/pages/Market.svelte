@@ -4,6 +4,7 @@
   import { resourceTier, fmtNum, fmtRound, fmtDate } from '../../lib/game/format';
   import { roomToXY } from '../../lib/game/rooms';
   import ResourceBadge from '../aside/ResourceBadge.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
   import { fmtPrice, fmtCredits, jumpToRoom, RESOURCE_LABELS } from './helpers';
 
   type Tab = 'orders' | 'my' | 'history';
@@ -415,7 +416,7 @@
     } catch (e: any) {
       if (seq !== indexSeq) return;
       indexList = [];
-      indexError = e?.message || 'Market index unavailable on this server';
+      indexError = e?.message || t('pages.market.errIndex');
     } finally {
       if (seq === indexSeq) indexLoading = false;
     }
@@ -442,7 +443,7 @@
       stats = [...rawStats].sort((a, b) => String(b.date).localeCompare(String(a.date)));
     } catch (e: any) {
       if (seq !== resourceSeq) return;
-      ordersError = e?.message || 'Failed to load orders';
+      ordersError = e?.message || t('pages.market.errOrders');
       sellOrders = [];
       buyOrders = [];
       stats = [];
@@ -470,7 +471,7 @@
       myOrders = out;
     } catch (e: any) {
       myOrders = [];
-      myError = e?.message || 'Unable to load your market orders';
+      myError = e?.message || t('pages.market.errMyOrders');
     } finally {
       myLoading = false;
     }
@@ -488,7 +489,7 @@
     } catch (e: any) {
       histList = [];
       histHasMore = false;
-      histError = e?.message || 'Unable to load credits history';
+      histError = e?.message || t('pages.market.errHistory');
     } finally {
       histLoading = false;
     }
@@ -549,7 +550,10 @@
   }
 
   function copyId(id: string) {
-    navigator.clipboard?.writeText(id).then(() => ui.showToast(`Copied order ID ${id.slice(0, 8)}…`)).catch(() => {});
+    navigator.clipboard
+      ?.writeText(id)
+      .then(() => ui.showToast(t('pages.market.toastCopiedId', { id: id.slice(0, 8) })))
+      .catch(() => {});
   }
 
   function roomLinearDist(a?: string, b?: string): number | null {
@@ -647,7 +651,7 @@
       order.resourceType === 'accessKey' ||
       order.resourceType === 'token';
     if (!orderIsIntershard && !validTargetRoom) {
-      ui.showToast('Please enter a Target room above first to calculate range', 'error');
+      ui.showToast(t('pages.market.toastNeedTargetRoom'), 'error');
       return;
     }
     dealError = '';
@@ -676,11 +680,11 @@
     if (!dealOrder || dealSubmitting) return;
     const amt = Math.floor(Number(dealAmount) || 0);
     if (amt <= 0 || amt > dealMaxAmount) {
-      dealError = `Amount must be between 1 and ${fmtNum(dealMaxAmount)}.`;
+      dealError = t('pages.market.errAmountRange', { max: fmtNum(dealMaxAmount) });
       return;
     }
     if (!dealIsIntershard && !dealRoom.trim()) {
-      dealError = 'Please select or enter your terminal room name.';
+      dealError = t('pages.market.errSelectRoom');
       return;
     }
     dealSubmitting = true;
@@ -688,12 +692,12 @@
     try {
       const targetShard = dealIsIntershard ? undefined : (activeShard ?? undefined);
       await session.execConsole(dealCommand, targetShard);
-      const verb = dealOrder.type === 'sell' ? 'Buy' : 'Sell';
-      ui.showToast(`${verb} deal sent (${fmtNum(amt)} ${dealOrder.resourceType}) — check Console for result`);
+      const toastKey = dealOrder.type === 'sell' ? 'pages.market.toastBuySent' : 'pages.market.toastSellSent';
+      ui.showToast(t(toastKey, { amount: fmtNum(amt), resource: dealOrder.resourceType }));
       dealOrder = null;
       setTimeout(() => refreshCurrent(), 2200);
     } catch (err: any) {
-      dealError = err?.message || 'Failed to submit deal';
+      dealError = err?.message || t('pages.market.errSubmitDeal');
     } finally {
       dealSubmitting = false;
     }
@@ -705,15 +709,15 @@
     const price = Number(createOrderPrice);
     const amt = Math.floor(Number(createOrderAmount) || 0);
     if (!Number.isFinite(price) || price <= 0) {
-      createOrderErr = 'Please enter a valid positive price.';
+      createOrderErr = t('pages.market.errInvalidPrice');
       return;
     }
     if (amt <= 0) {
-      createOrderErr = 'Please enter a valid positive amount.';
+      createOrderErr = t('pages.market.errInvalidAmount');
       return;
     }
     if (!isIntershardResource && !createOrderRoom.trim()) {
-      createOrderErr = 'Please select or enter your terminal room name.';
+      createOrderErr = t('pages.market.errSelectRoom');
       return;
     }
     createOrderBusy = true;
@@ -721,18 +725,20 @@
     try {
       const targetShard = isIntershardResource ? undefined : (activeShard ?? undefined);
       await session.execConsole(createOrderCommand, targetShard);
-      ui.showToast(`Created ${createOrderType} order for ${fmtNum(amt)} ${selectedResource} — check Console for result`);
+      const toastKey =
+        createOrderType === 'buy' ? 'pages.market.toastBuyOrderCreated' : 'pages.market.toastSellOrderCreated';
+      ui.showToast(t(toastKey, { amount: fmtNum(amt), resource: selectedResource }));
       createOrderOpen = false;
       setTimeout(() => refreshCurrent(), 2200);
     } catch (err: any) {
-      createOrderErr = err?.message || 'Failed to create order';
+      createOrderErr = err?.message || t('pages.market.errCreateOrder');
     } finally {
       createOrderBusy = false;
     }
   }
 
   function copyCmd(cmd: string) {
-    navigator.clipboard?.writeText(cmd).then(() => ui.showToast('Copied command to clipboard')).catch(() => {});
+    navigator.clipboard?.writeText(cmd).then(() => ui.showToast(t('pages.market.toastCopiedCmd'))).catch(() => {});
   }
 
   function handleBack() {
@@ -743,11 +749,11 @@
     }
   }
 
-  function prettyMoneyType(t: string): string {
-    if (t === 'market.sell') return 'Market sell';
-    if (t === 'market.buy') return 'Market buy';
-    if (t === 'market.fee') return 'Market fee';
-    return t;
+  function prettyMoneyType(type: string): string {
+    if (type === 'market.sell') return t('pages.market.moneySell');
+    if (type === 'market.buy') return t('pages.market.moneyBuy');
+    if (type === 'market.fee') return t('pages.market.moneyFee');
+    return type;
   }
 </script>
 
@@ -761,8 +767,8 @@
         <button
           type="button"
           class="fab-back"
-          title={tab === 'orders' && selectedResource ? 'Back to All orders' : 'Back to World'}
-          aria-label={tab === 'orders' && selectedResource ? 'Back to All orders' : 'Back to World'}
+          title={tab === 'orders' && selectedResource ? t('pages.market.backToAll') : t('pages.backToWorld')}
+          aria-label={tab === 'orders' && selectedResource ? t('pages.market.backToAll') : t('pages.backToWorld')}
           onclick={handleBack}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -772,17 +778,17 @@
 
         <div class="mh-brand">
           <div>
-            <h1>Market</h1>
-            <p class="mh-desc">Market allows to automatically trade resources with other players.</p>
+            <h1>{t('pages.market')}</h1>
+            <p class="mh-desc">{t('pages.market.desc')}</p>
           </div>
-          <div class="credits-pill" title="Available Credits">
+          <div class="credits-pill" title={t('pages.market.availableCredits')}>
             <img src="/icons/resource-credits.svg" alt="" class="cr-ico" />
             <span>{fmtCredits(session.user?.money ?? 0)}</span>
           </div>
         </div>
       </div>
 
-      <nav class="mh-tabs" aria-label="Market sections">
+      <nav class="mh-tabs" aria-label={t('pages.market.sectionsAria')}>
         <button
           type="button"
           class="mh-tab"
@@ -792,20 +798,20 @@
             selectedResource = null;
           }}
         >
-          All orders
+          {t('pages.market.tabAll')}
         </button>
         <button type="button" class="mh-tab" class:active={tab === 'my'} onclick={() => (tab = 'my')}>
-          My orders
+          {t('pages.market.tabMy')}
           {#if myOrders.length > 0}<span class="tab-cnt">{myOrders.length}</span>{/if}
         </button>
         <button type="button" class="mh-tab" class:active={tab === 'history'} onclick={() => (tab = 'history')}>
-          History
+          {t('pages.market.tabHistory')}
         </button>
       </nav>
 
       <div class="mh-right">
-        <button type="button" class="refresh-btn" onclick={refreshCurrent} title="Refresh">
-          ↻ Refresh
+        <button type="button" class="refresh-btn" onclick={refreshCurrent} title={t('pages.refresh')}>
+          ↻ {t('pages.refresh')}
         </button>
       </div>
     </div>
@@ -830,13 +836,13 @@
               <div class="acct-name">{ar.label}</div>
               <div class="acct-counts">
                 {#if info.sell !== undefined && info.buy !== undefined}
-                  <span class="cnt-sell">{info.sell} selling</span>
+                  <span class="cnt-sell">{info.sell} {t('pages.market.selling')}</span>
                   <span class="dot">•</span>
-                  <span class="cnt-buy">{info.buy} buying</span>
+                  <span class="cnt-buy">{info.buy} {t('pages.market.buying')}</span>
                 {:else if info.total > 0}
-                  <span>{info.total} {info.total === 1 ? 'order' : 'orders'}</span>
+                  <span>{info.total === 1 ? t('pages.market.orderOne', { count: 1 }) : t('pages.market.orderMany', { count: info.total })}</span>
                 {:else}
-                  <span class="cnt-none">No orders</span>
+                  <span class="cnt-none">{t('pages.market.noOrders')}</span>
                 {/if}
               </div>
             </button>
@@ -848,7 +854,7 @@
           <div class="shard-ray-bar">
             <div class="ray left"></div>
             <div class="shard-select-wrap">
-              <select class="shard-select" bind:value={activeShard} aria-label="Select shard">
+              <select class="shard-select" bind:value={activeShard} aria-label={t('pages.market.selectShard')}>
                 {#each namedShards as s (s.name)}
                   <option value={s.name}>{s.name}</option>
                 {/each}
@@ -867,12 +873,12 @@
           <input
             type="search"
             class="mkt-search"
-            placeholder="Filter resource (e.g. energy, XUH2O, T3)…"
+            placeholder={t('pages.market.filterPlaceholder')}
             bind:value={filterText}
           />
           <label class="mkt-check">
             <input type="checkbox" bind:checked={onlyWithOrders} />
-            <span>Active orders only ({indexList.length})</span>
+            <span>{t('pages.market.activeOnlyCount', { count: indexList.length })}</span>
           </label>
         </div>
 
@@ -881,11 +887,11 @@
         {/if}
 
         {#if indexLoading && indexList.length === 0}
-          <div class="mkt-loading">Loading market order index…</div>
+          <div class="mkt-loading">{t('pages.market.loadingIndex')}</div>
         {:else}
           <!-- Raw resources (data-type="tile mineral") -->
           <section class="cat-section">
-            <header class="cat-head"><h3>Raw resources</h3></header>
+            <header class="cat-head"><h3>{t('pages.market.catRaw')}</h3></header>
 
             <div class="tile-row cols-7">
               {#each RAW_RESOURCES as id (id)}
@@ -911,13 +917,13 @@
                     <div class="tile-counts">
                       {#if info.sell !== undefined && info.buy !== undefined}
                         <span class="c-num">{info.sell}</span>
-                        <span class="c-sub">selling</span>
+                        <span class="c-sub">{t('pages.market.selling')}</span>
                         <span class="dot">•</span>
                         <span class="c-num">{info.buy}</span>
-                        <span class="c-sub">buying</span>
+                        <span class="c-sub">{t('pages.market.buying')}</span>
                       {:else if info.total > 0}
                         <span class="c-num">{info.total}</span>
-                        <span class="c-sub">orders</span>
+                        <span class="c-sub">{t('pages.market.ordersUnit')}</span>
                       {:else}
                         <span class="c-zero">—</span>
                       {/if}
@@ -951,13 +957,13 @@
                     <div class="tile-counts">
                       {#if info.sell !== undefined && info.buy !== undefined}
                         <span class="c-num">{info.sell}</span>
-                        <span class="c-sub">selling</span>
+                        <span class="c-sub">{t('pages.market.selling')}</span>
                         <span class="dot">•</span>
                         <span class="c-num">{info.buy}</span>
-                        <span class="c-sub">buying</span>
+                        <span class="c-sub">{t('pages.market.buying')}</span>
                       {:else if info.total > 0}
                         <span class="c-num">{info.total}</span>
-                        <span class="c-sub">orders</span>
+                        <span class="c-sub">{t('pages.market.ordersUnit')}</span>
                       {:else}
                         <span class="c-zero">—</span>
                       {/if}
@@ -970,7 +976,7 @@
 
           <!-- Factory production -->
           <section class="cat-section">
-            <header class="cat-head"><h3>Factory production</h3></header>
+            <header class="cat-head"><h3>{t('pages.market.catFactory')}</h3></header>
 
             <!-- Row 1: Bars (data-type="tile mineral") -->
             <div class="tile-row cols-7">
@@ -991,13 +997,13 @@
                     <div class="tile-counts">
                       {#if info.sell !== undefined && info.buy !== undefined}
                         <span class="c-num">{info.sell}</span>
-                        <span class="c-sub">selling</span>
+                        <span class="c-sub">{t('pages.market.selling')}</span>
                         <span class="dot">•</span>
                         <span class="c-num">{info.buy}</span>
-                        <span class="c-sub">buying</span>
+                        <span class="c-sub">{t('pages.market.buying')}</span>
                       {:else if info.total > 0}
                         <span class="c-num">{info.total}</span>
-                        <span class="c-sub">orders</span>
+                        <span class="c-sub">{t('pages.market.ordersUnit')}</span>
                       {:else}
                         <span class="c-zero">—</span>
                       {/if}
@@ -1026,13 +1032,13 @@
                       <div class="tile-label left">{RESOURCE_LABELS[id] || id}</div>
                       <div class="tile-counts left">
                         {#if info.sell !== undefined && info.buy !== undefined}
-                          <span class="c-num">{info.sell}</span> selling
+                          <span class="c-num">{info.sell}</span> {t('pages.market.selling')}
                           <span class="dot">•</span>
-                          <span class="c-num">{info.buy}</span> buying
+                          <span class="c-num">{info.buy}</span> {t('pages.market.buying')}
                         {:else if info.total > 0}
-                          <span class="c-num">{info.total}</span> orders
+                          <span class="c-num">{info.total}</span> {t('pages.market.ordersUnit')}
                         {:else}
-                          <span class="c-zero">No orders</span>
+                          <span class="c-zero">{t('pages.market.noOrders')}</span>
                         {/if}
                       </div>
                     </div>
@@ -1044,11 +1050,11 @@
             <!-- 4x6 Commodity Matrix (data-type="tile square") -->
             <div class="matrix-headers cols-6">
               <span></span>
-              <span>Level 1</span>
-              <span>Level 2</span>
-              <span>Level 3</span>
-              <span>Level 4</span>
-              <span>Level 5</span>
+              <span>{t('pages.market.level', { n: 1 })}</span>
+              <span>{t('pages.market.level', { n: 2 })}</span>
+              <span>{t('pages.market.level', { n: 3 })}</span>
+              <span>{t('pages.market.level', { n: 4 })}</span>
+              <span>{t('pages.market.level', { n: 5 })}</span>
             </div>
             {#each FACTORY_COMMODITIES as row, rIdx (rIdx)}
               <div class="tile-row cols-6">
@@ -1069,13 +1075,13 @@
                       <div class="tile-counts">
                         {#if info.sell !== undefined && info.buy !== undefined}
                           <span class="c-num">{info.sell}</span>
-                          <span class="c-sub">selling</span>
+                          <span class="c-sub">{t('pages.market.selling')}</span>
                           <span class="dot">•</span>
                           <span class="c-num">{info.buy}</span>
-                          <span class="c-sub">buying</span>
+                          <span class="c-sub">{t('pages.market.buying')}</span>
                         {:else if info.total > 0}
                           <span class="c-num">{info.total}</span>
-                          <span class="c-sub">orders</span>
+                          <span class="c-sub">{t('pages.market.ordersUnit')}</span>
                         {:else}
                           <span class="c-zero">—</span>
                         {/if}
@@ -1091,7 +1097,7 @@
 
           <!-- Lab production -->
           <section class="cat-section">
-            <header class="cat-head"><h3>Lab production</h3></header>
+            <header class="cat-head"><h3>{t('pages.market.catLab')}</h3></header>
 
             <!-- Base Compounds (data-type="tile rect compound", data-img="left top") -->
             <div class="tile-row cols-4">
@@ -1111,13 +1117,13 @@
                       <div class="tile-label left">{RESOURCE_LABELS[id] || id}</div>
                       <div class="tile-counts left">
                         {#if info.sell !== undefined && info.buy !== undefined}
-                          <span class="c-num">{info.sell}</span> selling
+                          <span class="c-num">{info.sell}</span> {t('pages.market.selling')}
                           <span class="dot">•</span>
-                          <span class="c-num">{info.buy}</span> buying
+                          <span class="c-num">{info.buy}</span> {t('pages.market.buying')}
                         {:else if info.total > 0}
-                          <span class="c-num">{info.total}</span> orders
+                          <span class="c-num">{info.total}</span> {t('pages.market.ordersUnit')}
                         {:else}
-                          <span class="c-zero">No orders</span>
+                          <span class="c-zero">{t('pages.market.noOrders')}</span>
                         {/if}
                       </div>
                     </div>
@@ -1128,12 +1134,12 @@
 
             <!-- 5x6 Boost Matrix (data-type="tile square" + data-img="left top") -->
             <div class="matrix-headers cols-6">
-              <span>Tier 1</span>
-              <span>Tier 2</span>
-              <span>Tier 3</span>
-              <span>Tier 1</span>
-              <span>Tier 2</span>
-              <span>Tier 3</span>
+              <span>{t('pages.market.tier', { n: 1 })}</span>
+              <span>{t('pages.market.tier', { n: 2 })}</span>
+              <span>{t('pages.market.tier', { n: 3 })}</span>
+              <span>{t('pages.market.tier', { n: 1 })}</span>
+              <span>{t('pages.market.tier', { n: 2 })}</span>
+              <span>{t('pages.market.tier', { n: 3 })}</span>
             </div>
             {#each LAB_BOOSTS as row, rIdx (rIdx)}
               <div class="tile-row cols-6">
@@ -1160,13 +1166,13 @@
                       <div class="tile-counts">
                         {#if info.sell !== undefined && info.buy !== undefined}
                           <span class="c-num">{info.sell}</span>
-                          <span class="c-sub">selling</span>
+                          <span class="c-sub">{t('pages.market.selling')}</span>
                           <span class="dot">•</span>
                           <span class="c-num">{info.buy}</span>
-                          <span class="c-sub">buying</span>
+                          <span class="c-sub">{t('pages.market.buying')}</span>
                         {:else if info.total > 0}
                           <span class="c-num">{info.total}</span>
-                          <span class="c-sub">orders</span>
+                          <span class="c-sub">{t('pages.market.ordersUnit')}</span>
                         {:else}
                           <span class="c-zero">—</span>
                         {/if}
@@ -1182,7 +1188,7 @@
 
           {#if extraResources.length > 0}
             <section class="cat-section">
-              <header class="cat-head"><h3>Other resources</h3></header>
+              <header class="cat-head"><h3>{t('pages.market.catOther')}</h3></header>
               <div class="tile-row wrap">
                 {#each extraResources as id (id)}
                   {#if matchesResource(id)}
@@ -1192,7 +1198,7 @@
                         <ResourceBadge resource={id} />
                       </div>
                       <div class="tile-label">{RESOURCE_LABELS[id] || id}</div>
-                      <div class="tile-counts"><span class="c-num">{info.total}</span> orders</div>
+                      <div class="tile-counts"><span class="c-num">{info.total}</span> {t('pages.market.ordersUnit')}</div>
                     </button>
                   {/if}
                 {/each}
@@ -1206,11 +1212,11 @@
       <div class="pane-container">
         <div class="pane-toolbar">
           <div class="pane-info">
-            Showing <b>{filteredMyOrders.length}</b> of {myOrders.length} orders
+            {t('pages.market.showingOrders', { shown: filteredMyOrders.length, total: myOrders.length })}
           </div>
           <label class="mkt-check">
             <input type="checkbox" bind:checked={showOnlyActive} />
-            <span>Active orders only</span>
+            <span>{t('pages.market.activeOnly')}</span>
           </label>
         </div>
 
@@ -1219,22 +1225,24 @@
         {/if}
 
         {#if myLoading && myOrders.length === 0}
-          <div class="mkt-loading">Loading your orders…</div>
+          <div class="mkt-loading">{t('pages.market.loadingMy')}</div>
         {:else if filteredMyOrders.length === 0}
           <section class="mkt-card no-data-card">
-            <h2>You have no {showOnlyActive && myOrders.length > 0 ? 'active ' : ''}orders</h2>
+            <h2>{showOnlyActive && myOrders.length > 0 ? t('pages.market.noActiveOrders') : t('pages.market.noMyOrders')}</h2>
             <p>
-              {myOrders.length > 0
-                ? 'Uncheck "Active orders only" above to inspect inactive orders.'
-                : 'Create an order in your script via Game.market.createOrder() to trade resources.'}
+              {myOrders.length > 0 ? t('pages.market.uncheckActiveHint') : t('pages.market.createScriptHint')}
             </p>
           </section>
         {:else}
           {#each myOrdersByShard as group (group.shard ?? 'default')}
             <div class="my-shard-head">
-              <span>{group.orders.length} {group.orders.length === 1 ? 'order' : 'orders'}</span>
+              <span>
+                {group.orders.length === 1
+                  ? t('pages.market.orderOne', { count: 1 })
+                  : t('pages.market.orderMany', { count: group.orders.length })}
+              </span>
               {#if group.shard}
-                <span class="shard-note">on {group.shard}</span>
+                <span class="shard-note">{t('pages.onShard', { shard: group.shard })}</span>
               {/if}
             </div>
             <section class="mkt-card">
@@ -1242,14 +1250,14 @@
                 <table class="mkt-table">
                   <thead>
                     <tr>
-                      <th>Resource</th>
-                      <th>Type</th>
-                      <th>Active</th>
-                      <th class="num">Price</th>
-                      <th class="num">Available</th>
-                      <th class="num">Remaining</th>
-                      <th>Room</th>
-                      <th class="num">Created</th>
+                      <th>{t('pages.market.colResource')}</th>
+                      <th>{t('pages.market.colType')}</th>
+                      <th>{t('pages.market.colActive')}</th>
+                      <th class="num">{t('pages.market.colPrice')}</th>
+                      <th class="num">{t('pages.market.colAvailable')}</th>
+                      <th class="num">{t('pages.market.colRemaining')}</th>
+                      <th>{t('pages.market.colRoom')}</th>
+                      <th class="num">{t('pages.market.colCreated')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1259,7 +1267,7 @@
                           <button
                             type="button"
                             class="res-link"
-                            title="View {o.resourceType} market orders"
+                            title={t('pages.market.viewResourceOrders', { resource: o.resourceType })}
                             onclick={() => openResource(o.resourceType)}
                           >
                             <ResourceBadge resource={o.resourceType} />
@@ -1268,12 +1276,12 @@
                         </td>
                         <td>
                           <span class="type-pill" class:sell={o.type === 'sell'} class:buy={o.type === 'buy'}>
-                            {o.type === 'sell' ? 'Selling' : 'Buying'}
+                            {o.type === 'sell' ? t('pages.market.sellingCap') : t('pages.market.buyingCap')}
                           </span>
                         </td>
                         <td>
                           <span class="active-yn" class:yes={o.active !== false} class:no={o.active === false}>
-                            {o.active !== false ? 'Yes' : 'No'}
+                            {o.active !== false ? t('pages.yes') : t('pages.no')}
                           </span>
                         </td>
                         <td class="num mono">{fmtPrice(o.price)}</td>
@@ -1285,7 +1293,7 @@
                               {o.roomName}
                             </button>
                           {:else}
-                            <span class="dim">Intershard</span>
+                            <span class="dim">{t('pages.market.intershard')}</span>
                           {/if}
                         </td>
                         <td class="num mono dim">{o.created ? fmtNum(o.created) : '—'}</td>
@@ -1303,7 +1311,7 @@
       <div class="pane-container">
         <div class="pane-toolbar">
           <div class="pane-info">
-            Current balance: <b class="amber">{fmtCredits(session.user?.money ?? 0)}</b> credits · Page {histPage + 1}
+            {t('pages.market.currentBalance')} <b class="amber">{fmtCredits(session.user?.money ?? 0)}</b> {t('pages.market.creditsUnit')} · {t('pages.market.pageNum', { page: histPage + 1 })}
           </div>
         </div>
 
@@ -1313,23 +1321,23 @@
 
         <section class="mkt-card">
           {#if histLoading && histList.length === 0}
-            <div class="table-empty">Loading credits history…</div>
+            <div class="table-empty">{t('pages.market.loadingHistory')}</div>
           {:else if histList.length === 0}
             <div class="no-data-inner">
-              <h2>No credit transactions yet</h2>
-              <p>Market sales, purchases, and order fees will appear here.</p>
+              <h2>{t('pages.market.noHistoryTitle')}</h2>
+              <p>{t('pages.market.noHistoryDesc')}</p>
             </div>
           {:else}
             <div class="table-wrap">
               <table class="mkt-table">
                 <thead>
                   <tr>
-                    <th>Date</th>
-                    <th class="num">Tick</th>
-                    <th class="num">Change</th>
-                    <th class="num">Balance</th>
-                    <th>Description</th>
-                    <th>Details</th>
+                    <th>{t('pages.market.colDate')}</th>
+                    <th class="num">{t('pages.market.colTick')}</th>
+                    <th class="num">{t('pages.market.colChange')}</th>
+                    <th class="num">{t('pages.market.colBalance')}</th>
+                    <th>{t('pages.market.colDescription')}</th>
+                    <th>{t('pages.market.colDetails')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1393,7 +1401,7 @@
             disabled={histLoading || histPage <= 0}
             onclick={() => loadHistory(histPage - 1)}
           >
-            Newer
+            {t('pages.market.newer')}
           </button>
           <div class="hf-line"></div>
           <button
@@ -1402,7 +1410,7 @@
             disabled={histLoading || !histHasMore}
             onclick={() => loadHistory(histPage + 1)}
           >
-            Older
+            {t('pages.market.older')}
           </button>
         </footer>
       </div>
@@ -1421,12 +1429,12 @@
       class:dlg-resource--factory_production={selectedKind === 'factory_production'}
       role="dialog"
       aria-modal="true"
-      aria-label="{RESOURCE_LABELS[selectedResource] || selectedResource} market orders"
+      aria-label={t('pages.market.dlgAria', { resource: RESOURCE_LABELS[selectedResource] || selectedResource })}
       tabindex="-1"
       onclick={(e) => e.stopPropagation()}
       onkeydown={(e) => e.stopPropagation()}
     >
-      <button type="button" class="dlg-close" aria-label="Close dialog" onclick={closeResourceDialog}></button>
+      <button type="button" class="dlg-close" aria-label={t('pages.market.closeDialog')} onclick={closeResourceDialog}></button>
 
       <div class="dlg-host">
         <!-- Official Resource Watermark / Centered Animated Icon -->
@@ -1463,13 +1471,13 @@
             class:spinning={ordersLoading}
             onclick={() => selectedResource && loadResource(selectedResource)}
           >
-            Refresh
+            {t('pages.refresh')}
           </button>
 
           {#if showShardSelector && !isIntershardResource}
             <div class="dlg-dot"></div>
             <div class="dlg-shard-wrap">
-              <select class="dlg-shard-select" bind:value={activeShard} aria-label="Select shard">
+              <select class="dlg-shard-select" bind:value={activeShard} aria-label={t('pages.market.selectShard')}>
                 {#each namedShards as s (s.name)}
                   <option value={s.name}>{s.name}</option>
                 {/each}
@@ -1479,7 +1487,7 @@
 
           <div class="dlg-dot"></div>
           <button type="button" class="dlg-place-btn" onclick={openCreateOrderModal}>
-            + Place order
+            {t('pages.market.placeOrderBtn')}
           </button>
         </div>
 
@@ -1490,17 +1498,22 @@
         <!-- Section 1: Selling -->
         <header class="dlg-sec-head">
           <div>
-            Selling <span>{sellOrders.length} order{sellOrders.length > 1 ? 's' : ''}</span>
+            {t('pages.market.sellingCap')}
+            <span>
+              {sellOrders.length === 1
+                ? t('pages.market.orderOne', { count: 1 })
+                : t('pages.market.orderMany', { count: sellOrders.length })}
+            </span>
           </div>
           {#if !isIntershardResource}
             <div class="dlg-room">
-              Target room:<input
+              {t('pages.market.targetRoomLabel')}<input
                 type="text"
                 bind:value={targetRoom}
                 list="dlg-my-rooms"
-                placeholder="Room"
-                title="Enter target room to calculate range and enable quick Buy/Sell"
-                aria-label="Target room"
+                placeholder={t('pages.market.targetRoomPlaceholder')}
+                title={t('pages.market.targetRoomTitle')}
+                aria-label={t('pages.market.targetRoomAria')}
               />
               <datalist id="dlg-my-rooms">
                 {#each availableMyRooms as rm (rm)}
@@ -1512,36 +1525,36 @@
         </header>
 
         {#if ordersLoading && sellOrders.length === 0}
-          <div class="dlg-no-data">Loading…</div>
+          <div class="dlg-no-data">{t('pages.loading')}</div>
         {:else if sortedSellOrders.length === 0}
-          <div class="dlg-no-data">No data</div>
+          <div class="dlg-no-data">{t('pages.market.noData')}</div>
         {:else}
-          <div class="om-table" role="table" aria-label="Selling orders">
+          <div class="om-table" role="table" aria-label={t('pages.market.sellingOrdersAria')}>
             <div class="om-header-row" role="row">
               <button type="button" class="om-hcell _id" onclick={() => toggleSort('sell', '_id')}>
-                Order ID
+                {t('pages.market.colOrderId')}
                 {#if sellSort.col === '_id'}<span class="om-arrow">{sellSort.dir === 'asc' ? '↑' : '↓'}</span>{/if}
               </button>
               <button type="button" class="om-hcell _number" onclick={() => toggleSort('sell', 'price')}>
                 {#if sellSort.col === 'price'}<span class="om-arrow">{sellSort.dir === 'asc' ? '↑' : '↓'}</span>{/if}
-                Price
+                {t('pages.market.colPrice')}
               </button>
               <button type="button" class="om-hcell _number" onclick={() => toggleSort('sell', 'amount')}>
                 {#if sellSort.col === 'amount'}<span class="om-arrow">{sellSort.dir === 'asc' ? '↑' : '↓'}</span>{/if}
-                Available
+                {t('pages.market.colAvailable')}
               </button>
               <button type="button" class="om-hcell _number" onclick={() => toggleSort('sell', 'remainingAmount')}>
                 {#if sellSort.col === 'remainingAmount'}<span class="om-arrow">{sellSort.dir === 'asc' ? '↑' : '↓'}</span>{/if}
-                Remaining
+                {t('pages.market.colRemaining')}
               </button>
               {#if !isIntershardResource}
                 <button type="button" class="om-hcell _room" onclick={() => toggleSort('sell', 'roomName')}>
-                  Room
+                  {t('pages.market.colRoom')}
                   {#if sellSort.col === 'roomName'}<span class="om-arrow">{sellSort.dir === 'asc' ? '↑' : '↓'}</span>{/if}
                 </button>
                 <button type="button" class="om-hcell _number _range" onclick={() => toggleSort('sell', 'range')}>
                   {#if sellSort.col === 'range'}<span class="om-arrow">{sellSort.dir === 'asc' ? '↑' : '↓'}</span>{/if}
-                  Range
+                  {t('pages.market.colRange')}
                 </button>
               {/if}
               <div class="om-hcell _number _act"></div>
@@ -1551,7 +1564,7 @@
               {@const rng = !isIntershardResource ? calcRoomRange(o.roomName, targetRoom) : null}
               <div class="om-row" role="row">
                 <div class="om-cell _id" role="cell">
-                  <button type="button" class="om-id-btn" title="Copy order ID {o._id}" onclick={() => copyId(o._id)}>
+                  <button type="button" class="om-id-btn" title={t('pages.market.copyOrderId', { id: o._id })} onclick={() => copyId(o._id)}>
                     {o._id}
                   </button>
                 </div>
@@ -1582,10 +1595,10 @@
                     type="button"
                     class="deal-btn buy"
                     disabled={(o.amount || 0) <= 0 || !canQuickDeal}
-                    title={!canQuickDeal ? 'Enter Target room above to calculate range first' : 'Quick buy from this order'}
+                    title={!canQuickDeal ? t('pages.market.needTargetRoomTip') : t('pages.market.quickBuyTip')}
                     onclick={() => openDealModal(o)}
                   >
-                    Buy
+                    {t('pages.market.buy')}
                   </button>
                 </div>
               </div>
@@ -1596,41 +1609,46 @@
         <!-- Section 2: Buying -->
         <header class="dlg-sec-head">
           <div>
-            Buying <span>{buyOrders.length} order{buyOrders.length > 1 ? 's' : ''}</span>
+            {t('pages.market.buyingCap')}
+            <span>
+              {buyOrders.length === 1
+                ? t('pages.market.orderOne', { count: 1 })
+                : t('pages.market.orderMany', { count: buyOrders.length })}
+            </span>
           </div>
         </header>
 
         {#if ordersLoading && buyOrders.length === 0}
-          <div class="dlg-no-data">Loading…</div>
+          <div class="dlg-no-data">{t('pages.loading')}</div>
         {:else if sortedBuyOrders.length === 0}
-          <div class="dlg-no-data">No data</div>
+          <div class="dlg-no-data">{t('pages.market.noData')}</div>
         {:else}
-          <div class="om-table" role="table" aria-label="Buying orders">
+          <div class="om-table" role="table" aria-label={t('pages.market.buyingOrdersAria')}>
             <div class="om-header-row" role="row">
               <button type="button" class="om-hcell _id" onclick={() => toggleSort('buy', '_id')}>
-                Order ID
+                {t('pages.market.colOrderId')}
                 {#if buySort.col === '_id'}<span class="om-arrow">{buySort.dir === 'asc' ? '↑' : '↓'}</span>{/if}
               </button>
               <button type="button" class="om-hcell _number" onclick={() => toggleSort('buy', 'price')}>
                 {#if buySort.col === 'price'}<span class="om-arrow">{buySort.dir === 'asc' ? '↑' : '↓'}</span>{/if}
-                Price
+                {t('pages.market.colPrice')}
               </button>
               <button type="button" class="om-hcell _number" onclick={() => toggleSort('buy', 'amount')}>
                 {#if buySort.col === 'amount'}<span class="om-arrow">{buySort.dir === 'asc' ? '↑' : '↓'}</span>{/if}
-                Available
+                {t('pages.market.colAvailable')}
               </button>
               <button type="button" class="om-hcell _number" onclick={() => toggleSort('buy', 'remainingAmount')}>
                 {#if buySort.col === 'remainingAmount'}<span class="om-arrow">{buySort.dir === 'asc' ? '↑' : '↓'}</span>{/if}
-                Remaining
+                {t('pages.market.colRemaining')}
               </button>
               {#if !isIntershardResource}
                 <button type="button" class="om-hcell _room" onclick={() => toggleSort('buy', 'roomName')}>
-                  Room
+                  {t('pages.market.colRoom')}
                   {#if buySort.col === 'roomName'}<span class="om-arrow">{buySort.dir === 'asc' ? '↑' : '↓'}</span>{/if}
                 </button>
                 <button type="button" class="om-hcell _number _range" onclick={() => toggleSort('buy', 'range')}>
                   {#if buySort.col === 'range'}<span class="om-arrow">{buySort.dir === 'asc' ? '↑' : '↓'}</span>{/if}
-                  Range
+                  {t('pages.market.colRange')}
                 </button>
               {/if}
               <div class="om-hcell _number _act"></div>
@@ -1640,7 +1658,7 @@
               {@const rng = !isIntershardResource ? calcRoomRange(o.roomName, targetRoom) : null}
               <div class="om-row" role="row">
                 <div class="om-cell _id" role="cell">
-                  <button type="button" class="om-id-btn" title="Copy order ID {o._id}" onclick={() => copyId(o._id)}>
+                  <button type="button" class="om-id-btn" title={t('pages.market.copyOrderId', { id: o._id })} onclick={() => copyId(o._id)}>
                     {o._id}
                   </button>
                 </div>
@@ -1671,10 +1689,10 @@
                     type="button"
                     class="deal-btn sell"
                     disabled={(o.amount || 0) <= 0 || !canQuickDeal}
-                    title={!canQuickDeal ? 'Enter Target room above to calculate range first' : 'Quick sell to this order'}
+                    title={!canQuickDeal ? t('pages.market.needTargetRoomTip') : t('pages.market.quickSellTip')}
                     onclick={() => openDealModal(o)}
                   >
-                    Sell
+                    {t('pages.market.sell')}
                   </button>
                 </div>
               </div>
@@ -1684,20 +1702,20 @@
 
         <!-- Section 3: Price history -->
         <header class="dlg-sec-head">
-          <div>Price history</div>
+          <div>{t('pages.market.priceHistory')}</div>
         </header>
 
         {#if ordersLoading && stats.length === 0}
-          <div class="dlg-no-data">Loading…</div>
+          <div class="dlg-no-data">{t('pages.loading')}</div>
         {:else if stats.length === 0}
-          <div class="dlg-no-data">No data</div>
+          <div class="dlg-no-data">{t('pages.market.noData')}</div>
         {:else}
-          <div class="om-table" role="table" aria-label="Price history">
+          <div class="om-table" role="table" aria-label={t('pages.market.priceHistory')}>
             <div class="om-header-row" role="row">
-              <div class="om-hcell">Date</div>
-              <div class="om-hcell _number">Transactions</div>
-              <div class="om-hcell _number">Total volume</div>
-              <div class="om-hcell _number">Price (avg ± stddev)</div>
+              <div class="om-hcell">{t('pages.market.colDate')}</div>
+              <div class="om-hcell _number">{t('pages.market.colTransactions')}</div>
+              <div class="om-hcell _number">{t('pages.market.colVolume')}</div>
+              <div class="om-hcell _number">{t('pages.market.colPriceAvg')}</div>
             </div>
             {#each stats as row (row.date)}
               <div class="om-row" role="row">
@@ -1725,7 +1743,7 @@
       class="mkt-modal-wrap"
       role="dialog"
       aria-modal="true"
-      aria-label="Quick market deal"
+      aria-label={t('pages.market.quickDealAria')}
       tabindex="-1"
       onclick={(e) => e.stopPropagation()}
       onkeydown={(e) => e.stopPropagation()}
@@ -1735,7 +1753,7 @@
         <div class="mm-title-row">
           <ResourceBadge resource={dealOrder.resourceType} />
           <h3 class:sell-h={isBuying} class:buy-h={!isBuying}>
-            {isBuying ? 'Quick Buy' : 'Quick Sell'} · {RESOURCE_LABELS[dealOrder.resourceType] || dealOrder.resourceType}
+            {isBuying ? t('pages.market.quickBuy') : t('pages.market.quickSell')} · {RESOURCE_LABELS[dealOrder.resourceType] || dealOrder.resourceType}
           </h3>
         </div>
         <button type="button" class="mm-close" onclick={() => (dealOrder = null)}>×</button>
@@ -1743,28 +1761,28 @@
 
       <div class="mm-meta-strip" class:cols-4={!dealIsIntershard}>
         <div>
-          <span class="k">Unit Price</span>
+          <span class="k">{t('pages.market.unitPrice')}</span>
           <span class="v mono">{fmtPrice(dealOrder.price)} cr</span>
         </div>
         <div>
-          <span class="k">Available</span>
+          <span class="k">{t('pages.market.colAvailable')}</span>
           <span class="v mono">{fmtNum(dealMaxAmount)}</span>
         </div>
         <div>
-          <span class="k">Order Room</span>
-          <span class="v">{dealOrder.roomName || 'Intershard'}</span>
+          <span class="k">{t('pages.market.orderRoom')}</span>
+          <span class="v">{dealOrder.roomName || t('pages.market.intershard')}</span>
         </div>
         {#if !dealIsIntershard}
           <div>
-            <span class="k">Target Room</span>
-            <span class="v">{dealRoom}{dealDistance !== null ? ` (dist ${dealDistance})` : ''}</span>
+            <span class="k">{t('pages.market.targetRoom')}</span>
+            <span class="v">{dealRoom}{dealDistance !== null ? ` ${t('pages.market.distShort', { dist: dealDistance })}` : ''}</span>
           </div>
         {/if}
       </div>
 
       <div class="mm-field">
         <div class="mm-label-row">
-          <label for="deal-amt">Amount</label>
+          <label for="deal-amt">{t('pages.market.amount')}</label>
           <div class="pct-btns">
             {#each [0.1, 0.25, 0.5, 1] as pct}
               <button
@@ -1772,7 +1790,7 @@
                 class="pct-btn"
                 onclick={() => (dealAmount = Math.max(1, Math.floor(dealMaxAmount * pct)))}
               >
-                {pct === 1 ? 'Max' : `${Math.round(pct * 100)}%`}
+                {pct === 1 ? t('pages.market.max') : `${Math.round(pct * 100)}%`}
               </button>
             {/each}
           </div>
@@ -1790,23 +1808,23 @@
 
       <div class="mm-summary">
         <div class="sum-row">
-          <span>Total Credits</span>
+          <span>{t('pages.market.totalCredits')}</span>
           <b class="amber mono" class:neg={insufficientCr}>{fmtCredits(dealTotalCredits)} cr</b>
         </div>
         {#if dealEnergyCost !== null}
           <div class="sum-row">
-            <span>Transfer Energy Cost {dealDistance !== null ? `(dist ${dealDistance})` : ''}</span>
-            <b class="mono">{fmtNum(dealEnergyCost)} energy</b>
+            <span>{t('pages.market.transferEnergyCost')}{dealDistance !== null ? ` ${t('pages.market.distShort', { dist: dealDistance })}` : ''}</span>
+            <b class="mono">{t('pages.market.energyUnit', { amount: fmtNum(dealEnergyCost) })}</b>
           </div>
         {/if}
         {#if insufficientCr}
-          <div class="sum-warn">Exceeds your current balance ({fmtCredits(session.user?.money ?? 0)} cr).</div>
+          <div class="sum-warn">{t('pages.market.exceedsBalance', { balance: fmtCredits(session.user?.money ?? 0) })}</div>
         {/if}
       </div>
 
       <div class="mm-cmd-box">
         <code>{dealCommand}</code>
-        <button type="button" class="copy-cmd-btn" onclick={() => copyCmd(dealCommand)}>Copy</button>
+        <button type="button" class="copy-cmd-btn" onclick={() => copyCmd(dealCommand)}>{t('pages.copy')}</button>
       </div>
 
       {#if dealError}
@@ -1815,7 +1833,7 @@
 
       <div class="mm-actions">
         <button type="button" class="mm-btn ghost" disabled={dealSubmitting} onclick={() => (dealOrder = null)}>
-          Cancel
+          {t('pages.cancel')}
         </button>
         <button
           type="submit"
@@ -1824,7 +1842,7 @@
           class:sell-solid={!isBuying}
           disabled={dealSubmitting}
         >
-          {dealSubmitting ? 'Submitting…' : isBuying ? 'Confirm Buy' : 'Confirm Sell'}
+          {dealSubmitting ? t('pages.market.submitting') : isBuying ? t('pages.market.confirmBuy') : t('pages.market.confirmSell')}
         </button>
       </div>
       </form>
@@ -1839,7 +1857,7 @@
       class="mkt-modal-wrap"
       role="dialog"
       aria-modal="true"
-      aria-label="Create market order"
+      aria-label={t('pages.market.createOrderAria')}
       tabindex="-1"
       onclick={(e) => e.stopPropagation()}
       onkeydown={(e) => e.stopPropagation()}
@@ -1848,34 +1866,34 @@
       <div class="mm-head">
         <div class="mm-title-row">
           <ResourceBadge resource={selectedResource} />
-          <h3>Place Order · {RESOURCE_LABELS[selectedResource] || selectedResource}</h3>
+          <h3>{t('pages.market.placeOrderTitle')} · {RESOURCE_LABELS[selectedResource] || selectedResource}</h3>
         </div>
         <button type="button" class="mm-close" onclick={() => (createOrderOpen = false)}>×</button>
       </div>
 
       <div class="mm-type-seg">
         <button type="button" class:active-buy={createOrderType === 'buy'} onclick={() => (createOrderType = 'buy')}>
-          Buy Order
+          {t('pages.market.buyOrder')}
         </button>
         <button type="button" class:active-sell={createOrderType === 'sell'} onclick={() => (createOrderType = 'sell')}>
-          Sell Order
+          {t('pages.market.sellOrder')}
         </button>
       </div>
 
       <div class="mm-row-2">
         <div class="mm-field">
-          <label for="co-price">Price (credits)</label>
+          <label for="co-price">{t('pages.market.priceCredits')}</label>
           <input id="co-price" type="number" step="0.001" min="0.001" bind:value={createOrderPrice} disabled={createOrderBusy} />
         </div>
         <div class="mm-field">
-          <label for="co-amt">Total Amount</label>
+          <label for="co-amt">{t('pages.market.totalAmount')}</label>
           <input id="co-amt" type="number" step="1" min="1" bind:value={createOrderAmount} disabled={createOrderBusy} />
         </div>
       </div>
 
       {#if !isIntershardResource}
         <div class="mm-field">
-          <label for="co-room">Terminal Room</label>
+          <label for="co-room">{t('pages.market.terminalRoom')}</label>
           {#if availableMyRooms.length > 0}
             <select id="co-room" bind:value={createOrderRoom} disabled={createOrderBusy}>
               {#each availableMyRooms as rm (rm)}
@@ -1883,25 +1901,25 @@
               {/each}
             </select>
           {:else}
-            <input id="co-room" type="text" placeholder="e.g. W1N1" bind:value={createOrderRoom} disabled={createOrderBusy} />
+            <input id="co-room" type="text" placeholder={t('pages.market.roomExample')} bind:value={createOrderRoom} disabled={createOrderBusy} />
           {/if}
         </div>
       {/if}
 
       <div class="mm-summary">
         <div class="sum-row">
-          <span>Order Value</span>
+          <span>{t('pages.market.orderValue')}</span>
           <b class="amber mono">{fmtCredits((Number(createOrderPrice) || 0) * (Number(createOrderAmount) || 0))} cr</b>
         </div>
         <div class="sum-row">
-          <span>5% Market Fee</span>
+          <span>{t('pages.market.marketFee5')}</span>
           <b class="mono">{fmtCredits((Number(createOrderPrice) || 0) * (Number(createOrderAmount) || 0) * 0.05)} cr</b>
         </div>
       </div>
 
       <div class="mm-cmd-box">
         <code>{createOrderCommand}</code>
-        <button type="button" class="copy-cmd-btn" onclick={() => copyCmd(createOrderCommand)}>Copy</button>
+        <button type="button" class="copy-cmd-btn" onclick={() => copyCmd(createOrderCommand)}>{t('pages.copy')}</button>
       </div>
 
       {#if createOrderErr}
@@ -1910,10 +1928,10 @@
 
       <div class="mm-actions">
         <button type="button" class="mm-btn ghost" disabled={createOrderBusy} onclick={() => (createOrderOpen = false)}>
-          Cancel
+          {t('pages.cancel')}
         </button>
         <button type="submit" class="mm-btn sell-solid" disabled={createOrderBusy}>
-          {createOrderBusy ? 'Creating…' : 'Create Order'}
+          {createOrderBusy ? t('pages.market.creating') : t('pages.market.createOrder')}
         </button>
       </div>
       </form>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { session } from '../../lib/state/session.svelte';
   import { ui } from '../../lib/state/ui.svelte';
   import { roomToXY, xyToRoom } from '../../lib/game/rooms';
@@ -28,11 +29,20 @@
   function jump(name: string) {
     ui.world?.goToRoom(name, { roomPx: Math.min(ui.world.camera.width, ui.world.camera.height) * 0.9 });
   }
+
+  function statusLabel(status: string): string {
+    if (status === 'live') return t('aside.liveRooms.status.live');
+    if (status === 'loading') return t('aside.liveRooms.status.loading');
+    if (status === 'throttled') return t('aside.liveRooms.status.throttled');
+    if (status === 'empty') return t('aside.liveRooms.status.empty');
+    if (status === 'error') return t('aside.liveRooms.status.error');
+    return status;
+  }
 </script>
 
 <AsideBlock
   id="worldMap"
-  title="World Map"
+  title={t('aside.liveRooms.title')}
   badge="{liveCount}/{session.settings.maxDetailRooms}"
   defaultOpen={false}
 >
@@ -42,7 +52,7 @@
         type="button"
         class="mm-cell {n.status}"
         class:center={n.isCenter}
-        title="{n.name}{n.status ? ` (${n.status})` : ''}"
+        title="{n.name}{n.status ? ` (${statusLabel(n.status)})` : ''}"
         onclick={() => jump(n.name)}
       >
         <span>{n.name}</span>
@@ -50,8 +60,8 @@
     {/each}
   </div>
   {#if throttledCount > 0}
-    <div class="throttle-note" title="Server rejected extra room subscriptions beyond its per-user limit">
-      {throttledCount} throttled by server limit
+    <div class="throttle-note" title={t('aside.liveRooms.throttledTip')}>
+      {t('aside.liveRooms.throttledCount', { count: throttledCount })}
     </div>
   {/if}
 </AsideBlock>

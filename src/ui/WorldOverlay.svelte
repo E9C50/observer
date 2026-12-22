@@ -7,6 +7,7 @@
   import { RoomHistory } from '../lib/world/RoomHistory';
   import { openExternalUrl } from '../lib/api/http';
   import { planner } from '../lib/planner/strategies.svelte';
+  import { t } from '../lib/i18n/index.svelte';
   import { cancelMoveFlag } from './actions';
 
   // Floating official world-map search & shard selector
@@ -31,7 +32,7 @@
         const rooms: string[] = session.shard ? r?.shards?.[session.shard] || [] : r?.rooms || Object.values(r?.shards || {}).flat();
         if (rooms.length) {
           ui.world?.goToRoom(rooms[0], { roomPx: 650 });
-          ui.showToast(`${u.user.username}: ${rooms.length} room(s)`);
+          ui.showToast(t('world.search.userRooms', { username: u.user.username, count: rooms.length }));
           search = '';
           return;
         }
@@ -62,7 +63,10 @@
   let historyPlaying = $state(false);
   let historyLoading = $state(false);
   let historySpeed = $state(1);
-  let historyError = $state('');
+  let historyErrorTarget = $state<{ room: string; tick: number } | null>(null);
+  let historyError = $derived(
+    historyErrorTarget ? t('world.history.noData', { room: historyErrorTarget.room, tick: historyErrorTarget.tick }) : '',
+  );
   let historyLoader: RoomHistory | null = null;
   let historyTimer: any = null;
   let historyScrubTimer: any = null;
@@ -103,12 +107,12 @@
     const room = ui.selectedRoom || ui.cameraRoom;
     const d = ui.world?.details.get(room);
     if (!room || !d) {
-      ui.showToast('Zoom into a room first to replay history', 'error');
+      ui.showToast(t('world.history.zoomFirst'), 'error');
       return;
     }
     const nowTick = session.gameTime || d.state.gameTime;
     if (!nowTick) {
-      ui.showToast('Waiting for game time…', 'error');
+      ui.showToast(t('world.history.waitingGameTime'), 'error');
       return;
     }
     historyRoom = room;
@@ -126,25 +130,25 @@
     historyTick = Math.max(historyMin, historyLoader.chunkBase(historyMax));
     historyTimestamp = null;
     historyOpen = true;
-    historyError = '';
+    historyErrorTarget = null;
     void seekHistory(historyTick);
   }
 
-  async function seekHistory(t: number, animate = false) {
+  async function seekHistory(tickNum: number, animate = false) {
     if (!historyLoader) return;
     clearTimeout(historyScrubTimer);
-    const target = Math.max(historyMin, Math.min(historyMax, Math.floor(t)));
+    const target = Math.max(historyMin, Math.min(historyMax, Math.floor(tickNum)));
     historyTick = target;
     const seq = ++historySeekSeq;
     historyLoading = true;
-    historyError = '';
+    historyErrorTarget = null;
     const d = ui.world?.details.get(historyRoom);
     const snap = await historyLoader.getSnapshotAt(target, d?.state.users || {});
     if (!historyOpen || seq !== historySeekSeq) return;
     historyLoading = false;
     if (!snap) {
       historyTimestamp = null;
-      historyError = `暂无 ${historyRoom} @ Tick ${target} 的历史记录`;
+      historyErrorTarget = { room: historyRoom, tick: target };
       historyPlaying = false;
       clearInterval(historyTimer);
       return;
@@ -161,20 +165,20 @@
     }
   }
 
-  function onHistoryScrubInput(t: number) {
-    const target = Math.max(historyMin, Math.min(historyMax, Math.floor(t)));
+  function onHistoryScrubInput(tickNum: number) {
+    const target = Math.max(historyMin, Math.min(historyMax, Math.floor(tickNum)));
     historyTick = target;
     historyTimestamp = null;
-    historyError = '';
+    historyErrorTarget = null;
     clearTimeout(historyScrubTimer);
     historyScrubTimer = setTimeout(() => {
       void seekHistory(historyTick, false);
     }, 120);
   }
 
-  function onHistoryScrubCommit(t: number) {
+  function onHistoryScrubCommit(tickNum: number) {
     clearTimeout(historyScrubTimer);
-    void seekHistory(t, false);
+    void seekHistory(tickNum, false);
   }
 
   function stepHistory(delta: number) {
@@ -225,7 +229,7 @@
     historyOpen = false;
     historyLoader = null;
     historyTimestamp = null;
-    historyError = '';
+    historyErrorTarget = null;
   }
 
   onDestroy(() => {
@@ -254,44 +258,56 @@
     return rm > 0 ? `${h}h${rm}m` : `${h}h`;
   }
 
-  function formatDurationZh(sec: number): string {
-    if (sec <= 0) return '即将重置';
-    if (sec < 60) return `${sec} 秒`;
+  function formatDurationLocalized(sec: number): string {
+    if (sec < 60) return t('world.duration.sec', { s: sec });
     const m = Math.floor(sec / 60);
     const s = sec % 60;
-    if (m < 60) return s > 0 ? `${m} 分 ${s} 秒` : `${m} 分钟`;
+    if (m < 60) return s > 0 ? t('world.duration.minSec', { m, s }) : t('world.duration.min', { m });
     const h = Math.floor(m / 60);
     const rm = m % 60;
-    return rm > 0 ? `${h} 小时 ${rm} 分` : `${h} 小时`;
+    return rm > 0 ? t('world.duration.hourMin', { h, m: rm }) : t('world.duration.hour', { h });
+  }
+
+  function mineralDensityLabel(density: number): string {
+    if (density === 1) return t('world.mineral.low');
+    if (density === 2) return t('world.mineral.moderate');
+    if (density === 3) return t('world.mineral.high');
+    if (density === 4) return t('world.mineral.ultra');
+    return '';
   }
 
   let tickPillTitle = $derived.by(() => {
     const parts: string[] = [];
-    if (session.tickRate) parts.push(`每 tick 耗时: ${session.tickRate.toFixed(2)}s`);
+    if (session.tickRate) parts.push(t('world.status.tickDuration', { sec: session.tickRate.toFixed(2) }));
     if (session.wsUpdateInterval) {
       const tpp = Math.round(session.wsTicksPerPush * 10) / 10;
-      parts.push(`WS 推送间隔: ${session.wsUpdateInterval.toFixed(2)}s${tpp > 1.2 ? ` (约每 ${Math.round(tpp)}t 推送一次)` : ''}`);
+      parts.push(
+        tpp > 1.2
+          ? t('world.status.wsIntervalBatch', { sec: session.wsUpdateInterval.toFixed(2), ticks: Math.round(tpp) })
+          : t('world.status.wsInterval', { sec: session.wsUpdateInterval.toFixed(2) }),
+      );
     }
     if (session.socketUpdateThrottleMs) {
-      parts.push(`服务端 socketUpdateThrottle: ${session.socketUpdateThrottleMs}ms`);
+      parts.push(t('world.status.throttle', { ms: session.socketUpdateThrottleMs }));
     }
-    return parts.join(' · ') || 'Game tick & tick rate';
+    return parts.join(' · ') || t('world.status.tickTitleFallback');
   });
 
   let rateLimitTooltip = $derived.by(() => {
     const list = session.activeRateLimits;
     if (!list.length) return '';
     const now = session.rateLimitNow;
-    const lines = [
-      session.rateLimitUnlockUrl()
-        ? '官方 API 已触发限流 — 点击前往官方页面临时解除限流（2 小时有效）'
-        : 'API 已触发限流',
-    ];
+    const lines = [session.rateLimitUnlockUrl() ? t('world.rateLimit.tooltipUnlock') : t('world.rateLimit.tooltip')];
     for (const b of list.slice(0, 5)) {
       const rem = b.remaining ?? 0;
       const lim = b.limit ?? '?';
       const wait = b.resetAt !== null ? Math.max(0, Math.ceil((b.resetAt - now) / 1000)) : null;
-      const suffix = wait !== null ? `，约 ${formatDurationZh(wait)}后重置` : '';
+      const suffix =
+        wait !== null
+          ? wait <= 0
+            ? t('world.rateLimit.resetsSoon')
+            : t('world.rateLimit.resetsIn', { duration: formatDurationLocalized(wait) })
+          : '';
       lines.push(`• ${b.endpoint}: ${rem}/${lim}${b.status429 ? ' [429]' : ''}${suffix}`);
     }
     return lines.join('\n');
@@ -303,14 +319,21 @@
       session.markRateLimitUnlockOpened();
       const ok = await openExternalUrl(url);
       if (ok) {
-        ui.showToast('已打开官方临时解除限流页面，验证完成后 2 小时内无限流');
+        ui.showToast(t('world.rateLimit.openedUnlock'));
       } else {
-        ui.showToast(`请手动在浏览器打开：${url}`, 'error');
+        ui.showToast(t('world.rateLimit.openManual', { url }), 'error');
       }
       return;
     }
     const sec = session.rateLimitResetInSec;
-    ui.showToast(sec !== null ? `API 限流中，约 ${formatDurationZh(sec)}后重置` : 'API 限流中，请稍后重试', 'error');
+    ui.showToast(
+      sec !== null
+        ? sec <= 0
+          ? t('world.rateLimit.toastSoon')
+          : t('world.rateLimit.toastWait', { duration: formatDurationLocalized(sec) })
+        : t('world.rateLimit.toastGeneric'),
+      'error',
+    );
   }
 
   $effect(() => {
@@ -321,7 +344,7 @@
       clearTimeout(checkTimer);
       checkTimer = setTimeout(async () => {
         const cleared = await session.checkRateLimitRecovered();
-        if (cleared) ui.showToast('API 限流已解除');
+        if (cleared) ui.showToast(t('world.rateLimit.recovered'));
       }, 700);
     };
     window.addEventListener('focus', onFocus);
@@ -447,7 +470,7 @@
 <div class="map-search-bar">
   {#if session.shards.length > 1}
     <div class="shard-wrap" role="presentation" onclick={(e) => e.stopPropagation()}>
-      <button type="button" class="shard-btn" onclick={() => (shardOpen = !shardOpen)} title="Switch shard">
+      <button type="button" class="shard-btn" onclick={() => (shardOpen = !shardOpen)} title={t('world.shard.switch')}>
         <span class="shard-num">{session.shard?.replace('shard', '') ?? '0'}</span>
       </button>
       {#if shardOpen}
@@ -455,7 +478,9 @@
           {#each session.shards as s}
             <button type="button" class:active={s.name === session.shard} onclick={() => pickShard(s.name)}>
               <b>{s.name}</b>
-              <span>{s.rooms ?? ''} rooms · {s.users ?? ''} users · {s.tick ? (s.tick / 1000).toFixed(2) + 's' : ''}</span>
+              <span>
+                {t('world.shard.meta', { rooms: s.rooms ?? '', users: s.users ?? '' })}{s.tick ? ` · ${(s.tick / 1000).toFixed(2)}s` : ''}
+              </span>
             </button>
           {/each}
         </div>
@@ -464,7 +489,7 @@
     <span class="slash">/</span>
   {/if}
   <form class="search-form" class:shake={searchErr} onsubmit={doSearch}>
-    <input placeholder="Search by room or player name..." bind:value={search} />
+    <input placeholder={t('world.search.placeholder')} bind:value={search} />
   </form>
 </div>
 
@@ -474,39 +499,39 @@
     type="button"
     class="tool"
     class:selected={ui.mode === 'view'}
-    title="View / Pan"
+    title={t('world.tool.view')}
     onclick={() => setMode('view')}
   >
-    <img src="/icons/eye.svg" alt="View / Pan" />
+    <img src="/icons/eye.svg" alt={t('world.tool.view')} />
   </button>
   {#if session.worldStatus === 'empty' || session.worldStatus === 'lost'}
     <button
       type="button"
       class="tool spawn"
       class:selected={ui.mode === 'spawn'}
-      title="Place spawn"
+      title={t('world.tool.spawn')}
       onclick={() => setMode('spawn')}
     >
-      <img src="/icons/cube.svg" alt="Place spawn" />
+      <img src="/icons/cube.svg" alt={t('world.tool.spawn')} />
     </button>
   {:else}
     <button
       type="button"
       class="tool"
       class:selected={ui.mode === 'flag'}
-      title="Create Flag"
+      title={t('world.tool.flag')}
       onclick={() => setMode('flag')}
     >
-      <img src="/icons/flag.svg" alt="Create Flag" />
+      <img src="/icons/flag.svg" alt={t('world.tool.flag')} />
     </button>
     <button
       type="button"
       class="tool"
       class:selected={ui.mode === 'construct'}
-      title="Construct"
+      title={t('world.tool.construct')}
       onclick={() => setMode('construct')}
     >
-      <img src="/icons/cube.svg" alt="Construct" />
+      <img src="/icons/cube.svg" alt={t('world.tool.construct')} />
     </button>
   {/if}
 </div>
@@ -514,21 +539,23 @@
 <!-- Official top-right world-map display pill + display options gear (always inside map viewport) -->
 <div class="map-display-bar">
   <label class="disp-item">
-    <span class="disp-lbl">Display:</span>
+    <span class="disp-lbl">{t('world.display.label')}</span>
     <select value={session.settings.mapOverlay} onchange={(e) => setMapOverlay((e.currentTarget as HTMLSelectElement).value as any)}>
-      <option value="owner">Owner control level</option>
-      <option value="minerals">Minerals</option>
-      <option value="none">None</option>
+      <option value="owner">{t('world.display.owner')}</option>
+      <option value="minerals">{t('world.display.minerals')}</option>
+      <option value="none">{t('world.display.none')}</option>
     </select>
   </label>
-  <label class="disp-item" title="Maximum rooms rendered in full detail simultaneously (up to 5×5 = 25)">
-    <span class="disp-lbl">Detail:</span>
+  <label class="disp-item" title={t('world.detail.title')}>
+    <span class="disp-lbl">{t('world.detail.label')}</span>
     <select value={session.settings.maxDetailRooms} onchange={(e) => setMaxDetail(Number((e.currentTarget as HTMLSelectElement).value))}>
       {#each [1, 4, 9, 16, 25] as n}
-        <option value={n}>≤{n}{n === 4 ? ' (2×2)' : n === 9 ? ' (3×3)' : n === 16 ? ' (4×4)' : n === 25 ? ' (5×5)' : ' room'}</option>
+        <option value={n}>
+          {n === 1 ? t('world.detail.oneRoom') : `≤${n}${n === 4 ? ' (2×2)' : n === 9 ? ' (3×3)' : n === 16 ? ' (4×4)' : ' (5×5)'}`}
+        </option>
       {/each}
       {#if ![1, 4, 9, 16, 25].includes(session.settings.maxDetailRooms)}
-        <option value={session.settings.maxDetailRooms}>≤{session.settings.maxDetailRooms} (custom)</option>
+        <option value={session.settings.maxDetailRooms}>{t('world.detail.custom', { n: session.settings.maxDetailRooms })}</option>
       {/if}
     </select>
   </label>
@@ -538,78 +565,78 @@
   <button
     type="button"
     class="map-gear-btn"
-    title="Display options"
-    aria-label="Display options"
+    title={t('world.displayOptions')}
+    aria-label={t('world.displayOptions')}
     onclick={() => (ui.displayOptionsOpen = true)}
   >
-    <img src="/icons/cog.svg" alt="Display options" />
+    <img src="/icons/cog.svg" alt={t('world.displayOptions')} />
   </button>
 </div>
 
 {#if ui.mode === 'flag'}
   <div class="tool-popup fade-in" class:below-planner={planner.previewEnabled}>
-    <div class="popup-title">Flag name</div>
+    <div class="popup-title">{t('world.flag.name')}</div>
     <div class="flag-name-row">
       <input
         type="text"
         class="flag-name-input"
         maxlength="60"
-        placeholder="Auto-generated if empty…"
+        placeholder={t('world.flag.namePlaceholder')}
         bind:value={ui.flagName}
       />
       <button
         type="button"
         class="flag-gen-btn"
         disabled={flagNameLoading}
-        title="Generate unique flag name"
+        title={t('world.flag.genNameTitle')}
         onclick={() => refreshFlagName(true)}
       >
         ↻
       </button>
     </div>
-    <div class="popup-title">Flag color</div>
+    <div class="popup-title">{t('world.flag.color')}</div>
     <div class="colors">
       {#each Object.entries(FLAG_COLORS) as [id, c]}
-        <button type="button" class="swatch" class:active={ui.flagColor === +id} style="background:{c}" aria-label="color {id}" onclick={() => (ui.flagColor = +id)}></button>
+        <button type="button" class="swatch" class:active={ui.flagColor === +id} style="background:{c}" aria-label={t('world.flag.colorAria', { id })} onclick={() => (ui.flagColor = +id)}></button>
       {/each}
     </div>
-    <div class="popup-title">Secondary color</div>
+    <div class="popup-title">{t('world.flag.secondaryColor')}</div>
     <div class="colors">
       {#each Object.entries(FLAG_COLORS) as [id, c]}
-        <button type="button" class="swatch" class:active={ui.flagSecondary === +id} style="background:{c}" aria-label="secondary {id}" onclick={() => (ui.flagSecondary = +id)}></button>
+        <button type="button" class="swatch" class:active={ui.flagSecondary === +id} style="background:{c}" aria-label={t('world.flag.secondaryColorAria', { id })} onclick={() => (ui.flagSecondary = +id)}></button>
       {/each}
     </div>
-    <div class="hint">Click a tile in a detailed room to place directly (Shift+Click for multiple)</div>
+    <div class="hint">{t('world.flag.hint')}</div>
   </div>
 {:else if ui.mode === 'moveFlag' && ui.movingFlag}
   <div class="tool-popup fade-in" class:below-planner={planner.previewEnabled}>
-    <div class="popup-title">Move flag: <span class="amber">{ui.movingFlag.name}</span></div>
-    <div class="hint">Click any tile (even in another room) to move this flag. Right-click or Esc to cancel.</div>
-    <button type="button" class="btn small block" style="margin-top:6px" onclick={cancelMoveFlag}>Cancel</button>
+    <div class="popup-title">{t('world.moveFlag.title')} <span class="amber">{ui.movingFlag.name}</span></div>
+    <div class="hint">{t('world.moveFlag.hint')}</div>
+    <button type="button" class="btn small block" style="margin-top:6px" onclick={cancelMoveFlag}>{t('common.cancel')}</button>
   </div>
 {:else if ui.mode === 'spawn'}
   <div class="tool-popup fade-in" class:below-planner={planner.previewEnabled}>
-    <div class="popup-title">Place your spawn</div>
-    <div class="hint">Zoom into a free room (green = novice area, blue = respawn area) and click a plain tile.</div>
+    <div class="popup-title">{t('world.spawn.title')}</div>
+    <div class="hint">{t('world.spawn.hint')}</div>
   </div>
 {/if}
 
 <!-- Official .left-controls (exact official icons: World, Overview, History + 30px gap + Zoom +/-) -->
 <div class="left-controls">
-  <button type="button" class="lbtn" title="World map" onclick={worldMap}>
-    <img src="/icons/ic_language_white_36px.svg" alt="World" />
+  <button type="button" class="lbtn" title={t('world.left.worldMap')} onclick={worldMap}>
+    <img src="/icons/ic_language_white_36px.svg" alt={t('menu.world')} />
   </button>
-  <button type="button" class="lbtn" title="Room overview" onclick={() => (ui.page = 'overview')}>
-    <img src="/icons/ic_event_note_white_36px.svg" alt="Overview" />
+  <button type="button" class="lbtn" title={t('world.left.roomOverview')} onclick={() => (ui.page = 'overview')}>
+    <img src="/icons/ic_event_note_white_36px.svg" alt={t('menu.overview')} />
   </button>
-  <button type="button" class="lbtn" class:active={historyOpen} title="Replay room history" onclick={toggleHistory}>
-    <img src="/icons/ic_videocam_white_36px.svg" alt="Replay history" />
+  <button type="button" class="lbtn" class:active={historyOpen} title={t('world.left.replayHistory')} onclick={toggleHistory}>
+    <img src="/icons/ic_videocam_white_36px.svg" alt={t('world.left.replayHistory')} />
   </button>
   <button
     type="button"
     class="lbtn planner-lbtn"
     class:active={planner.previewEnabled || planner.editorOpen}
-    title="房间自动布局预览 (Auto Layout Planner)"
+    title={t('world.left.autoLayout')}
     onclick={() => planner.togglePreview()}
   >
     <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true">
@@ -621,12 +648,12 @@
   </button>
 
   <div class="zoom-controls">
-    <button type="button" class="zbtn" title="Zoom in (+)" onclick={() => zoom(1.4)}>+</button>
-    <button type="button" class="zbtn" title="Zoom out (-)" onclick={() => zoom(1 / 1.4)}>−</button>
-    <button type="button" class="zbtn small" title="Fit single room" onclick={fitRoom}>1</button>
-    <button type="button" class="zbtn small" title="3×3 rooms (9 live)" onclick={() => overviewGrid(3)}>9</button>
-    <button type="button" class="zbtn small" title="4×4 rooms (16 live)" onclick={() => overviewGrid(4)}>16</button>
-    <button type="button" class="zbtn small" title="5×5 rooms (25 live)" onclick={() => overviewGrid(5)}>25</button>
+    <button type="button" class="zbtn" title={t('world.zoom.in')} onclick={() => zoom(1.4)}>+</button>
+    <button type="button" class="zbtn" title={t('world.zoom.out')} onclick={() => zoom(1 / 1.4)}>−</button>
+    <button type="button" class="zbtn small" title={t('world.zoom.fitOne')} onclick={fitRoom}>1</button>
+    <button type="button" class="zbtn small" title={t('world.zoom.grid', { dim: '3×3', count: 9 })} onclick={() => overviewGrid(3)}>9</button>
+    <button type="button" class="zbtn small" title={t('world.zoom.grid', { dim: '4×4', count: 16 })} onclick={() => overviewGrid(4)}>16</button>
+    <button type="button" class="zbtn small" title={t('world.zoom.grid', { dim: '5×5', count: 25 })} onclick={() => overviewGrid(5)}>25</button>
   </div>
 </div>
 
@@ -638,19 +665,19 @@
       {#if hoverStats.st.own?.level}<span class="rcl">{hoverStats.st.own.level}</span>{/if}
     </div>
     {#if hoverStats.own}
-      <div><span class="lbl">{hoverStats.st.own.level ? 'Owner' : 'Reservation'}:</span> {hoverStats.own.username}</div>
+      <div><span class="lbl">{hoverStats.st.own.level ? t('world.hover.owner') : t('world.hover.reservation')}:</span> {hoverStats.own.username}</div>
     {/if}
     {#if hoverStats.st.minerals0}
       {@const m = hoverStats.st.minerals0}
       <div>
-        <span class="lbl">Mineral:</span>
+        <span class="lbl">{t('world.hover.mineral')}:</span>
         <span class="mineral" style="color:{MINERAL_COLORS[m.type]?.text};background:{MINERAL_COLORS[m.type]?.fill}">{m.type}</span>
-        <span class="dens d{m.density}">{['', 'Low', 'Moderate', 'High', 'Ultra'][m.density] || ''}</span>
+        <span class="dens d{m.density}">{mineralDensityLabel(m.density)}</span>
       </div>
     {/if}
-    {#if hoverStats.st.safeMode}<div class="amber">Safe mode</div>{/if}
-    {#if hoverStats.st.novice && hoverStats.st.novice > Date.now()}<div style="color:var(--novice)">Novice area</div>{/if}
-    {#if hoverStats.st.respawnArea && hoverStats.st.respawnArea > Date.now()}<div style="color:var(--respawn)">Respawn area</div>{/if}
+    {#if hoverStats.st.safeMode}<div class="amber">{t('world.hover.safeMode')}</div>{/if}
+    {#if hoverStats.st.novice && hoverStats.st.novice > Date.now()}<div style="color:var(--novice)">{t('world.hover.noviceArea')}</div>{/if}
+    {#if hoverStats.st.respawnArea && hoverStats.st.respawnArea > Date.now()}<div style="color:var(--respawn)">{t('world.hover.respawnArea')}</div>{/if}
     {#if hoverStats.st.sign}
       <div class="sign">{hoverStats.st.sign.text}</div>
     {/if}
@@ -661,13 +688,13 @@
 {#if planner.previewEnabled}
   {@const pRes = planner.lastResult}
   <div class="planner-bar fade-in">
-    <span class="pb-badge" title="自动布局预览已开启">布局预览</span>
+    <span class="pb-badge" title={t('world.plannerBar.badgeTitle')}>{t('world.plannerBar.badge')}</span>
     <select
       class="pb-select"
       value={planner.activeId}
       onchange={(e) => planner.selectStrategy((e.currentTarget as HTMLSelectElement).value)}
-      aria-label="切换布局策略"
-      title="切换自动布局策略（立即在当前中心房间预览）"
+      aria-label={t('world.plannerBar.selectAria')}
+      title={t('world.plannerBar.selectTitle')}
     >
       {#each planner.strategies as st (st.id)}
         <option value={st.id}>{st.name}</option>
@@ -677,14 +704,14 @@
       class="pb-rcl"
       value={planner.rclFilter}
       onchange={(e) => planner.setRclFilter(Number((e.currentTarget as HTMLSelectElement).value))}
-      aria-label="RCL 等级上限"
-      title="筛选显示的 RCL 等级建筑"
+      aria-label={t('world.plannerBar.rclAria')}
+      title={t('world.plannerBar.rclTitle')}
     >
       {#each [1, 2, 3, 4, 5, 6, 7, 8] as lv}
         <option value={lv}>RCL {lv}</option>
       {/each}
     </select>
-    <label class="pb-alpha" title="调整预览透明度 ({Math.round(planner.opacity * 100)}%)">
+    <label class="pb-alpha" title={t('world.plannerBar.opacityTitle', { pct: Math.round(planner.opacity * 100) })}>
       <input
         type="range"
         min="0.2"
@@ -695,7 +722,7 @@
       />
     </label>
     {#if planner.running}
-      <span class="pb-stat">计算中…</span>
+      <span class="pb-stat">{t('world.plannerBar.computing')}</span>
     {:else if pRes?.error}
       <button
         type="button"
@@ -703,12 +730,12 @@
         title={pRes.error}
         onclick={() => (planner.editorOpen = true)}
       >
-        ✖ 策略报错
+        {t('world.plannerBar.error')}
       </button>
     {:else if pRes}
       <span
         class="pb-stat"
-        title="{pRes.roomName} · {pRes.buildings.length} 个建筑 · {pRes.durationMs.toFixed(1)}ms{pRes.wallConflicts ? ` · ⚠ ${pRes.wallConflicts} 墙冲突` : ''}"
+        title={`${t('world.plannerBar.statTitle', { room: pRes.roomName, count: pRes.buildings.length, ms: pRes.durationMs.toFixed(1) })}${pRes.wallConflicts ? t('world.plannerBar.wallConflictSuffix', { count: pRes.wallConflicts }) : ''}`}
       >
         {pRes.roomName} · {pRes.buildings.length}
         {#if pRes.wallConflicts > 0}
@@ -720,16 +747,16 @@
       type="button"
       class="pb-edit-btn"
       onclick={() => (planner.editorOpen = true)}
-      title="打开 JS 策略编辑器（新增 / 编辑 / 管理多套布局策略）"
+      title={t('world.plannerBar.editTitle')}
     >
-      ✎ 编辑策略
+      {t('world.plannerBar.editBtn')}
     </button>
     <button
       type="button"
       class="pb-close-btn"
       onclick={() => planner.setPreviewEnabled(false)}
-      title="关闭布局预览"
-      aria-label="Close layout preview"
+      title={t('world.plannerBar.closeTitle')}
+      aria-label={t('world.plannerBar.closeTitle')}
     >
       ✕
     </button>
@@ -747,7 +774,7 @@
     class:history-open={historyOpen}
     class:pulse={Boolean(primaryRl?.status429)}
     title={rateLimitTooltip}
-    aria-label="API 限流警告，点击前往官方页面临时解除限流"
+    aria-label={t('world.rateLimit.ariaLabel')}
     onclick={onRateLimitClick}
   >
     <svg class="rl-icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
@@ -756,13 +783,13 @@
         d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"
       />
     </svg>
-    <span class="rl-text">{primaryRl?.status429 ? 'API 限流' : 'API 配额耗尽'}</span>
+    <span class="rl-text">{primaryRl?.status429 ? t('world.rateLimit.limited') : t('world.rateLimit.exhausted')}</span>
     {#if resetSec !== null && resetSec > 0}
       <span class="rl-cd">{formatDurationCompact(resetSec)}</span>
     {/if}
     {#if hasUnlockUrl}
       <span class="rl-sep">·</span>
-      <span class="rl-action">解除限流</span>
+      <span class="rl-action">{t('world.rateLimit.unlock')}</span>
       <svg class="rl-ext" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
         <path
           fill="currentColor"
@@ -778,7 +805,9 @@
   {#if session.gameTime}
     <span class="tick-pill" title={tickPillTitle}>Tick {session.gameTime}{#if session.tickRate} · {session.tickRate.toFixed(2)}s{/if}</span>
   {/if}
-  <span class="perf" title={ui.maxMs ? `Worst frame in last 1s: ${ui.maxMs}ms` : ''}>{ui.fps} fps · {ui.metrics.objects} obj</span>
+  <span class="perf" title={ui.maxMs ? t('world.status.worstFrame', { ms: ui.maxMs }) : ''}>
+    {t('world.status.perf', { fps: ui.fps, objects: ui.metrics.objects })}
+  </span>
 </div>
 
 <!-- Bottom-docked 24h Room History Replay bar (anchored inside .viewport so it moves smoothly with Console drag) -->
@@ -791,8 +820,8 @@
         class="hist-play-btn"
         class:playing={historyPlaying}
         onclick={toggleHistoryPlay}
-        title={historyPlaying ? '暂停回放' : '开始播放'}
-        aria-label={historyPlaying ? 'Pause replay' : 'Play replay'}
+        title={historyPlaying ? t('world.history.pause') : t('world.history.play')}
+        aria-label={historyPlaying ? t('world.history.pause') : t('world.history.play')}
       >
         {#if historyPlaying}
           <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
@@ -813,8 +842,8 @@
           class="hist-step-btn"
           disabled={historyTick <= historyMin}
           onclick={() => stepHistory(-historyBigStep)}
-          title="后退 {historyBigStep} ticks"
-          aria-label="Rewind {historyBigStep} ticks"
+          title={t('world.history.rewind', { steps: historyBigStep })}
+          aria-label={t('world.history.rewind', { steps: historyBigStep })}
         >
           <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
             <path d="M11.5 17L6.5 12l5-5M17.5 17l-5-5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
@@ -825,8 +854,8 @@
           class="hist-step-btn"
           disabled={historyTick <= historyMin}
           onclick={() => stepHistory(-1)}
-          title="上一 tick (-1)"
-          aria-label="Previous tick"
+          title={t('world.history.prevTick')}
+          aria-label={t('world.history.prevTick')}
         >
           <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
             <path d="M7 6v12M16.5 17L11 12l5.5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
@@ -845,9 +874,9 @@
           value={historyTick}
           oninput={(e) => onHistoryScrubInput(Number((e.currentTarget as HTMLInputElement).value))}
           onchange={(e) => onHistoryScrubCommit(Number((e.currentTarget as HTMLInputElement).value))}
-          aria-label="History timeline (24h)"
+          aria-label={t('world.history.timelineAria')}
         />
-        <span class="hist-bound">最新</span>
+        <span class="hist-bound">{t('world.history.latest')}</span>
       </div>
 
       <!-- Right time-step controls -->
@@ -857,8 +886,8 @@
           class="hist-step-btn"
           disabled={historyTick >= historyMax}
           onclick={() => stepHistory(1)}
-          title="下一 tick (+1)"
-          aria-label="Next tick"
+          title={t('world.history.nextTick')}
+          aria-label={t('world.history.nextTick')}
         >
           <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
             <path d="M7.5 17L13 12 7.5 7M17 6v12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
@@ -869,8 +898,8 @@
           class="hist-step-btn"
           disabled={historyTick >= historyMax}
           onclick={() => stepHistory(historyBigStep)}
-          title="前进 {historyBigStep} ticks"
-          aria-label="Forward {historyBigStep} ticks"
+          title={t('world.history.forward', { steps: historyBigStep })}
+          aria-label={t('world.history.forward', { steps: historyBigStep })}
         >
           <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
             <path d="M6.5 17l5-5-5-5M12.5 17l5-5-5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
@@ -883,21 +912,21 @@
         type="button"
         class="hist-speed-btn"
         onclick={cycleHistorySpeed}
-        title="切换播放速度 (1× / 2× / 4× / 8× / 16×)"
+        title={t('world.history.speedTitle')}
       >
         {historySpeed}×
       </button>
 
       <!-- Tick & timestamp readout -->
-      <div class="hist-meta" title="房间 {historyRoom} · Tick #{historyTick} · {historyTimeLabel}">
+      <div class="hist-meta" title={t('world.history.metaTitle', { room: historyRoom, tick: historyTick, time: historyTimeLabel })}>
         <span class="hist-tick">#{historyTick}</span>
         <span class="hist-room">{historyRoom}</span>
         <span class="hist-time">{historyTimeLabel}</span>
       </div>
 
       <!-- Exit history -->
-      <button type="button" class="hist-exit-btn" onclick={stopHistory} title="退出历史回放">
-        ✕ 退出
+      <button type="button" class="hist-exit-btn" onclick={stopHistory} title={t('world.history.exitTitle')}>
+        {t('world.history.exitBtn')}
       </button>
     </div>
     {#if historyError}<div class="hist-err">{historyError}</div>{/if}
@@ -910,8 +939,8 @@
     type="button"
     class="aside-collapse-btn"
     class:collapsed={!ui.asideOpen}
-    title={ui.asideOpen ? 'Hide side panel' : 'Show side panel'}
-    aria-label={ui.asideOpen ? 'Hide side panel' : 'Show side panel'}
+    title={ui.asideOpen ? t('world.aside.hide') : t('world.aside.show')}
+    aria-label={ui.asideOpen ? t('world.aside.hide') : t('world.aside.show')}
     aria-expanded={ui.asideOpen}
     onclick={() => (ui.asideOpen = !ui.asideOpen)}
   >

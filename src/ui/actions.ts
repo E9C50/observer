@@ -3,6 +3,7 @@ import { session } from '../lib/state/session.svelte';
 import { ui } from '../lib/state/ui.svelte';
 import type { CellClick } from '../lib/world/WorldView';
 import type { RoomObject } from '../lib/game/RoomState';
+import { t } from '../lib/i18n/index.svelte';
 import { objectSortPriority } from './aside/helpers';
 
 function pickObject(objs: RoomObject[]): RoomObject | null {
@@ -89,24 +90,26 @@ export async function handleCellClick(c: CellClick) {
       const type = ui.constructType;
       let name: string | undefined;
       if (type === 'spawn') {
-        const gen = await run('Name', () => api.genUniqueObjectName('spawn', shard));
-        name = window.prompt('Spawn name', gen?.name || 'Spawn1') || undefined;
+        const gen = await run(t('actions.label.name'), () => api.genUniqueObjectName('spawn', shard));
+        name = window.prompt(t('actions.prompt.spawnName'), gen?.name || 'Spawn1') || undefined;
         if (!name) return;
       }
-      const r = await run('Construct', () => api.createConstruction(c.room, c.x, c.y, type, name, shard));
-      if (r) ui.showToast(`Construction site (${type}) placed at ${c.room} ${c.x},${c.y}`);
+      const r = await run(t('actions.label.construct'), () => api.createConstruction(c.room, c.x, c.y, type, name, shard));
+      if (r) ui.showToast(t('actions.toast.sitePlaced', { type, room: c.room, x: c.x, y: c.y }));
       // Stay in construct mode so players can place multiple sites continuously (right-click / Esc / toolbar to exit)
       break;
     }
     case 'flag': {
       let name = ui.flagName.trim();
       if (!name) {
-        const gen = await run('Flag name', () => api.genUniqueFlagName(shard));
+        const gen = await run(t('actions.label.flagName'), () => api.genUniqueFlagName(shard));
         name = gen?.name || `Flag${Math.floor(Math.random() * 900 + 100)}`;
       }
-      const r = await run('Create flag', () => api.createFlag(c.room, c.x, c.y, name, ui.flagColor, ui.flagSecondary, shard));
+      const r = await run(t('actions.label.createFlag'), () =>
+        api.createFlag(c.room, c.x, c.y, name, ui.flagColor, ui.flagSecondary, shard),
+      );
       if (r) {
-        ui.showToast(`Flag "${name}" created`);
+        ui.showToast(t('actions.toast.flagCreated', { name }));
         // Refresh next suggested unique flag name asynchronously for quick repeat placement
         api
           .genUniqueFlagName(shard)
@@ -130,11 +133,11 @@ export async function handleCellClick(c: CellClick) {
       break;
     }
     case 'spawn': {
-      const name = window.prompt('Spawn name', 'Spawn1');
+      const name = window.prompt(t('actions.prompt.spawnName'), 'Spawn1');
       if (!name) return;
-      const r = await run('Place spawn', () => api.placeSpawn(c.room, c.x, c.y, name, shard));
+      const r = await run(t('actions.label.placeSpawn'), () => api.placeSpawn(c.room, c.x, c.y, name, shard));
       if (r) {
-        ui.showToast(`Spawn "${name}" placed in ${c.room}`);
+        ui.showToast(t('actions.toast.spawnPlaced', { name, room: c.room }));
         session.worldStatus = 'normal';
         ui.mode = 'view';
       }
@@ -172,7 +175,7 @@ export async function moveFlag(
   const rx = Math.max(0, Math.min(49, Math.floor(x)));
   const ry = Math.max(0, Math.min(49, Math.floor(y)));
   const targetRoom = room.trim().toUpperCase();
-  const r = await run('Move flag', () =>
+  const r = await run(t('actions.label.moveFlag'), () =>
     session.api!.createFlag(targetRoom, rx, ry, name, color, secondaryColor, session.shard ?? undefined),
   );
   if (r) {
@@ -183,57 +186,57 @@ export async function moveFlag(
     ui.selectedIds = [`flag:${name}`];
     ui.selectionSeq++;
     ui.world?.select(targetRoom, `flag:${name}`);
-    ui.showToast(`Flag "${name}" moved to ${targetRoom} (${rx}, ${ry})`);
+    ui.showToast(t('actions.toast.flagMoved', { name, room: targetRoom, x: rx, y: ry }));
   }
   return r;
 }
 
 export async function removeFlag(room: string, name: string) {
-  const r = await run('Remove flag', () => session.api!.removeFlag(room, name, session.shard ?? undefined));
-  if (r) ui.showToast(`Flag "${name}" removed`);
+  const r = await run(t('actions.label.removeFlag'), () => session.api!.removeFlag(room, name, session.shard ?? undefined));
+  if (r) ui.showToast(t('actions.toast.flagRemoved', { name }));
 }
 
 export async function changeFlagColor(room: string, name: string, color: number, secondary: number) {
-  await run('Flag color', () => session.api!.changeFlagColor(room, name, color, secondary, session.shard ?? undefined));
+  await run(t('actions.label.flagColor'), () => session.api!.changeFlagColor(room, name, color, secondary, session.shard ?? undefined));
 }
 
 export async function removeConstructionSite(room: string, id: string) {
-  const r = await run('Remove site', () =>
+  const r = await run(t('actions.label.removeSite'), () =>
     session.api!.addObjectIntent(room, 'room', 'removeConstructionSite', [{ id, roomName: room }], session.shard ?? undefined),
   );
-  if (r) ui.showToast('Construction site removed');
+  if (r) ui.showToast(t('actions.toast.siteRemoved'));
 }
 
 export async function destroyStructure(room: string, id: string, user: string, skipConfirm = false) {
-  if (!skipConfirm && !window.confirm('Destroy this structure? This cannot be undone.')) return;
-  const r = await run('Destroy', () =>
+  if (!skipConfirm && !window.confirm(t('actions.confirm.destroyStructure'))) return;
+  const r = await run(t('actions.label.destroy'), () =>
     session.api!.addObjectIntent(room, 'room', 'destroyStructure', [{ id, roomName: room, user }], session.shard ?? undefined),
   );
-  if (r) ui.showToast('Structure will be destroyed next tick');
+  if (r) ui.showToast(t('actions.toast.structureDestroyed'));
 }
 
 export async function suicideCreep(room: string, id: string) {
-  if (!window.confirm('Kill this creep?')) return;
-  const r = await run('Suicide', () => session.api!.addObjectIntent(room, id, 'suicide', { id }, session.shard ?? undefined));
-  if (r) ui.showToast('Creep will suicide next tick');
+  if (!window.confirm(t('actions.confirm.suicideCreep'))) return;
+  const r = await run(t('actions.label.suicide'), () => session.api!.addObjectIntent(room, id, 'suicide', { id }, session.shard ?? undefined));
+  if (r) ui.showToast(t('actions.toast.creepSuicide'));
 }
 
 export async function unclaimController(room: string, id: string) {
-  if (!window.confirm('Unclaim this controller? You will lose the room.')) return;
-  await run('Unclaim', () => session.api!.addObjectIntent(room, id, 'unclaim', { id }, session.shard ?? undefined));
+  if (!window.confirm(t('actions.confirm.unclaimController'))) return;
+  await run(t('actions.label.unclaim'), () => session.api!.addObjectIntent(room, id, 'unclaim', { id }, session.shard ?? undefined));
 }
 
 export async function activateSafeMode(room: string, id: string) {
-  if (!window.confirm('Activate safe mode?')) return;
-  await run('Safe mode', () => session.api!.addObjectIntent(room, id, 'activateSafeMode', { id }, session.shard ?? undefined));
+  if (!window.confirm(t('actions.confirm.activateSafeMode'))) return;
+  await run(t('actions.label.safeMode'), () => session.api!.addObjectIntent(room, id, 'activateSafeMode', { id }, session.shard ?? undefined));
 }
 
 export async function setRampartPublic(room: string, id: string, isPublic: boolean) {
-  await run('Rampart', () => session.api!.addObjectIntent(room, id, 'setPublic', { isPublic }, session.shard ?? undefined));
+  await run(t('actions.label.rampart'), () => session.api!.addObjectIntent(room, id, 'setPublic', { isPublic }, session.shard ?? undefined));
 }
 
 export async function setNotifyWhenAttacked(id: string, enabled: boolean) {
-  await run('Notify', () => session.api!.setNotifyWhenAttacked(id, enabled, session.shard ?? undefined));
+  await run(t('actions.label.notify'), () => session.api!.setNotifyWhenAttacked(id, enabled, session.shard ?? undefined));
 }
 
 const DIR_LABELS: Record<number, string> = {
@@ -251,8 +254,8 @@ const DIR_LABELS: Record<number, string> = {
 export async function moveCreep(id: string, direction: number, name?: string) {
   if (!session.api || direction < 1 || direction > 8) return;
   const expr = `(function(c){return c?c.move(${direction}):ERR_NOT_FOUND})(Game.getObjectById(${JSON.stringify(id)}))`;
-  const r = await run('Move', () => session.api!.console(expr, session.shard ?? undefined));
+  const r = await run(t('actions.label.move'), () => session.api!.console(expr, session.shard ?? undefined));
   if (r !== undefined) {
-    ui.showToast(`${name || 'Creep'} → ${DIR_LABELS[direction] ?? direction} (next tick)`);
+    ui.showToast(t('actions.toast.creepMove', { name: name || 'Creep', dir: DIR_LABELS[direction] ?? direction }));
   }
 }

@@ -1,10 +1,11 @@
 <script lang="ts">
   import { session } from '../lib/state/session.svelte';
   import { ui, type Page } from '../lib/state/ui.svelte';
+  import { t, type CommonKey } from '../lib/i18n/index.svelte';
 
   interface MenuItem {
     id: Page | string;
-    label: string;
+    labelKey: CommonKey;
     icon: string;
     href?: string;
     accent?: 'arena' | 'world';
@@ -15,79 +16,79 @@
     [
       {
         id: 'overview',
-        label: 'Overview',
+        labelKey: 'menu.overview',
         icon: 'M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z',
       },
       {
         id: 'world',
-        label: 'World',
+        labelKey: 'menu.world',
         icon: 'M12 2a10 10 0 100 20 10 10 0 000-20zm-1 17.9A8 8 0 014.1 13H7v1a2 2 0 002 2v3.9zm6.9-2.5A2 2 0 0016 16h-1v-3a1 1 0 00-1-1H8v-2h2a1 1 0 001-1V7h2a2 2 0 002-2v-.4a8 8 0 012.9 12.8z',
       },
       {
         id: 'power',
-        label: 'Power Creeps',
+        labelKey: 'menu.powerCreeps',
         icon: 'M11 21h-1l1-7H7.5c-.88 0-.33-.75-.31-.78C8.48 10.94 10.42 7.54 13.01 3h1l-1 7h3.51c.4 0 .62.19.4.66C12.97 17.55 11 21 11 21z',
       },
       {
         id: 'market',
-        label: 'Market',
+        labelKey: 'menu.market',
         icon: 'M7 18a2 2 0 100 4 2 2 0 000-4zM1 2v2h2l3.6 7.6-1.4 2.4A2 2 0 007 17h12v-2H7.4l1.1-2h7.5a2 2 0 001.7-1l3.6-6.5A1 1 0 0020.4 4H5.2l-.9-2H1zm16 16a2 2 0 100 4 2 2 0 000-4z',
       },
       {
         id: 'inventory',
-        label: 'Inventory',
+        labelKey: 'menu.inventory',
         icon: 'M20 6h-3V4c0-1.1-.9-2-2-2H9c-1.1 0-2 .9-2 2v2H4c-1.1 0-2 .9-2 2v11c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zM9 4h6v2H9V4zm11 15H4V8h16v11zm-8-9l1.45 2.95L16.7 13.4l-2.35 2.29.55 3.24L12 17.4l-2.9 1.53.55-3.24L7.3 13.4l3.25-.45L12 10z',
       },
       {
         id: 'leaderboard',
-        label: 'Leaderboard',
+        labelKey: 'menu.leaderboard',
         icon: 'M7 21H3V10h4v11zm7 0h-4V3h4v18zm7 0h-4v-7h4v7z',
       },
     ],
     [
       {
         id: 'docs',
-        label: 'Documentation',
+        labelKey: 'menu.docs',
         icon: 'M18 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM6 4h5v8l-2.5-1.5L6 12V4z',
         href: 'https://docs.screeps.com/',
       },
       {
         id: 'profile',
-        label: 'Profile',
+        labelKey: 'menu.profile',
         icon: 'M12 12c2.7 0 5-2.3 5-5s-2.3-5-5-5-5 2.3-5 5 2.3 5 5 5zm0 2c-3.3 0-10 1.7-10 5v3h20v-3c0-3.3-6.7-5-10-5z',
       },
       {
         id: 'messages',
-        label: 'Messages',
+        labelKey: 'menu.messages',
         icon: 'M20 4H4a2 2 0 00-2 2v12a2 2 0 002 2h16a2 2 0 002-2V6a2 2 0 00-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z',
       },
       {
         id: 'settings',
-        label: 'Settings',
+        labelKey: 'menu.settings',
         icon: 'M19.4 13a7.5 7.5 0 000-2l2.1-1.6-2-3.5-2.5 1a7.3 7.3 0 00-1.7-1L15 3h-4l-.4 2.7a7.3 7.3 0 00-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 000 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1L11 21h4l.4-2.7c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5L19.4 13zM13 15.5a3.5 3.5 0 110-7 3.5 3.5 0 010 7z',
       },
       {
         id: 'change-server',
-        label: 'Change server',
+        labelKey: 'menu.changeServer',
         icon: 'M4 4h16v6H4V4zm0 10h16v6H4v-6zm3-8v2h2V6H7zm0 10v2h2v-2H7z',
       },
     ],
     [
       {
         id: 'blog',
-        label: 'News',
+        labelKey: 'menu.news',
         icon: 'M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z',
         href: 'https://screeps.com/forum/',
       },
       {
         id: 'discord',
-        label: 'Discord',
+        labelKey: 'menu.discord',
         icon: 'M20 4.5A17.7 17.7 0 0015.5 3l-.6 1.2a16.4 16.4 0 00-5.8 0L8.5 3A17.7 17.7 0 004 4.5C1.2 8.7.5 12.8.8 16.8a17.9 17.9 0 005.4 2.7l1.2-1.9c-.7-.3-1.3-.6-1.9-1l.5-.4c3.7 1.7 7.8 1.7 11.4 0l.5.4c-.6.4-1.2.7-1.9 1l1.2 1.9a17.9 17.9 0 005.4-2.7c.4-4.7-.7-8.7-2.6-12.3zM8.5 14.3c-1 0-1.9-.9-1.9-2.1s.8-2.1 1.9-2.1c1 0 1.9.9 1.9 2.1s-.8 2.1-1.9 2.1zm7 0c-1 0-1.9-.9-1.9-2.1s.8-2.1 1.9-2.1c1 0 1.9.9 1.9 2.1s-.8 2.1-1.9 2.1z',
         href: 'https://chat.screeps.com/',
       },
       {
         id: 'github',
-        label: 'GitHub',
+        labelKey: 'menu.github',
         icon: 'M12 2A10 10 0 008.8 21.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.5-1.1-1.1-1.4-1.1-1.4-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.9.8.1-.6.3-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-4.9 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.6 0 0 .8-.3 2.7 1a9.4 9.4 0 015 0c1.9-1.3 2.7-1 2.7-1 .5 1.3.2 2.3.1 2.6.6.7 1 1.6 1 2.7 0 3.8-2.3 4.7-4.6 4.9.4.3.7.9.7 1.9V21c0 .3.2.6.7.5A10 10 0 0012 2z',
         href: 'https://github.com/screeps/screeps',
       },
@@ -131,7 +132,7 @@
             }}
           >
             <svg viewBox="0 0 24 24" class="ico"><path d={item.icon} /></svg>
-            <span>{item.label}</span>
+            <span>{t(item.labelKey)}</span>
             {#if item.id === 'messages' && session.unreadMessages > 0}
               <span class="badge">{session.unreadMessages}</span>
             {/if}
@@ -143,9 +144,9 @@
       <div class="srv">{session.server?.name}</div>
       <div class="usr">{session.user?.username}</div>
       <div class="legal">
-        <a href="https://docs.screeps.com/tos.html" target="_blank" rel="noreferrer">Terms of Service</a>
+        <a href="https://docs.screeps.com/tos.html" target="_blank" rel="noreferrer">{t('menu.termsOfService')}</a>
         •
-        <a href="https://docs.screeps.com/privacy-policy.html" target="_blank" rel="noreferrer">Privacy Policy</a>
+        <a href="https://docs.screeps.com/privacy-policy.html" target="_blank" rel="noreferrer">{t('menu.privacyPolicy')}</a>
       </div>
     </div>
   </div>

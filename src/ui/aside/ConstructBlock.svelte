@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, type AsideKey } from '../../lib/i18n/index.svelte';
   import { session } from '../../lib/state/session.svelte';
   import { ui } from '../../lib/state/ui.svelte';
   import { CONTROLLER_STRUCTURES } from '../../lib/game/format';
@@ -6,29 +7,29 @@
 
   interface StructItem {
     type: string;
-    name: string;
+    nameKey: AsideKey;
     icon: string;
-    note: string;
+    noteKey: AsideKey;
   }
 
   // Exact official room.html Construct block order & descriptions
   const ITEMS: StructItem[] = [
-    { type: 'extension', name: 'Extension', icon: 'extension', note: 'Contains additional energy which can be used by spawns for spawning bigger creeps.' },
-    { type: 'road', name: 'Road', icon: 'road', note: 'Decreases movement cost. Decays over time and requires repair.' },
-    { type: 'constructedWall', name: 'Wall', icon: 'constructedWall', note: 'Blocks movement of all creeps. Requires repair after construction.' },
-    { type: 'rampart', name: 'Rampart', icon: 'rampart', note: 'Defends creeps and structures on the same tile and blocks enemy movement.' },
-    { type: 'tower', name: 'Tower', icon: 'tower', note: 'Remotely attacks or heals any creep in a room, or repairs a structure.' },
-    { type: 'container', name: 'Container', icon: 'container', note: 'Stores up to 2,000 resource units. Decays over time and requires repair.' },
-    { type: 'storage', name: 'Storage', icon: 'storage', note: 'Stores up to 1,000,000 resource units.' },
-    { type: 'link', name: 'Link', icon: 'link', note: 'Remotely transfers energy to another Link in the same room.' },
-    { type: 'extractor', name: 'Extractor', icon: 'extractor', note: 'Allows to mine a mineral deposit.' },
-    { type: 'lab', name: 'Lab', icon: 'lab', note: 'Produces mineral compounds and boosts creeps.' },
-    { type: 'terminal', name: 'Terminal', icon: 'terminal', note: 'Sends any resources to a Terminal in another room.' },
-    { type: 'factory', name: 'Factory', icon: 'factory', note: 'Produces trade commodities.' },
-    { type: 'spawn', name: 'Spawn', icon: 'spawn', note: 'Spawns creeps using energy contained in the room spawns and extensions.' },
-    { type: 'observer', name: 'Observer', icon: 'observer', note: 'Provides visibility into a distant room from your script.' },
-    { type: 'powerSpawn', name: 'Power Spawn', icon: 'tbd', note: 'Spawns power creeps with special unique powers.' },
-    { type: 'nuker', name: 'Nuker', icon: 'nuker', note: 'Launches a nuke to a distant room dealing huge damage to the landing area.' },
+    { type: 'extension', nameKey: 'aside.construct.name.extension', icon: 'extension', noteKey: 'aside.construct.note.extension' },
+    { type: 'road', nameKey: 'aside.construct.name.road', icon: 'road', noteKey: 'aside.construct.note.road' },
+    { type: 'constructedWall', nameKey: 'aside.construct.name.constructedWall', icon: 'constructedWall', noteKey: 'aside.construct.note.constructedWall' },
+    { type: 'rampart', nameKey: 'aside.construct.name.rampart', icon: 'rampart', noteKey: 'aside.construct.note.rampart' },
+    { type: 'tower', nameKey: 'aside.construct.name.tower', icon: 'tower', noteKey: 'aside.construct.note.tower' },
+    { type: 'container', nameKey: 'aside.construct.name.container', icon: 'container', noteKey: 'aside.construct.note.container' },
+    { type: 'storage', nameKey: 'aside.construct.name.storage', icon: 'storage', noteKey: 'aside.construct.note.storage' },
+    { type: 'link', nameKey: 'aside.construct.name.link', icon: 'link', noteKey: 'aside.construct.note.link' },
+    { type: 'extractor', nameKey: 'aside.construct.name.extractor', icon: 'extractor', noteKey: 'aside.construct.note.extractor' },
+    { type: 'lab', nameKey: 'aside.construct.name.lab', icon: 'lab', noteKey: 'aside.construct.note.lab' },
+    { type: 'terminal', nameKey: 'aside.construct.name.terminal', icon: 'terminal', noteKey: 'aside.construct.note.terminal' },
+    { type: 'factory', nameKey: 'aside.construct.name.factory', icon: 'factory', noteKey: 'aside.construct.note.factory' },
+    { type: 'spawn', nameKey: 'aside.construct.name.spawn', icon: 'spawn', noteKey: 'aside.construct.note.spawn' },
+    { type: 'observer', nameKey: 'aside.construct.name.observer', icon: 'observer', noteKey: 'aside.construct.note.observer' },
+    { type: 'powerSpawn', nameKey: 'aside.construct.name.powerSpawn', icon: 'tbd', noteKey: 'aside.construct.note.powerSpawn' },
+    { type: 'nuker', nameKey: 'aside.construct.name.nuker', icon: 'nuker', noteKey: 'aside.construct.note.nuker' },
   ];
 
   let roomInfo = $derived.by(() => {
@@ -51,7 +52,7 @@
 
   function availability(type: string) {
     const table = CONTROLLER_STRUCTURES[type];
-    if (!table) return { ok: false, text: 'Not available' };
+    if (!table) return { ok: false, text: t('aside.notAvailable') };
     const max = table[roomInfo.rcl] ?? 0;
     if (max === 0) {
       let reqRcl = -1;
@@ -61,17 +62,23 @@
           break;
         }
       }
-      return { ok: false, text: reqRcl > 0 ? `RCL ${reqRcl} required` : 'No controller' };
+      return {
+        ok: false,
+        text: reqRcl > 0 ? t('aside.construct.rclRequired', { level: reqRcl }) : t('aside.construct.noController'),
+      };
     }
     const have = roomInfo.counts[type] || 0;
     const rem = Math.max(0, max - have);
-    if (rem <= 0) return { ok: false, text: 'Available: 0' };
-    return { ok: true, text: rem > 200 ? 'Available' : `Available: ${rem}` };
+    if (rem <= 0) return { ok: false, text: t('aside.construct.availableCount', { count: 0 }) };
+    return {
+      ok: true,
+      text: rem > 200 ? t('aside.construct.available') : t('aside.construct.availableCount', { count: rem }),
+    };
   }
 </script>
 
-<AsideBlock id="construct" title="Construct" highlight={true} defaultOpen={true}>
-  <div class="construct-hint">Click tiles to place continuously · Right-click or Esc to exit</div>
+<AsideBlock id="construct" title={t('aside.construct')} highlight={true} defaultOpen={true}>
+  <div class="construct-hint">{t('aside.construct.hint')}</div>
   <div class="construct-list">
     {#each ITEMS as item (item.type)}
       {@const avail = availability(item.type)}
@@ -89,10 +96,10 @@
             alt=""
             onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')}
           />
-          <strong>{item.name}</strong>
+          <strong>{t(item.nameKey)}</strong>
           <span class={avail.ok ? 'c-avail' : 'c-unavail'}>{avail.text}</span>
         </div>
-        <div class="c-note">{item.note}</div>
+        <div class="c-note">{t(item.noteKey)}</div>
       </button>
     {/each}
   </div>

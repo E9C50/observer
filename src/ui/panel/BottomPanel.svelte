@@ -3,6 +3,7 @@
   import { ui } from '../../lib/state/ui.svelte';
   import { session } from '../../lib/state/session.svelte';
   import type { PanelDock } from '../../lib/state/config';
+  import { t, type PanelKey } from '../../lib/i18n/index.svelte';
   import Script from './Script.svelte';
   import Console from './Console.svelte';
   import Memory from './Memory.svelte';
@@ -21,10 +22,10 @@
 
   type TabId = 'script' | 'console' | 'memory';
 
-  const tabs: { id: TabId; label: string }[] = [
-    { id: 'script', label: 'Script' },
-    { id: 'console', label: 'Console' },
-    { id: 'memory', label: 'Memory' },
+  const tabs: { id: TabId; labelKey: PanelKey }[] = [
+    { id: 'script', labelKey: 'panel.script' },
+    { id: 'console', labelKey: 'panel.console' },
+    { id: 'memory', labelKey: 'panel.memory' },
   ];
 
   // Lazily mount each tab on first open, then preserve state across tab switches
@@ -62,6 +63,9 @@
   let ratioBeforeMax = 0.36;
   let dragStartPos = 0;
   let dragStartSize = 260;
+  let dragRaf = 0;
+  let pendingDragClientPos = 0;
+  let hasPendingDragMove = false;
 
   // Error pulse state for Console tab
   let hasUnreadError = $state(false);
@@ -210,6 +214,7 @@
     }
     if (immediate) {
       dragging = true;
+      ui.panelResizing = true;
       dragPending = false;
       maximized = false;
       document.body.style.cursor = axis === 'y' ? 'ns-resize' : 'ew-resize';
@@ -253,19 +258,15 @@
     }
   }
 
-  function onDragMove(e: PointerEvent) {
-    if (e.pointerType === 'mouse' && e.buttons === 0) {
-      onDragEnd();
-      return;
-    }
-
+  function applyDragPosition(clientPos: number) {
     if (dragAxis === 'y') {
-      const dy = dragStartPos - e.clientY;
+      const dy = dragStartPos - clientPos;
       if (dragPending) {
         if (Math.abs(dy) < 4) return;
         if (dragWasCollapsed && dy <= 0) return;
         dragPending = false;
         dragging = true;
+        ui.panelResizing = true;
         maximized = false;
         suppressNextClick = true;
         if (dragWasCollapsed) ui.bottomOpen = true;
@@ -278,13 +279,15 @@
         return;
       }
       if (!ui.bottomOpen) ui.bottomOpen = true;
-      ui.bottomHeight = clampHeight(rawH);
+      const nextH = clampHeight(rawH);
+      if (nextH !== ui.bottomHeight) ui.bottomHeight = nextH;
     } else {
-      const dx = dock === 'left' ? e.clientX - dragStartPos : dragStartPos - e.clientX;
+      const dx = dock === 'left' ? clientPos - dragStartPos : dragStartPos - clientPos;
       if (dragPending) {
         if (Math.abs(dx) < 4) return;
         dragPending = false;
         dragging = true;
+        ui.panelResizing = true;
         maximized = false;
         suppressNextClick = true;
         if (dragWasCollapsed) ui.bottomOpen = true;
@@ -299,16 +302,45 @@
       if (!ui.bottomOpen) ui.bottomOpen = true;
       const clampedW = clampSideWidth(rawW);
       const cw = Math.max(1, centerWidth);
-      session.settings.panelSideRatio = Math.min(0.75, Math.max(0.18, clampedW / cw));
+      const nextRatio = Math.min(0.75, Math.max(0.18, clampedW / cw));
+      if (Math.abs(nextRatio - session.settings.panelSideRatio) > 0.0005) {
+        session.settings.panelSideRatio = nextRatio;
+      }
+    }
+  }
+
+  function onDragMove(e: PointerEvent) {
+    if (e.pointerType === 'mouse' && e.buttons === 0) {
+      onDragEnd();
+      return;
+    }
+    pendingDragClientPos = dragAxis === 'y' ? e.clientY : e.clientX;
+    hasPendingDragMove = true;
+    if (!dragRaf) {
+      dragRaf = requestAnimationFrame(() => {
+        dragRaf = 0;
+        if (!hasPendingDragMove) return;
+        hasPendingDragMove = false;
+        applyDragPosition(pendingDragClientPos);
+      });
     }
   }
 
   function onDragEnd() {
+    if (dragRaf) {
+      cancelAnimationFrame(dragRaf);
+      dragRaf = 0;
+    }
+    if (hasPendingDragMove) {
+      hasPendingDragMove = false;
+      applyDragPosition(pendingDragClientPos);
+    }
     if (!dragging && !dragPending) return;
     const wasDragging = dragging;
     const axis = dragAxis;
     dragging = false;
     dragPending = false;
+    ui.panelResizing = false;
     document.body.style.cursor = '';
     detachDragListeners();
     if (wasDragging) {
@@ -425,8 +457,8 @@
       class:handle-left={dock === 'right'}
       role="separator"
       aria-orientation={isSide ? 'vertical' : 'horizontal'}
-      aria-label={isSide ? 'Drag to adjust map/console split ratio' : 'Resize bottom panel'}
-      title={isSide ? `Drag to resize split (${splitPctLabel}) · Double-click to toggle 50%` : 'Drag to resize height'}
+      aria-label={isSide ? t('panel.resizeSplitAria') : t('panel.resizeHeightAria')}
+      title={isSide ? t('panel.resizeSplitTitle', { pct: splitPctLabel }) : t('panel.resizeHeightTitle')}
       onpointerdown={onResizeHandleDown}
       ondblclick={() => isSide && resetSplitRatio()}
     >
@@ -441,7 +473,7 @@
     class="tab-bar"
     class:vertical-bar={isSide && !ui.bottomOpen}
     role="tablist"
-    aria-label="Editor panel tabs"
+    aria-label={t('panel.tabsAria')}
     onpointerdown={onTabBarPointerDown}
   >
     <div class="tabs">
@@ -456,9 +488,9 @@
           aria-selected={isActive}
           onclick={() => onTabClick(tab.id)}
         >
-          <span>{tab.label}</span>
+          <span>{t(tab.labelKey)}</span>
           {#if tab.id === 'console' && hasUnreadError}
-            <span class="err-pulse" title="New console error" aria-label="New console error"></span>
+            <span class="err-pulse" title={t('panel.newConsoleError')} aria-label={t('panel.newConsoleError')}></span>
           {/if}
         </button>
       {/each}
@@ -466,13 +498,13 @@
 
     <div class="bar-controls">
       {#if !isSide || ui.bottomOpen}
-        <div class="dock-group" role="group" aria-label="Console dock position">
+        <div class="dock-group" role="group" aria-label={t('panel.dockPositionAria')}>
           <button
             type="button"
             class="ctrl-btn"
             class:active={dock === 'left'}
-            title="Dock left (horizontal split: Console | Map)"
-            aria-label="Dock panel left"
+            title={t('panel.dockLeftTitle')}
+            aria-label={t('panel.dockLeftAria')}
             onclick={() => setDock('left')}
           >
             <svg viewBox="0 0 14 14" class="ctl-ico" aria-hidden="true">
@@ -484,8 +516,8 @@
             type="button"
             class="ctrl-btn"
             class:active={dock === 'bottom'}
-            title="Dock bottom (Map above Console)"
-            aria-label="Dock panel bottom"
+            title={t('panel.dockBottomTitle')}
+            aria-label={t('panel.dockBottomAria')}
             onclick={() => setDock('bottom')}
           >
             <svg viewBox="0 0 14 14" class="ctl-ico" aria-hidden="true">
@@ -497,8 +529,8 @@
             type="button"
             class="ctrl-btn"
             class:active={dock === 'right'}
-            title="Dock right (horizontal split: Map | Console)"
-            aria-label="Dock panel right"
+            title={t('panel.dockRightTitle')}
+            aria-label={t('panel.dockRightAria')}
             onclick={() => setDock('right')}
           >
             <svg viewBox="0 0 14 14" class="ctl-ico" aria-hidden="true">
@@ -515,8 +547,8 @@
           class="ctrl-btn"
           class:active={maximized && ui.bottomOpen}
           onclick={toggleMaximize}
-          title={maximized && ui.bottomOpen ? 'Restore panel size' : 'Maximize panel'}
-          aria-label={maximized && ui.bottomOpen ? 'Restore panel size' : 'Maximize panel'}
+          title={maximized && ui.bottomOpen ? t('panel.restoreSize') : t('panel.maximize')}
+          aria-label={maximized && ui.bottomOpen ? t('panel.restoreSize') : t('panel.maximize')}
         >
           {#if maximized && ui.bottomOpen}
             <svg viewBox="0 0 14 14" class="ctl-ico" aria-hidden="true">
@@ -534,8 +566,8 @@
         type="button"
         class="ctrl-btn"
         onclick={toggleOpen}
-        title={ui.bottomOpen ? 'Collapse panel (`)' : 'Expand panel (`)'}
-        aria-label={ui.bottomOpen ? 'Collapse panel' : 'Expand panel'}
+        title={ui.bottomOpen ? t('panel.collapseTitle') : t('panel.expandTitle')}
+        aria-label={ui.bottomOpen ? t('panel.collapseAria') : t('panel.expandAria')}
       >
         {#if isSide}
           {#if dock === 'left'}

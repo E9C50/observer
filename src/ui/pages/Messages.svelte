@@ -3,8 +3,9 @@
   import { session } from '../../lib/state/session.svelte';
   import { ui } from '../../lib/state/ui.svelte';
   import { fmtDate } from '../../lib/game/format';
+  import { i18n, t } from '../../lib/i18n/index.svelte';
   import PageBar from './PageBar.svelte';
-  import { badgeUrl, fmtRelTime } from './helpers';
+  import { badgeUrl } from './helpers';
 
   interface ChatUser {
     _id: string;
@@ -120,7 +121,7 @@
         await Promise.all(missingUsers.map((id) => ensureUser(id)));
       }
     } catch (e: any) {
-      indexError = e?.message || 'Failed to load conversations';
+      indexError = e?.message || t('pages.messages.errLoadConversations');
     } finally {
       indexLoading = false;
     }
@@ -173,7 +174,7 @@
       await markUnreadIncoming(thread, respondentId);
     } catch (e: any) {
       if (seq !== threadSeq) return;
-      if (!silent) threadError = e?.message || 'Failed to load conversation';
+      if (!silent) threadError = e?.message || t('pages.messages.errLoadThread');
     } finally {
       if (seq === threadSeq) threadLoading = false;
     }
@@ -220,7 +221,7 @@
       const res = await session.api.userFind({ username: name });
       const user: ChatUser | undefined = res?.user;
       if (!user?._id) {
-        lookupError = `User "${name}" not found.`;
+        lookupError = t('pages.messages.errUserNotFound', { name });
         return;
       }
       usersMap = { ...usersMap, [user._id]: user };
@@ -233,7 +234,10 @@
       await tick();
       composeEl?.focus();
     } catch (e: any) {
-      lookupError = e?.message === 'user not found' ? `User "${name}" not found.` : e?.message || 'Lookup failed';
+      lookupError =
+        e?.message === 'user not found'
+          ? t('pages.messages.errUserNotFound', { name })
+          : e?.message || t('pages.messages.errLookupFailed');
     } finally {
       lookingUp = false;
     }
@@ -251,7 +255,7 @@
       draft = '';
       await Promise.all([loadThread(targetId, true), loadIndex()]);
     } catch (e: any) {
-      sendError = e?.message || 'Failed to send message';
+      sendError = e?.message || t('pages.messages.errSendFailed');
       ui.showToast(sendError, 'error');
     } finally {
       sending = false;
@@ -318,12 +322,27 @@
   function displayName(id: string): string {
     return usersMap[id]?.username ?? id;
   }
+
+  function fmtMsgRelTime(ts: number | string | Date | undefined | null): string {
+    if (!ts) return '';
+    const d = ts instanceof Date ? ts : new Date(ts);
+    if (Number.isNaN(d.getTime())) return '';
+    const diff = Date.now() - d.getTime();
+    if (diff < 60_000 && diff >= 0) return t('pages.messages.justNow');
+    if (diff < 3_600_000 && diff >= 0) return t('pages.messages.minsAgo', { n: Math.floor(diff / 60_000) });
+    if (diff < 86_400_000 && diff >= 0) return t('pages.messages.hoursAgo', { n: Math.floor(diff / 3_600_000) });
+    const sameYear = d.getFullYear() === new Date().getFullYear();
+    const loc = i18n.locale === 'zh-CN' ? 'zh-CN' : i18n.locale === 'zh-TW' ? 'zh-TW' : 'en-US';
+    return d.toLocaleDateString(loc, sameYear ? { month: 'short', day: 'numeric' } : { year: 'numeric', month: 'short', day: 'numeric' });
+  }
 </script>
 
 <div class="messages-page">
   <PageBar
-    title="Messages"
-    subtitle={session.unreadMessages > 0 ? `${session.unreadMessages} unread` : 'Private player messaging'}
+    title={t('pages.messages.title')}
+    subtitle={session.unreadMessages > 0
+      ? t('pages.messages.subtitleUnread', { count: session.unreadMessages })
+      : t('pages.messages.subtitleDefault')}
     maxWidth="900px"
   >
     {#snippet actions()}
@@ -335,7 +354,7 @@
           if (activeId) loadThread(activeId);
         }}
       >
-        ↻ Refresh
+        ↻ {t('pages.refresh')}
       </button>
     {/snippet}
   </PageBar>
@@ -345,17 +364,17 @@
       <!-- Left Pane: Official section.messages-index conversation list -->
       <aside class="sidebar">
         <form class="new-msg-form" onsubmit={startNewConversation}>
-          <div class="form-label">New conversation</div>
+          <div class="form-label">{t('pages.messages.newConversation')}</div>
           <div class="lookup-row">
             <input
               class="off-input"
               type="text"
-              placeholder="Player username…"
+              placeholder={t('pages.messages.usernamePlaceholder')}
               bind:value={newUsername}
               disabled={lookingUp}
             />
             <button class="md-btn primary sm" type="submit" disabled={lookingUp || !newUsername.trim()}>
-              {lookingUp ? '…' : 'Open'}
+              {lookingUp ? '…' : t('pages.messages.open')}
             </button>
           </div>
           {#if lookupError}
@@ -365,12 +384,12 @@
 
         <div class="conv-list">
           {#if indexLoading && conversations.length === 0}
-            <div class="side-empty">Loading conversations…</div>
+            <div class="side-empty">{t('pages.messages.loadingConversations')}</div>
           {:else if indexError}
             <div class="side-empty err">{indexError}</div>
           {:else if conversations.length === 0}
             <div class="side-empty">
-              No messages yet. Enter a player's username above to start a conversation.
+              {t('pages.messages.emptySidebar')}
             </div>
           {:else}
             {#each conversations as conv (conv.respondentId)}
@@ -395,7 +414,7 @@
                   <div class="conv-top">
                     <span class="conv-name">{uname}</span>
                     {#if conv.lastMessage?.date}
-                      <span class="message-date">{fmtRelTime(conv.lastMessage.date)}</span>
+                      <span class="message-date">{fmtMsgRelTime(conv.lastMessage.date)}</span>
                     {/if}
                   </div>
                   <div class="conv-preview">
@@ -407,12 +426,12 @@
                       {/if}
                       <span>{conv.lastMessage.text}</span>
                     {:else}
-                      <span class="draft-note">New conversation</span>
+                      <span class="draft-note">{t('pages.messages.newConversation')}</span>
                     {/if}
                   </div>
                 </div>
                 {#if isUnread}
-                  <span class="unread-dot" title="Unread"></span>
+                  <span class="unread-dot" title={t('pages.messages.unread')}></span>
                 {/if}
               </button>
             {/each}
@@ -425,8 +444,8 @@
         {#if !activeId}
           <div class="empty-thread">
             <div class="empty-icon">✉</div>
-            <div class="empty-title">Select a conversation</div>
-            <div class="empty-sub">Choose a thread on the left or look up a player username to send a message.</div>
+            <div class="empty-title">{t('pages.messages.selectTitle')}</div>
+            <div class="empty-sub">{t('pages.messages.selectSub')}</div>
           </div>
         {:else}
           {@const uname = displayName(activeId)}
@@ -444,13 +463,17 @@
                 <button type="button" class="thread-name-btn" onclick={() => ui.openProfile(uname)}>
                   {uname}
                 </button>
-                <div class="thread-sub">{thread.length} {thread.length === 1 ? 'message' : 'messages'}</div>
+                <div class="thread-sub">
+                  {thread.length === 1
+                    ? t('pages.messages.msgCountOne', { count: 1 })
+                    : t('pages.messages.msgCountMany', { count: thread.length })}
+                </div>
               </div>
             </div>
             <div class="thread-head-actions">
-              <button type="button" class="md-btn sm" onclick={() => ui.openProfile(uname)}>Profile</button>
+              <button type="button" class="md-btn sm" onclick={() => ui.openProfile(uname)}>{t('pages.messages.profile')}</button>
               <button type="button" class="md-btn sm" onclick={() => activeId && loadThread(activeId)} disabled={threadLoading}>
-                {threadLoading ? 'Loading…' : 'Reload'}
+                {threadLoading ? t('pages.loading') : t('pages.reload')}
               </button>
             </div>
           </div>
@@ -460,13 +483,13 @@
               <div class="banner warn">{threadError}</div>
             {/if}
             {#if threadLoading && thread.length === 0}
-              <div class="thread-empty-note">Loading messages…</div>
+              <div class="thread-empty-note">{t('pages.messages.loadingMessages')}</div>
             {:else if thread.length === 0}
-              <div class="thread-empty-note">No messages with {uname} yet. Write below to start chatting.</div>
+              <div class="thread-empty-note">{t('pages.messages.noMessagesYet', { username: uname })}</div>
             {:else}
               {#each thread as msg (msg._id)}
                 {@const isOut = msg.type === 'out'}
-                {@const senderName = isOut ? (myUsername || 'You') : uname}
+                {@const senderName = isOut ? (myUsername || t('pages.messages.you')) : uname}
                 {@const senderBadge = isOut ? myBadgeUrl : bUrl}
                 <div class="message-item" class:is-out={isOut} class:is-unread={msg.type === 'in' && msg.unread}>
                   <div class="item-badge">
@@ -482,7 +505,7 @@
                       <span class="item-date">{fmtDate(msg.date)}</span>
                       {#if isOut}
                         <span class="read-state" class:seen={!msg.unread}>
-                          {msg.unread ? 'Sent' : 'Read'}
+                          {msg.unread ? t('pages.messages.sent') : t('pages.messages.read')}
                         </span>
                       {/if}
                     </div>
@@ -502,12 +525,12 @@
                 bind:this={composeEl}
                 bind:value={draft}
                 rows="2"
-                placeholder="Write a message to {uname}… (Enter to send, Shift+Enter for newline)"
+                placeholder={t('pages.messages.composePlaceholder', { username: uname })}
                 disabled={sending}
                 onkeydown={onComposerKeydown}
               ></textarea>
               <button class="md-btn primary send-btn" type="submit" disabled={sending || !draft.trim()}>
-                {sending ? 'Sending…' : 'Send'}
+                {sending ? t('pages.messages.sending') : t('pages.messages.send')}
               </button>
             </div>
           </form>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { badgeUrl } from './helpers';
   import { ui } from '../../lib/state/ui.svelte';
 
@@ -9,7 +10,9 @@
     suffix?: string;
   }
 
-  let { label = 'Owner', username, userId = null, suffix = '' }: Props = $props();
+  let { label, username, userId = null, suffix = '' }: Props = $props();
+
+  let displayLabel = $derived(label === undefined ? t('aside.owner') : label);
 
   let imgFailed = $state(false);
   let url = $derived(badgeUrl(username));
@@ -29,8 +32,8 @@
 </script>
 
 <div class="prop-line">
-  {#if label}
-    <span class="label">{label}:</span>
+  {#if displayLabel}
+    <span class="label">{displayLabel}:</span>
   {/if}
   {#if isNpc}
     <span class="owner-npc">{username}</span>
@@ -38,7 +41,7 @@
     <button
       type="button"
       class="owner-link"
-      title="View {username} profile"
+      title={t('aside.viewProfile', { username })}
       onclick={() => ui.openProfile(username)}
     >
       {#if url && !imgFailed}

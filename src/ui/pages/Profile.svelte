@@ -3,6 +3,7 @@
   import { session } from '../../lib/state/session.svelte';
   import { ui } from '../../lib/state/ui.svelte';
   import { gclLevel, gplLevel, fmtNum, fmtRound } from '../../lib/game/format';
+  import { t, type PagesKey } from '../../lib/i18n/index.svelte';
   import RoomThumbnail from './RoomThumbnail.svelte';
   import ProfileStatsStrip from './ProfileStatsStrip.svelte';
   import { badgeUrl, jumpToRoom } from './helpers';
@@ -17,10 +18,10 @@
   }
 
   // Exact official profile.html interval options (default 1440 = Last 7 days per build.min.js)
-  const INTERVALS = [
-    { value: 8, label: 'Last 1 hour', approxTicks: 1200 },
-    { value: 180, label: 'Last 24 hours', approxTicks: 28800 },
-    { value: 1440, label: 'Last 7 days', approxTicks: 201600 },
+  const INTERVALS: { value: number; labelKey: PagesKey; approxTicks: number }[] = [
+    { value: 8, labelKey: 'pages.profile.interval1h', approxTicks: 1200 },
+    { value: 180, labelKey: 'pages.profile.interval24h', approxTicks: 28800 },
+    { value: 1440, labelKey: 'pages.profile.interval7d', approxTicks: 201600 },
   ];
 
   let targetUsername = $derived(ui.profileUsername || session.user?.username || '');
@@ -121,7 +122,7 @@
       } else {
         const found = await session.api.userFind({ username: targetUsername });
         userObj = found?.user || null;
-        if (!userObj) error = `User "${targetUsername}" not found`;
+        if (!userObj) error = t('pages.profile.errUserNotFound', { username: targetUsername });
       }
 
       if (userObj?._id) {
@@ -146,7 +147,7 @@
         await loadStats(userObj._id);
       }
     } catch (e: any) {
-      error = e?.message || 'Failed to load profile';
+      error = e?.message || t('pages.profile.errLoad');
     } finally {
       loading = false;
     }
@@ -177,8 +178,8 @@
       <button
         type="button"
         class="fab-back"
-        title="Back to World"
-        aria-label="Back to World"
+        title={t('pages.backToWorld')}
+        aria-label={t('pages.backToWorld')}
         onclick={() => (ui.page = 'world')}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -191,7 +192,7 @@
           <button
             type="button"
             class="portrait portrait-editable"
-            title="Click to change badge"
+            title={t('pages.profile.clickChangeBadge')}
             onclick={() => (ui.badgeEditorOpen = true)}
           >
             {#if avatarUrl && !badgeFailed}
@@ -199,7 +200,7 @@
             {:else}
               <span class="portrait-fallback">{(targetUsername || '?').slice(0, 1).toUpperCase()}</span>
             {/if}
-            <span class="portrait-edit-tag">Edit</span>
+            <span class="portrait-edit-tag">{t('pages.edit')}</span>
           </button>
         {:else}
           <div class="portrait">
@@ -211,17 +212,17 @@
           </div>
         {/if}
         <div class="profile-title">
-          <h1>{userObj?.username || targetUsername || 'Profile'}</h1>
+          <h1>{userObj?.username || targetUsername || t('pages.profile.title')}</h1>
         </div>
       </div>
 
       <div class="jumbo-right">
         {#if isSelf}
           <button type="button" class="md-btn primary-flat" onclick={() => (ui.badgeEditorOpen = true)}>
-            Change badge
+            {t('pages.profile.changeBadge')}
           </button>
           <button type="button" class="md-btn primary-flat" onclick={() => (ui.page = 'overview')}>
-            My overview
+            {t('pages.profile.myOverview')}
           </button>
         {:else if userObj}
           <button
@@ -229,15 +230,15 @@
             class="md-btn primary"
             onclick={() => ui.openMessagesWith({ id: userObj._id, username: userObj.username })}
           >
-            Send message
+            {t('pages.profile.sendMessage')}
           </button>
         {/if}
 
-        <div class="gcl" title="Global Control Level {gcl.level} ({fmtNum(userObj?.gcl || 0)})">
+        <div class="gcl" title={t('pages.profile.gclTip', { level: gcl.level, points: fmtNum(userObj?.gcl || 0) })}>
           <div class="gcl-title">GCL</div>
           <div class="ring-val">{gcl.level}</div>
         </div>
-        <div class="power" title="Global Power Level {gpl.level} ({fmtNum(userObj?.power || 0)})">
+        <div class="power" title={t('pages.profile.gplTip', { level: gpl.level, points: fmtNum(userObj?.power || 0) })}>
           <div class="power-title">GPL</div>
           <div class="ring-val">{gpl.level}</div>
         </div>
@@ -245,7 +246,7 @@
     </div>
 
     {#if loading}
-      <div class="state-msg">Loading profile…</div>
+      <div class="state-msg">{t('pages.profile.loading')}</div>
     {:else if error}
       <div class="state-msg err">{error}</div>
     {:else if userObj}
@@ -255,13 +256,13 @@
           <div class="profile-seasons-list">
             <div class="profile-season">
               <div class="season-name">
-                <div class="season-name-label">Current month</div>
+                <div class="season-name-label">{t('pages.profile.currentMonth')}</div>
                 <div class="value">{currentSeason.seasonName}</div>
               </div>
 
               <div class="season-boxes">
                 <div class="rank-box world">
-                  <div class="title">EXPANSION<br />RANK</div>
+                  <div class="title">{t('pages.profile.boxExpansionRank')}</div>
                   {#if currentSeason.worldRank !== undefined}
                     <button type="button" class="val-link" onclick={() => (ui.page = 'leaderboard')}>
                       {currentSeason.worldRank}
@@ -271,13 +272,13 @@
                   {/if}
                 </div>
                 <div class="rank-box world" title={fmtNum(currentSeason.worldScore ?? 0)}>
-                  <div class="title">CONTROL<br />POINTS</div>
+                  <div class="title">{t('pages.profile.boxControlPoints')}</div>
                   <div class="val">
                     {currentSeason.worldScore ? fmtRound(currentSeason.worldScore) : '—'}
                   </div>
                 </div>
                 <div class="rank-box power">
-                  <div class="title">POWER<br />RANK</div>
+                  <div class="title">{t('pages.profile.boxPowerRank')}</div>
                   {#if currentSeason.powerRank !== undefined}
                     <button type="button" class="val-link" onclick={() => (ui.page = 'leaderboard')}>
                       {currentSeason.powerRank}
@@ -287,7 +288,7 @@
                   {/if}
                 </div>
                 <div class="rank-box power" title={fmtNum(currentSeason.powerScore ?? 0)}>
-                  <div class="title">POWER<br />POINTS</div>
+                  <div class="title">{t('pages.profile.boxPowerPoints')}</div>
                   <div class="val">
                     {currentSeason.powerScore ? fmtRound(currentSeason.powerScore) : '—'}
                   </div>
@@ -337,7 +338,7 @@
                 class="show-all-btn"
                 onclick={() => (showHiddenSeasons = !showHiddenSeasons)}
               >
-                {showHiddenSeasons ? 'Hide' : 'Show all'}
+                {showHiddenSeasons ? t('pages.profile.hide') : t('pages.profile.showAll')}
               </button>
             {/if}
           </div>
@@ -350,10 +351,10 @@
           class="off-select"
           bind:value={interval}
           onchange={() => userObj?._id && loadStats(userObj._id)}
-          aria-label="Stats interval"
+          aria-label={t('pages.profile.statsInterval')}
         >
           {#each INTERVALS as iv}
-            <option value={iv.value}>{iv.label}</option>
+            <option value={iv.value}>{t(iv.labelKey)}</option>
           {/each}
         </select>
       </div>
@@ -371,9 +372,11 @@
           {#each roomsByShard as group (group.shard ?? 'default')}
             <div class="profile-shard">
               <h2>
-                {group.rooms.length} {group.rooms.length === 1 ? 'room' : 'rooms'}
+                {group.rooms.length === 1
+                  ? t('pages.roomCountOne', { count: 1 })
+                  : t('pages.roomCountMany', { count: group.rooms.length })}
                 {#if group.shard}
-                  <span class="profile-shard__title">on {group.shard}</span>
+                  <span class="profile-shard__title">{t('pages.onShard', { shard: group.shard })}</span>
                 {/if}
               </h2>
               <div class="rooms-grid">
@@ -648,6 +651,7 @@
     line-height: 1.2;
     opacity: 0.5;
     margin-bottom: 3px;
+    white-space: pre-line;
   }
   .rank-box .val,
   .rank-box .val-link {

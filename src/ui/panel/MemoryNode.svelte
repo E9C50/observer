@@ -1,6 +1,7 @@
 <script lang="ts">
   import MemoryNode from './MemoryNode.svelte';
   import { ui } from '../../lib/state/ui.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
 
   interface Props {
     keyName?: string;
@@ -123,7 +124,7 @@
     try {
       parsed = JSON.parse(editText);
     } catch (e: any) {
-      editError = 'Invalid JSON: ' + (e?.message || 'parse error');
+      editError = t('panel.memoryNode.invalidJson', { error: e?.message || t('panel.memoryNode.parseError') });
       return;
     }
     saving = true;
@@ -155,14 +156,14 @@
   async function submitAdd() {
     const k = newKey.trim();
     if (!k) {
-      addError = 'Key is required';
+      addError = t('panel.memoryNode.keyRequired');
       return;
     }
     let parsed: unknown;
     try {
       parsed = JSON.parse(newValText);
     } catch (e: any) {
-      addError = 'Invalid JSON value: ' + (e?.message || 'parse error');
+      addError = t('panel.memoryNode.invalidJsonValue', { error: e?.message || t('panel.memoryNode.parseError') });
       return;
     }
     saving = true;
@@ -192,9 +193,9 @@
   async function copyText(text: string, label: string) {
     try {
       await navigator.clipboard.writeText(text);
-      ui.showToast(`Copied ${label}`);
+      ui.showToast(t('panel.memoryNode.toastCopied', { label }));
     } catch {
-      ui.showToast('Clipboard copy failed', 'error');
+      ui.showToast(t('panel.memoryNode.toastCopyFailed'), 'error');
     }
   }
 
@@ -214,7 +215,7 @@
       <button
         class="caret"
         onclick={() => (expanded = !expanded)}
-        aria-label={expanded ? 'Collapse' : 'Expand'}
+        aria-label={expanded ? t('panel.memoryNode.collapse') : t('panel.memoryNode.expand')}
         aria-expanded={expanded}
       >
         {expanded ? '▾' : '▸'}
@@ -253,8 +254,8 @@
             }
           }}
         />
-        <button class="mini-btn ok" disabled={saving} onclick={submitEdit} title="Save">✓</button>
-        <button class="mini-btn" disabled={saving} onclick={cancelEdit} title="Cancel">✕</button>
+        <button class="mini-btn ok" disabled={saving} onclick={submitEdit} title={t('common.save')}>✓</button>
+        <button class="mini-btn" disabled={saving} onclick={cancelEdit} title={t('common.cancel')}>✕</button>
         {#if editError}<span class="err-msg">{editError}</span>{/if}
       </span>
     {:else if isContainer}
@@ -273,19 +274,19 @@
 
     {#if !editing}
       <span class="actions">
-        <button class="act-btn" onclick={startEdit} title="Edit value (JSON)" aria-label="Edit value">✎</button>
+        <button class="act-btn" onclick={startEdit} title={t('panel.memoryNode.editTitle')} aria-label={t('panel.memoryNode.editAria')}>✎</button>
         {#if isContainer}
-          <button class="act-btn" onclick={startAdd} title="Add key/item" aria-label="Add key">+</button>
+          <button class="act-btn" onclick={startAdd} title={t('panel.memoryNode.addTitle')} aria-label={t('panel.memoryNode.addAria')}>+</button>
         {/if}
-        <button class="act-btn" onclick={copyPath} title="Copy Memory path" aria-label="Copy path">#</button>
-        <button class="act-btn" onclick={copyJson} title="Copy JSON" aria-label="Copy JSON">⧉</button>
+        <button class="act-btn" onclick={copyPath} title={t('panel.memoryNode.copyPathTitle')} aria-label={t('panel.memoryNode.copyPathAria')}>#</button>
+        <button class="act-btn" onclick={copyJson} title={t('panel.memoryNode.copyJson')} aria-label={t('panel.memoryNode.copyJson')}>⧉</button>
         {#if path !== ''}
           <button
             class="act-btn del"
             disabled={saving}
             onclick={handleDelete}
-            title={`Delete ${path}`}
-            aria-label="Delete key"
+            title={t('panel.memoryNode.deletePathTitle', { path })}
+            aria-label={t('panel.memoryNode.deleteAria')}
           >
             ×
           </button>
@@ -302,7 +303,7 @@
           <input
             class="inline-input key-in"
             type="text"
-            placeholder={isArray ? 'index' : 'key'}
+            placeholder={isArray ? t('panel.memoryNode.indexPlaceholder') : t('panel.memoryNode.keyPlaceholder')}
             bind:value={newKey}
             disabled={saving}
             onkeydown={(e) => {
@@ -319,7 +320,7 @@
           <input
             class="inline-input val-in"
             type="text"
-            placeholder="JSON value"
+            placeholder={t('panel.memoryNode.jsonValuePlaceholder')}
             bind:value={newValText}
             disabled={saving}
             onkeydown={(e) => {
@@ -332,14 +333,16 @@
               }
             }}
           />
-          <button class="mini-btn ok" disabled={saving} onclick={submitAdd} title="Add">✓</button>
-          <button class="mini-btn" disabled={saving} onclick={cancelAdd} title="Cancel">✕</button>
+          <button class="mini-btn ok" disabled={saving} onclick={submitAdd} title={t('panel.memoryNode.addBtn')}>✓</button>
+          <button class="mini-btn" disabled={saving} onclick={cancelAdd} title={t('common.cancel')}>✕</button>
           {#if addError}<span class="err-msg">{addError}</span>{/if}
         </div>
       {/if}
 
       {#if entries.length === 0 && !adding}
-        <div class="empty-obj" style="--depth:{depth + 1}">{isArray ? '(empty array)' : '(empty object)'}</div>
+        <div class="empty-obj" style="--depth:{depth + 1}">
+          {isArray ? t('panel.memoryNode.emptyArray') : t('panel.memoryNode.emptyObject')}
+        </div>
       {:else}
         {#each visibleEntries as [k, v] (k)}
           <MemoryNode
@@ -356,7 +359,10 @@
         {#if remainingCount > 0}
           <div class="more-row" style="--depth:{depth + 1}">
             <button class="more-btn" onclick={() => (visibleCount += PAGE_SIZE)}>
-              Show {Math.min(PAGE_SIZE, remainingCount)} more ({remainingCount} remaining)
+              {t('panel.memoryNode.showMore', {
+                count: Math.min(PAGE_SIZE, remainingCount),
+                remaining: remainingCount,
+              })}
             </button>
           </div>
         {/if}

@@ -3,6 +3,7 @@
   import { session } from '../../lib/state/session.svelte';
   import { ui } from '../../lib/state/ui.svelte';
   import { fmtNum } from '../../lib/game/format';
+  import { t } from '../../lib/i18n/index.svelte';
   import { badgeUrl } from './helpers';
 
   interface Season {
@@ -46,10 +47,18 @@
   let searchInput = $state('');
   let finding = $state(false);
   let searchFailShake = $state(false);
-  let findMsg = $state('');
+  let findState = $state<null | { kind: 'notFound' | 'notRanked'; query: string } | { kind: 'raw'; msg: string } | { kind: 'failed' }>(null);
   let mySeasonRank = $state<{ rank: number; score: number } | null>(null);
   let highlightRank = $state<number | null>(null);
   let failedBadges = $state<Record<string, boolean>>({});
+
+  let findMsg = $derived.by(() => {
+    if (!findState) return '';
+    if (findState.kind === 'notFound') return t('pages.leaderboard.errNotFound', { query: findState.query });
+    if (findState.kind === 'notRanked') return t('pages.leaderboard.errNotRanked', { query: findState.query });
+    if (findState.kind === 'raw') return findState.msg;
+    return t('pages.leaderboard.errSearchFailed');
+  });
 
   let listSeq = 0;
   let myRankSeq = 0;
@@ -97,7 +106,7 @@
       rows = [];
       users = {};
       totalCount = 0;
-      listError = e?.message || 'Failed to load leaderboard';
+      listError = e?.message || t('pages.leaderboard.errLoad');
     } finally {
       if (seq === listSeq) listLoading = false;
     }
@@ -138,7 +147,7 @@
     const q = username.trim();
     if (!q || !session.api) return;
     finding = true;
-    findMsg = '';
+    findState = null;
     try {
       const res = await session.api.leaderboardFind(q, mode, seasonId || undefined);
       let entry: any = null;
@@ -148,7 +157,7 @@
         entry = res.list[res.list.length - 1];
       }
       if (!entry || typeof entry.rank !== 'number') {
-        findMsg = `No ranking found for "${q}" in this season.`;
+        findState = { kind: 'notFound', query: q };
         highlightRank = null;
         triggerShake();
         return;
@@ -161,7 +170,12 @@
         await loadList();
       }
     } catch (e: any) {
-      findMsg = e?.message === 'result not found' ? `"${q}" is not ranked in this season.` : e?.message || 'Search failed';
+      findState =
+        e?.message === 'result not found'
+          ? { kind: 'notRanked', query: q }
+          : e?.message
+            ? { kind: 'raw', msg: e.message }
+            : { kind: 'failed' };
       highlightRank = null;
       triggerShake();
     } finally {
@@ -176,7 +190,7 @@
 
   function jumpToMyRank() {
     if (!mySeasonRank) return;
-    findMsg = '';
+    findState = null;
     highlightRank = mySeasonRank.rank;
     const targetPage = Math.floor(mySeasonRank.rank / PAGE_SIZE);
     if (targetPage !== page) {
@@ -192,7 +206,7 @@
     seasonId = id;
     page = 0;
     highlightRank = null;
-    findMsg = '';
+    findState = null;
   }
 
   function switchMode(next: 'world' | 'power') {
@@ -200,7 +214,7 @@
     mode = next;
     page = 0;
     highlightRank = null;
-    findMsg = '';
+    findState = null;
   }
 
   $effect(() => {
@@ -225,8 +239,8 @@
       <button
         type="button"
         class="lobby-back"
-        title="Back to Overview"
-        aria-label="Back to Overview"
+        title={t('pages.backToOverview')}
+        aria-label={t('pages.backToOverview')}
         onclick={() => (ui.page = 'overview')}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -236,14 +250,14 @@
 
       <div class="jumbo-head-row">
         <div class="jumbo-titles">
-          <h1>{mode === 'world' ? 'Expansion Rank' : 'Power Rank'}</h1>
+          <h1>{mode === 'world' ? t('pages.leaderboard.expansionRank') : t('pages.leaderboard.powerRank')}</h1>
           <div class="subtitle">
             {#if mode === 'world'}
-              The leaderboard of players expansion during a month. You earn rating points for upgrading any of your Controllers.<br />
-              In the end of the month, your rank is reset.
+              {t('pages.leaderboard.worldSubtitle1')}<br />
+              {t('pages.leaderboard.subtitleReset')}
             {:else}
-              The leaderboard of power gained during a month. You earn rating points for processing power in your Power Spawns.<br />
-              In the end of the month, your rank is reset.
+              {t('pages.leaderboard.powerSubtitle1')}<br />
+              {t('pages.leaderboard.subtitleReset')}
             {/if}
           </div>
         </div>
@@ -255,7 +269,7 @@
             class:active={mode === 'world'}
             onclick={() => switchMode('world')}
           >
-            Expansion Rank
+            {t('pages.leaderboard.expansionRank')}
           </button>
           <button
             type="button"
@@ -263,7 +277,7 @@
             class:active={mode === 'power'}
             onclick={() => switchMode('power')}
           >
-            Power Rank
+            {t('pages.leaderboard.powerRank')}
           </button>
         </div>
       </div>
@@ -274,12 +288,12 @@
       <!-- Right-floated official .my-rank-block -->
       {#if session.user}
         <div class="my-rank-block" class:power={mode === 'power'}>
-          <div class="my-rank-title">YOUR RANK</div>
+          <div class="my-rank-title">{t('pages.leaderboard.yourRank')}</div>
           {#if mySeasonRank}
             <button
               type="button"
               class="my-rank-value link"
-              title="Score: {fmtNum(mySeasonRank.score)} — click to jump to your rank"
+              title={t('pages.leaderboard.scoreJumpTip', { score: fmtNum(mySeasonRank.score) })}
               onclick={jumpToMyRank}
             >
               {mySeasonRank.rank + 1}
@@ -325,9 +339,9 @@
               {/if}
             </div>
           {:else if seasonsLoading}
-            <span class="muted">Loading seasons…</span>
+            <span class="muted">{t('pages.leaderboard.loadingSeasons')}</span>
           {:else}
-            <span class="switch-season static">Current season</span>
+            <span class="switch-season static">{t('pages.leaderboard.currentSeason')}</span>
           {/if}
         </h2>
       </div>
@@ -340,7 +354,7 @@
           </svg>
           <input
             type="text"
-            placeholder="Search by name"
+            placeholder={t('pages.leaderboard.searchPlaceholder')}
             bind:value={searchInput}
             disabled={finding}
           />
@@ -358,18 +372,18 @@
       <!-- Official .leaderboard-list borderless striped table -->
       <div class="leaderboard-list">
         {#if listLoading && rows.length === 0}
-          <div class="empty">Loading…</div>
+          <div class="empty">{t('pages.loading')}</div>
         {:else if listError}
           <div class="empty err">{listError}</div>
         {:else if rows.length === 0}
-          <div class="empty">No results yet</div>
+          <div class="empty">{t('pages.leaderboard.noResults')}</div>
         {:else}
           <table class="table table-striped" class:dim={listLoading}>
             <thead>
               <tr>
-                <th>Rank</th>
-                <th>Player</th>
-                <th class="score">{mode === 'world' ? 'Control points' : 'Power points'}</th>
+                <th>{t('pages.leaderboard.colRank')}</th>
+                <th>{t('pages.leaderboard.colPlayer')}</th>
+                <th class="score">{mode === 'world' ? t('pages.leaderboard.colControlPoints') : t('pages.leaderboard.colPowerPoints')}</th>
               </tr>
             </thead>
             <tbody>
@@ -404,10 +418,10 @@
           {#if totalPages > 1}
             <div class="pagination-container">
               <ul class="pagination">
-                <li class:disabled={page <= 0} title="First page">
+                <li class:disabled={page <= 0} title={t('pages.leaderboard.firstPage')}>
                   <button type="button" disabled={page <= 0} onclick={() => { page = 0; highlightRank = null; }}>«</button>
                 </li>
-                <li class:disabled={page <= 0} title="Previous page">
+                <li class:disabled={page <= 0} title={t('pages.leaderboard.prevPage')}>
                   <button type="button" disabled={page <= 0} onclick={() => { page = Math.max(0, page - 1); highlightRank = null; }}>‹</button>
                 </li>
                 {#each pageNumbers as p (p)}
@@ -415,10 +429,10 @@
                     <button type="button" onclick={() => { page = p; highlightRank = null; }}>{p + 1}</button>
                   </li>
                 {/each}
-                <li class:disabled={page >= totalPages - 1} title="Next page">
+                <li class:disabled={page >= totalPages - 1} title={t('pages.leaderboard.nextPage')}>
                   <button type="button" disabled={page >= totalPages - 1} onclick={() => { page = Math.min(totalPages - 1, page + 1); highlightRank = null; }}>›</button>
                 </li>
-                <li class:disabled={page >= totalPages - 1} title="Last page">
+                <li class:disabled={page >= totalPages - 1} title={t('pages.leaderboard.lastPage')}>
                   <button type="button" disabled={page >= totalPages - 1} onclick={() => { page = totalPages - 1; highlightRank = null; }}>»</button>
                 </li>
               </ul>

@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { ui } from '../../lib/state/ui.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
 
   let {
     title,
@@ -22,8 +23,8 @@
     <button
       type="button"
       class="fab-back"
-      title="Back to World"
-      aria-label="Back to World"
+      title={t('pages.backToWorld')}
+      aria-label={t('pages.backToWorld')}
       onclick={() => (ui.page = 'world')}
     >
       <svg viewBox="0 0 24 24" aria-hidden="true">

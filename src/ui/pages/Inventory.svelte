@@ -4,6 +4,7 @@
   import { ui } from '../../lib/state/ui.svelte';
   import { proxify } from '../../lib/api/http';
   import { badgeToDataUrl, normalizeBadge, type CustomBadgeShape } from '../../lib/game/badgeSvg';
+  import { t, type PagesKey } from '../../lib/i18n/index.svelte';
   import PageBar from './PageBar.svelte';
   import { jumpToRoom } from './helpers';
 
@@ -53,33 +54,55 @@
   type CategoryFilter = 'all' | 'active' | 'badge' | 'creep' | 'map' | 'wallGraffiti' | 'object';
   type SortMode = 'rarity-desc' | 'rarity-asc' | 'newest' | 'oldest' | 'room';
 
-  const TYPE_LABELS: Record<string, string> = {
-    badge: 'Badge',
-    creep: 'Creep',
-    wallGraffiti: 'Graffiti',
-    wallLandscape: 'Wall texture',
-    floorLandscape: 'Floor texture',
-    landscape: 'Landscape',
-    metadata: 'Skin',
-    object: 'Object',
+  const TYPE_LABEL_KEYS: Record<string, PagesKey> = {
+    badge: 'pages.inventory.typeBadge',
+    creep: 'pages.inventory.typeCreep',
+    wallGraffiti: 'pages.inventory.typeGraffiti',
+    wallLandscape: 'pages.inventory.typeWallLandscape',
+    floorLandscape: 'pages.inventory.typeFloorLandscape',
+    landscape: 'pages.inventory.typeLandscape',
+    metadata: 'pages.inventory.typeSkin',
+    object: 'pages.inventory.typeObject',
   };
 
-  const RARITY_INFO: Record<number, { label: string; color: string }> = {
-    1: { label: 'Common', color: '#6e787c' },
-    2: { label: 'Uncommon', color: '#558761' },
-    3: { label: 'Rare', color: '#567cc3' },
-    4: { label: 'Ultra Rare', color: '#f9499d' },
-    5: { label: 'Legendary', color: '#f0ea57' },
+  const RARITY_INFO: Record<number, { labelKey: PagesKey; color: string }> = {
+    1: { labelKey: 'pages.inventory.rarity1', color: '#6e787c' },
+    2: { labelKey: 'pages.inventory.rarity2', color: '#558761' },
+    3: { labelKey: 'pages.inventory.rarity3', color: '#567cc3' },
+    4: { labelKey: 'pages.inventory.rarity4', color: '#f9499d' },
+    5: { labelKey: 'pages.inventory.rarity5', color: '#f0ea57' },
   };
 
-  const ANIMATION_OPTIONS = [
-    { value: '', label: 'None' },
-    { value: 'slow', label: 'Slow' },
-    { value: 'fast', label: 'Fast' },
-    { value: 'blink', label: 'Blink' },
-    { value: 'neon', label: 'Neon' },
-    { value: 'flash', label: 'Flash' },
+  const ANIMATION_OPTIONS: { value: string; labelKey: PagesKey }[] = [
+    { value: '', labelKey: 'pages.inventory.animNone' },
+    { value: 'slow', labelKey: 'pages.inventory.animSlow' },
+    { value: 'fast', labelKey: 'pages.inventory.animFast' },
+    { value: 'blink', labelKey: 'pages.inventory.animBlink' },
+    { value: 'neon', labelKey: 'pages.inventory.animNeon' },
+    { value: 'flash', labelKey: 'pages.inventory.animFlash' },
   ];
+
+  const CATEGORY_TABS: { id: CategoryFilter; labelKey: PagesKey }[] = [
+    { id: 'all', labelKey: 'pages.inventory.catAll' },
+    { id: 'active', labelKey: 'pages.inventory.catActive' },
+    { id: 'badge', labelKey: 'pages.inventory.catBadges' },
+    { id: 'creep', labelKey: 'pages.inventory.catCreep' },
+    { id: 'map', labelKey: 'pages.inventory.catMap' },
+    { id: 'wallGraffiti', labelKey: 'pages.inventory.catGraffiti' },
+    { id: 'object', labelKey: 'pages.inventory.catObjects' },
+  ];
+
+  function typeLabel(type?: string): string {
+    if (!type) return '';
+    const key = TYPE_LABEL_KEYS[type];
+    return key ? t(key) : type;
+  }
+
+  function displayOptionLabel(opt: unknown): string {
+    if (opt === 'above') return t('pages.inventory.displayAbove');
+    if (opt === 'below') return t('pages.inventory.displayBelow');
+    return String(opt);
+  }
 
   const ROOM_SCOPED_TYPES = new Set(['wallLandscape', 'floorLandscape', 'landscape', 'wallGraffiti', 'object']);
 
@@ -104,7 +127,7 @@
 
   let themeMap = $derived.by(() => {
     const m: Record<string, string> = {};
-    for (const t of themes) m[t._id] = t.name;
+    for (const th of themes) m[th._id] = th.name;
     return m;
   });
 
@@ -122,12 +145,12 @@
     };
     for (const it of items) {
       if (it.active) c.active++;
-      const t = it.decoration?.type;
-      if (t === 'badge') c.badge++;
-      else if (t === 'creep') c.creep++;
-      else if (t === 'wallLandscape' || t === 'floorLandscape' || t === 'landscape') c.map++;
-      else if (t === 'wallGraffiti') c.wallGraffiti++;
-      else if (t === 'object') c.object++;
+      const dtype = it.decoration?.type;
+      if (dtype === 'badge') c.badge++;
+      else if (dtype === 'creep') c.creep++;
+      else if (dtype === 'wallLandscape' || dtype === 'floorLandscape' || dtype === 'landscape') c.map++;
+      else if (dtype === 'wallGraffiti') c.wallGraffiti++;
+      else if (dtype === 'object') c.object++;
     }
     return c;
   });
@@ -145,11 +168,12 @@
       if (category === 'object' && d.type !== 'object') return false;
       if (themeFilter && d.theme !== themeFilter) return false;
       if (q) {
-        const typeLabel = (TYPE_LABELS[d.type] || d.type || '').toLowerCase();
+        const lbl = typeLabel(d.type).toLowerCase();
+        const rawType = (d.type || '').toLowerCase();
         const themeName = (d.theme ? themeMap[d.theme] || '' : '').toLowerCase();
         const activeRoom = it.active && typeof it.active === 'object' ? String(it.active.room || '').toLowerCase() : '';
         const name = String(d.name || '').toLowerCase();
-        if (!name.includes(q) && !typeLabel.includes(q) && !themeName.includes(q) && !activeRoom.includes(q)) {
+        if (!name.includes(q) && !lbl.includes(q) && !rawType.includes(q) && !themeName.includes(q) && !activeRoom.includes(q)) {
           return false;
         }
       }
@@ -215,7 +239,8 @@
   }
 
   function rarityOf(r?: number) {
-    return RARITY_INFO[Number(r) || 1] || RARITY_INFO[1];
+    const info = RARITY_INFO[Number(r) || 1] || RARITY_INFO[1];
+    return { label: t(info.labelKey), color: info.color };
   }
 
   function prettyPropLabel(key: string, spec?: DecorationPropSpec): string {
@@ -324,7 +349,7 @@
   }
 
   function removeNameFilterTag(tag: string) {
-    const tags = nameFilterTags.filter((t) => t !== tag);
+    const tags = nameFilterTags.filter((item) => item !== tag);
     draftActive = { ...draftActive, nameFilter: tags.join('!SEP!') };
   }
 
@@ -389,7 +414,7 @@
         const room = String(payload.room || '').trim().toUpperCase();
         const shard = String(payload.shard || '').trim();
         if (!room || !/^[WE]\d+[NS]\d+$/.test(room)) {
-          actionError = 'Please enter or select a valid room name (e.g. W1N1).';
+          actionError = t('pages.inventory.errInvalidRoom');
           return;
         }
         payload.room = room;
@@ -403,7 +428,7 @@
       await api.activateDecoration(item._id, payload);
       await loadAll();
       session.notifyDecorationsChanged();
-      ui.showToast(`"${item.decoration.name}" activated`);
+      ui.showToast(t('pages.inventory.toastActivated', { name: item.decoration.name }));
       if (openBadgeAfter && item.decoration.type === 'badge' && item.decoration.badge) {
         selectedId = null;
         ui.openBadgeEditor(item.decoration.badge);
@@ -425,7 +450,7 @@
       await api.deactivateDecorations([item._id]);
       await loadAll();
       session.notifyDecorationsChanged();
-      ui.showToast(`"${item.decoration.name}" deactivated`);
+      ui.showToast(t('pages.inventory.toastDeactivated', { name: item.decoration.name }));
     } catch (e: any) {
       actionError = e?.message || String(e);
     } finally {
@@ -446,30 +471,30 @@
 
 <div class="inv-page">
   <PageBar
-    title="Inventory"
-    subtitle="Official badge skins, creep skins, map landscapes, graffiti, and object decorations"
+    title={t('pages.inventory.title')}
+    subtitle={t('pages.inventory.subtitle')}
     maxWidth="1160px"
   >
     {#snippet actions()}
       {#if session.isOfficial && session.user?.resources}
         <div class="res-pills">
-          <span class="res-pill cpu" title="CPU Unlocks">
+          <span class="res-pill cpu" title={t('pages.inventory.cpuUnlocks')}>
             <img src="/icons/resource-cpu-unlock.svg" alt="" />
             {session.user.resources.cpuUnlock || 0}
           </span>
-          <span class="res-pill pix" title="Pixels">
+          <span class="res-pill pix" title={t('pages.inventory.pixels')}>
             <img src="/icons/resource-pixel.svg" alt="" />
             {session.user.resources.pixel || 0}
           </span>
-          <span class="res-pill key" title="Access Keys">
+          <span class="res-pill key" title={t('pages.inventory.accessKeys')}>
             <img src="/icons/resource-access-key.svg" alt="" />
             {session.user.resources.accessKey || 0}
           </span>
         </div>
       {/if}
-      <button type="button" class="hdr-btn" onclick={() => ui.openBadgeEditor()}>Customize Badge</button>
+      <button type="button" class="hdr-btn" onclick={() => ui.openBadgeEditor()}>{t('pages.inventory.customizeBadge')}</button>
       <button type="button" class="hdr-btn primary" disabled={loading} onclick={() => loadAll()}>
-        {loading ? 'Loading…' : 'Refresh'}
+        {loading ? t('pages.loading') : t('pages.refresh')}
       </button>
     {/snippet}
   </PageBar>
@@ -478,39 +503,28 @@
     {#if unsupported}
       <div class="empty-box">
         <div class="empty-ico">✦</div>
-        <h3>Official Decorations Inventory</h3>
-        <p>
-          Cosmetic badge skins, map landscapes, graffiti, and creep skins are synced from the official Screeps server
-          (<code>screeps.com</code>). Private servers do not host the Inventory API.
-        </p>
-        <p class="sub">You can still customize your player badge colors and official symbols on this server.</p>
-        <button type="button" class="hdr-btn primary" onclick={() => ui.openBadgeEditor()}>Open Badge Editor</button>
+        <h3>{t('pages.inventory.unsupportedTitle')}</h3>
+        <p>{t('pages.inventory.unsupportedBody')}</p>
+        <p class="sub">{t('pages.inventory.unsupportedSub')}</p>
+        <button type="button" class="hdr-btn primary" onclick={() => ui.openBadgeEditor()}>{t('pages.inventory.openBadgeEditor')}</button>
       </div>
     {:else if error}
       <div class="err-banner">
-        <span>Failed to load inventory: {error}</span>
-        <button type="button" class="hdr-btn" onclick={() => loadAll()}>Retry</button>
+        <span>{t('pages.inventory.loadFailed', { error })}</span>
+        <button type="button" class="hdr-btn" onclick={() => loadAll()}>{t('pages.retry')}</button>
       </div>
     {:else}
       <!-- Filter bar -->
       <div class="toolbar">
         <div class="cat-tabs">
-          {#each [
-            { id: 'all' as const, label: 'All' },
-            { id: 'active' as const, label: 'Active' },
-            { id: 'badge' as const, label: 'Badges' },
-            { id: 'creep' as const, label: 'Creep Skins' },
-            { id: 'map' as const, label: 'Map Skins' },
-            { id: 'wallGraffiti' as const, label: 'Graffiti' },
-            { id: 'object' as const, label: 'Objects' },
-          ] as tab}
+          {#each CATEGORY_TABS as tab (tab.id)}
             <button
               type="button"
               class="cat-tab"
               class:active={category === tab.id}
               onclick={() => (category = tab.id)}
             >
-              <span>{tab.label}</span>
+              <span>{t(tab.labelKey)}</span>
               <span class="cnt">{counts[tab.id]}</span>
             </button>
           {/each}
@@ -518,24 +532,24 @@
 
         <div class="filters-right">
           {#if themes.length > 0}
-            <select class="flt-sel" bind:value={themeFilter} aria-label="Filter by theme">
-              <option value="">All Themes</option>
-              {#each themes as t (t._id)}
-                <option value={t._id}>{t.name}</option>
+            <select class="flt-sel" bind:value={themeFilter} aria-label={t('pages.inventory.filterThemeAria')}>
+              <option value="">{t('pages.inventory.allThemes')}</option>
+              {#each themes as th (th._id)}
+                <option value={th._id}>{th.name}</option>
               {/each}
             </select>
           {/if}
-          <select class="flt-sel" bind:value={sortMode} aria-label="Sort decorations">
-            <option value="rarity-desc">Rarity: High → Low</option>
-            <option value="rarity-asc">Rarity: Low → High</option>
-            <option value="newest">Newest first</option>
-            <option value="oldest">Oldest first</option>
-            <option value="room">Active room</option>
+          <select class="flt-sel" bind:value={sortMode} aria-label={t('pages.inventory.sortAria')}>
+            <option value="rarity-desc">{t('pages.inventory.sortRarityDesc')}</option>
+            <option value="rarity-asc">{t('pages.inventory.sortRarityAsc')}</option>
+            <option value="newest">{t('pages.inventory.sortNewest')}</option>
+            <option value="oldest">{t('pages.inventory.sortOldest')}</option>
+            <option value="room">{t('pages.inventory.sortRoom')}</option>
           </select>
           <input
             type="text"
             class="flt-search"
-            placeholder="Search skins or room…"
+            placeholder={t('pages.inventory.searchPlaceholder')}
             bind:value={search}
           />
         </div>
@@ -544,16 +558,14 @@
       {#if loading && items.length === 0}
         <div class="empty-box">
           <div class="spinner"></div>
-          <p>Loading your decorations inventory…</p>
+          <p>{t('pages.inventory.loadingList')}</p>
         </div>
       {:else if filteredItems.length === 0}
         <div class="empty-box">
           <div class="empty-ico">◈</div>
-          <h3>{items.length === 0 ? 'No decorations in inventory' : 'No matching decorations'}</h3>
+          <h3>{items.length === 0 ? t('pages.inventory.emptyTitle') : t('pages.inventory.noMatchTitle')}</h3>
           <p>
-            {items.length === 0
-              ? 'Decorations earned or traded on screeps.com (badge skins, map landscapes, creep skins, graffiti) will appear here.'
-              : 'Try adjusting your category, theme, or search filter.'}
+            {items.length === 0 ? t('pages.inventory.emptyDesc') : t('pages.inventory.noMatchDesc')}
           </p>
         </div>
       {:else}
@@ -581,20 +593,20 @@
                 {#if preview}
                   <img src={preview} alt={d?.name || ''} class:round={d?.type === 'badge'} loading="lazy" />
                 {:else}
-                  <span class="no-img">{TYPE_LABELS[d?.type] || d?.type || '?'}</span>
+                  <span class="no-img">{typeLabel(d?.type) || '?'}</span>
                 {/if}
-                <span class="type-pill">{TYPE_LABELS[d?.type] || d?.type}</span>
+                <span class="type-pill">{typeLabel(d?.type)}</span>
                 {#if item.active}
-                  <span class="active-dot" title="Active"></span>
+                  <span class="active-dot" title={t('pages.inventory.active')}></span>
                 {/if}
               </div>
               <div class="card-foot">
                 <span class="rarity-bar" title={rar.label}></span>
                 <div class="card-meta">
-                  <div class="card-name" title={d?.name}>{d?.name || 'Decoration'}</div>
+                  <div class="card-name" title={d?.name}>{d?.name || t('pages.inventory.decoration')}</div>
                   <div class="card-sub">
                     {#if item.active && !['creep', 'badge'].includes(d?.type)}
-                      <span class="st-lbl">Active in</span>
+                      <span class="st-lbl">{t('pages.inventory.activeIn')}</span>
                       {#if act?.room}
                         <button
                           type="button"
@@ -608,9 +620,9 @@
                         </button>
                       {/if}
                     {:else if item.active}
-                      <span class="st-global">Global active</span>
+                      <span class="st-global">{t('pages.inventory.globalActive')}</span>
                     {:else}
-                      <span class="st-off">Not active</span>
+                      <span class="st-off">{t('pages.inventory.notActive')}</span>
                     {/if}
                   </div>
                 </div>
@@ -634,7 +646,7 @@
     class="dlg-backdrop"
     role="dialog"
     aria-modal="true"
-    aria-label={d?.name || 'Decoration'}
+    aria-label={d?.name || t('pages.inventory.decoration')}
     tabindex="-1"
     onclick={(e) => {
       if (e.target === e.currentTarget) closeModal();
@@ -648,9 +660,9 @@
         <div class="dlg-title-wrap">
           <span class="dlg-rarity-dot" title={rar.label}></span>
           <div>
-            <h3>{d?.name || 'Decoration'}</h3>
+            <h3>{d?.name || t('pages.inventory.decoration')}</h3>
             <div class="dlg-sub">
-              <span>{TYPE_LABELS[d?.type] || d?.type}</span>
+              <span>{typeLabel(d?.type)}</span>
               <span>·</span>
               <span style="color:{rar.color}">{rar.label}</span>
               {#if d?.theme && themeMap[d.theme]}
@@ -660,7 +672,7 @@
             </div>
           </div>
         </div>
-        <button type="button" class="dlg-close" onclick={closeModal} aria-label="Close">×</button>
+        <button type="button" class="dlg-close" onclick={closeModal} aria-label={t('pages.close')}>×</button>
       </header>
 
       <div class="dlg-body">
@@ -669,7 +681,7 @@
             {#if bigPreview}
               <img src={bigPreview} alt={d?.name || ''} class:round={d?.type === 'badge'} />
             {:else}
-              <span class="no-img">{TYPE_LABELS[d?.type] || d?.type}</span>
+              <span class="no-img">{typeLabel(d?.type)}</span>
             {/if}
           </div>
           {#if d?.groupDescription}
@@ -677,7 +689,7 @@
           {/if}
           <div class="dlg-status-box">
             {#if selectedItem.active}
-              <span class="st-badge on">Active</span>
+              <span class="st-badge on">{t('pages.inventory.active')}</span>
               {#if activeObj?.room}
                 <button
                   type="button"
@@ -687,14 +699,14 @@
                     jumpToRoom(String(activeObj.room), activeObj.shard ? String(activeObj.shard) : null);
                   }}
                 >
-                  Open {activeObj.shard ? `${activeObj.shard}/` : ''}{activeObj.room} →
+                  {t('pages.inventory.openRoom', { room: `${activeObj.shard ? `${activeObj.shard}/` : ''}${activeObj.room}` })}
                 </button>
               {:else}
-                <span class="st-global">Applies globally across all shards</span>
+                <span class="st-global">{t('pages.inventory.globalApplies')}</span>
               {/if}
             {:else}
-              <span class="st-badge off">Inactive</span>
-              <span class="st-off">Configure options and activate below</span>
+              <span class="st-badge off">{t('pages.inventory.inactive')}</span>
+              <span class="st-off">{t('pages.inventory.configureBelow')}</span>
             {/if}
           </div>
         </div>
@@ -702,13 +714,10 @@
         <div class="dlg-right">
           {#if d?.type === 'badge'}
             <div class="info-note">
-              <p>
-                Activating a Badge Skin unlocks its custom vector symbol inside the <strong>Badge Editor</strong>, where
-                you can combine it with any 3 colors and equip it on your profile, spawns, creeps, and rooms.
-              </p>
+              <p>{t('pages.inventory.badgeNote')}</p>
               {#if selectedItem.active && d.badge}
                 <button type="button" class="dlg-btn primary" onclick={() => equipBadge(selectedItem)}>
-                  Customize &amp; Equip in Badge Editor
+                  {t('pages.inventory.customizeAndEquip')}
                 </button>
               {/if}
             </div>
@@ -716,10 +725,10 @@
             <!-- Target Shard & Room for room-scoped skins -->
             {#if isRoomScoped(d?.type)}
               <div class="form-section">
-                <div class="sec-title">Target Room</div>
+                <div class="sec-title">{t('pages.inventory.targetRoom')}</div>
                 <div class="room-row">
                   <label class="fld">
-                    <span>Shard</span>
+                    <span>{t('pages.inventory.shard')}</span>
                     <select
                       value={String(draftActive.shard || '')}
                       onchange={(e) => {
@@ -734,18 +743,18 @@
                     </select>
                   </label>
                   <label class="fld grow">
-                    <span>Room Name</span>
+                    <span>{t('pages.inventory.roomName')}</span>
                     <input
                       type="text"
                       value={String(draftActive.room || '')}
-                      placeholder="e.g. W1N1"
+                      placeholder={t('pages.inventory.roomExample')}
                       oninput={(e) => setDraftProp('room', (e.currentTarget as HTMLInputElement).value.toUpperCase())}
                     />
                   </label>
                 </div>
                 {#if roomsForDraftShard.length > 0}
                   <div class="my-rooms-chips">
-                    <span class="chips-lbl">My rooms:</span>
+                    <span class="chips-lbl">{t('pages.inventory.myRooms')}</span>
                     {#each roomsForDraftShard as rm (rm)}
                       <button
                         type="button"
@@ -764,14 +773,14 @@
             <!-- Dynamic editable decoration.props -->
             {#if editableProps.length > 0}
               <div class="form-section">
-                <div class="sec-title">Appearance &amp; Settings</div>
+                <div class="sec-title">{t('pages.inventory.appearanceSettings')}</div>
                 <div class="props-list">
                   {#each editableProps as [key, spec] (key)}
                     {#if key === 'nameFilter'}
                       <div class="prop-block">
                         <div class="prop-lbl">
                           <span>{prettyPropLabel(key, spec)}</span>
-                          <span class="prop-hint">Leave empty to match all creeps</span>
+                          <span class="prop-hint">{t('pages.inventory.nameFilterHint')}</span>
                         </div>
                         <div class="tag-editor">
                           {#each nameFilterTags as tag (tag)}
@@ -783,7 +792,7 @@
                           <div class="tag-add-row">
                             <input
                               type="text"
-                              placeholder="Add creep name filter…"
+                              placeholder={t('pages.inventory.nameFilterPlaceholder')}
                               bind:value={nameFilterInput}
                               onkeydown={(e) => {
                                 if (e.key === 'Enter') {
@@ -792,7 +801,7 @@
                                 }
                               }}
                             />
-                            <button type="button" class="mini-btn" onclick={addNameFilterTag}>Add</button>
+                            <button type="button" class="mini-btn" onclick={addNameFilterTag}>{t('pages.inventory.add')}</button>
                           </div>
                         </div>
                       </div>
@@ -838,7 +847,7 @@
                           onchange={(e) => setDraftProp(key, (e.currentTarget as HTMLSelectElement).value)}
                         >
                           {#each ANIMATION_OPTIONS as opt (opt.value)}
-                            <option value={opt.value}>{opt.label}</option>
+                            <option value={opt.value}>{t(opt.labelKey)}</option>
                           {/each}
                         </select>
                       </div>
@@ -854,7 +863,7 @@
                               class:active={draftActive[key] === opt}
                               onclick={() => setDraftProp(key, opt)}
                             >
-                              {String(opt)}
+                              {displayOptionLabel(opt)}
                             </button>
                           {/each}
                         </div>
@@ -910,24 +919,24 @@
       <footer class="dlg-foot">
         {#if selectedItem.active}
           <button type="button" class="dlg-btn danger" disabled={actionBusy} onclick={deactivateSelected}>
-            {actionBusy ? 'Working…' : 'Deactivate'}
+            {actionBusy ? t('pages.inventory.working') : t('pages.inventory.deactivate')}
           </button>
         {/if}
         <div class="dlg-foot-right">
-          <button type="button" class="dlg-btn ghost" disabled={actionBusy} onclick={closeModal}>Close</button>
+          <button type="button" class="dlg-btn ghost" disabled={actionBusy} onclick={closeModal}>{t('pages.close')}</button>
           {#if d?.type === 'badge'}
             {#if !selectedItem.active}
               <button type="button" class="dlg-btn primary" disabled={actionBusy} onclick={() => activateSelected(true)}>
-                {actionBusy ? 'Activating…' : 'Activate & Customize'}
+                {actionBusy ? t('pages.inventory.activating') : t('pages.inventory.activateCustomize')}
               </button>
             {:else if d.badge}
               <button type="button" class="dlg-btn primary" onclick={() => equipBadge(selectedItem)}>
-                Open in Badge Editor
+                {t('pages.inventory.openInBadgeEditor')}
               </button>
             {/if}
           {:else}
             <button type="button" class="dlg-btn primary" disabled={actionBusy} onclick={() => activateSelected(false)}>
-              {actionBusy ? 'Saving…' : selectedItem.active ? 'Update Settings' : 'Activate'}
+              {actionBusy ? t('pages.saving') : selectedItem.active ? t('pages.inventory.updateSettings') : t('pages.inventory.activate')}
             </button>
           {/if}
         </div>

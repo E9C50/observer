@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { fmtNum, fmtRound } from '../../lib/game/format';
   import type { StoreInfo } from './helpers';
   import ResourceBadge from './ResourceBadge.svelte';
@@ -9,17 +10,25 @@
     showEmpty?: boolean;
   }
 
-  let { store, title = 'Store', showEmpty = false }: Props = $props();
+  let { store, title, showEmpty = false }: Props = $props();
 
+  let displayTitle = $derived(title === undefined ? t('aside.store') : title);
   let hasPerResourceCap = $derived(store.entries.some((e) => e.capacity !== undefined && e.capacity > 0));
   let showTotalSummary = $derived(store.totalCapacity !== null && store.totalCapacity > 0 && !hasPerResourceCap);
+
+  function resourceLabel(res: string): string {
+    if (res === 'energy') return t('aside.energy');
+    if (res === 'power') return t('aside.power');
+    if (res === 'G') return t('aside.ghodium');
+    return res;
+  }
 </script>
 
 {#if store.hasData || showEmpty}
   {#if hasPerResourceCap && store.entries.length <= 2}
     {#each store.entries as entry (entry.resource)}
       <div class="prop-line">
-        <span class="label">{entry.resource === 'energy' ? 'Energy' : entry.resource === 'power' ? 'Power' : entry.resource === 'G' ? 'Ghodium' : entry.resource}:</span>
+        <span class="label">{resourceLabel(entry.resource)}:</span>
         <span class="value" title="{fmtNum(entry.amount)}{entry.capacity ? ` / ${fmtNum(entry.capacity)}` : ''}">
           {fmtRound(entry.amount)}{#if entry.capacity !== undefined && entry.capacity > 0} / {fmtRound(entry.capacity)}{/if}
         </span>
@@ -28,7 +37,7 @@
   {:else}
     <div class="body">
       <div class="body-header">
-        <span class="label">{title}</span>
+        <span class="label">{displayTitle}</span>
         {#if showTotalSummary && store.totalCapacity !== null}
           <span class="pull-right" title="{fmtNum(store.used)} / {fmtNum(store.totalCapacity)}">
             {fmtRound(store.used)} / {fmtRound(store.totalCapacity)}
@@ -38,7 +47,7 @@
         {/if}
       </div>
       {#if store.entries.length === 0}
-        <div class="empty">Empty</div>
+        <div class="empty">{t('aside.empty')}</div>
       {:else}
         <table class="carry-resource">
           <tbody>

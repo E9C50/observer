@@ -23,6 +23,7 @@
   import { search, searchKeymap, highlightSelectionMatches } from '@codemirror/search';
   import { session } from '../../lib/state/session.svelte';
   import { ui } from '../../lib/state/ui.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
   import { screepsCompletionSource, screepsThemeExtension } from './screepsAutocomplete';
 
   interface Props {
@@ -314,9 +315,9 @@
     try {
       await fetchBranches();
       await loadBranchCode(currentBranch || undefined);
-      ui.showToast(`Reloaded branch "${currentBranch}"`);
+      ui.showToast(t('panel.script.toastReloaded', { branch: currentBranch }));
     } catch (e: any) {
-      ui.showToast('Reload failed: ' + (e?.message || e), 'error');
+      ui.showToast(t('panel.script.toastReloadFailed', { error: e?.message || e }), 'error');
     }
   }
 
@@ -335,10 +336,10 @@
       savedModules = cloneModulesMap(payload);
       remoteUpdatePending = null;
       confirmReloadDirty = false;
-      ui.showToast(`Committed "${currentBranch}"`);
+      ui.showToast(t('panel.script.toastCommitted', { branch: currentBranch }));
     } catch (e: any) {
       lastCommitHash = '';
-      ui.showToast('Commit failed: ' + (e?.message || e), 'error');
+      ui.showToast(t('panel.script.toastCommitFailed', { error: e?.message || e }), 'error');
     } finally {
       committing = false;
     }
@@ -347,7 +348,7 @@
   function revertCode() {
     if (!isDirty || committing) return;
     applyLoadedModules(savedModules, currentModule);
-    ui.showToast('Reverted unsaved changes');
+    ui.showToast(t('panel.script.toastReverted'));
   }
 
   function addNewModule(e: Event) {
@@ -401,9 +402,9 @@
     try {
       await session.api.setActiveBranch(name, 'activeWorld');
       branches = branches.map((b) => ({ ...b, activeWorld: b.branch === name }));
-      ui.showToast(`Active world branch set to "${name}"`);
+      ui.showToast(t('panel.script.toastActiveSet', { branch: name }));
     } catch (e: any) {
-      ui.showToast('Set active failed: ' + (e?.message || e), 'error');
+      ui.showToast(t('panel.script.toastActiveFailed', { error: e?.message || e }), 'error');
     } finally {
       branchBusy = false;
     }
@@ -422,7 +423,7 @@
     const target = cloneNewName.trim();
     if (!target) return;
     if (branches.some((b) => b.branch === target)) {
-      ui.showToast(`Branch "${target}" already exists`, 'error');
+      ui.showToast(t('panel.script.toastBranchExists', { branch: target }), 'error');
       return;
     }
     branchBusy = true;
@@ -437,9 +438,9 @@
       cloneNewName = '';
       showBranches = false;
       await loadBranchCode(target);
-      ui.showToast(`Created branch "${target}"`);
+      ui.showToast(t('panel.script.toastBranchCreated', { branch: target }));
     } catch (e: any) {
-      ui.showToast('Clone branch failed: ' + (e?.message || e), 'error');
+      ui.showToast(t('panel.script.toastCloneFailed', { error: e?.message || e }), 'error');
     } finally {
       branchBusy = false;
     }
@@ -452,13 +453,13 @@
     try {
       await session.api.deleteBranch(name);
       const list = await fetchBranches();
-      ui.showToast(`Deleted branch "${name}"`);
+      ui.showToast(t('panel.script.toastBranchDeleted', { branch: name }));
       if (currentBranch === name) {
         const fallback = list.find((b) => b.activeWorld)?.branch || list[0]?.branch || 'default';
         await loadBranchCode(fallback);
       }
     } catch (e: any) {
-      ui.showToast('Delete branch failed: ' + (e?.message || e), 'error');
+      ui.showToast(t('panel.script.toastDeleteBranchFailed', { error: e?.message || e }), 'error');
     } finally {
       branchBusy = false;
     }
@@ -469,7 +470,7 @@
     remoteUpdatePending = null;
     if (pending?.modules) {
       applyLoadedModules(pending.modules, currentModule);
-      ui.showToast('Loaded remote code');
+      ui.showToast(t('panel.script.toastRemoteLoaded'));
     } else {
       await loadBranchCode(currentBranch);
     }
@@ -495,7 +496,7 @@
       a.click();
       URL.revokeObjectURL(url);
     } catch {
-      ui.showToast('Failed to decode binary module', 'error');
+      ui.showToast(t('panel.script.toastBinaryDecodeFailed'), 'error');
     }
   }
 
@@ -586,7 +587,7 @@
       if (!isDirty) {
         if (incoming) {
           applyLoadedModules(incoming, currentModule);
-          ui.showToast(`Remote code updated on "${currentBranch}"`);
+          ui.showToast(t('panel.script.toastRemoteUpdated', { branch: currentBranch }));
         } else {
           loadBranchCode(currentBranch);
         }
@@ -615,7 +616,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<section class="script" aria-label="Script editor" onkeydown={onSectionKeydown}>
+<section class="script" aria-label={t('panel.script.editorAria')} onkeydown={onSectionKeydown}>
   <div class="sidebar">
     <div class="branch-bar">
       <button
@@ -625,9 +626,9 @@
           confirmSwitchBranch = null;
           confirmDeleteBranch = null;
         }}
-        title="Toggle branches drawer"
+        title={t('panel.script.toggleBranchesTitle')}
       >
-        <span class="branch-note">BRANCH</span>
+        <span class="branch-note">{t('panel.script.branchNote')}</span>
         <span class="branch-name">{currentBranch || '—'}</span>
         <span class="branch-caret">{showBranches ? '▴' : '▾'}</span>
       </button>
@@ -636,17 +637,17 @@
         <button
           class="bar-icon"
           onclick={refreshAll}
-          title={confirmReloadDirty ? 'Click again to discard edits & reload' : 'Refresh branches & code'}
+          title={confirmReloadDirty ? t('panel.script.reloadDirtyTitle') : t('panel.script.refreshTitle')}
           class:warn-btn={confirmReloadDirty}
-          aria-label="Refresh code"
+          aria-label={t('panel.script.refreshAria')}
         >
           ↻
         </button>
         <button
           class="bar-icon"
           onclick={() => openCloneForm(currentBranch)}
-          title="New / Clone branch"
-          aria-label="New or clone branch"
+          title={t('panel.script.newCloneTitle')}
+          aria-label={t('panel.script.newCloneAria')}
         >
           +
         </button>
@@ -655,40 +656,40 @@
 
     {#if confirmReloadDirty}
       <div class="inline-confirm">
-        <span>Discard edits?</span>
-        <button class="c-yes" onclick={refreshAll}>Reload</button>
-        <button class="c-no" onclick={() => (confirmReloadDirty = false)}>Cancel</button>
+        <span>{t('panel.script.discardEdits')}</span>
+        <button class="c-yes" onclick={refreshAll}>{t('panel.reload')}</button>
+        <button class="c-no" onclick={() => (confirmReloadDirty = false)}>{t('common.cancel')}</button>
       </div>
     {/if}
 
     {#if showBranches}
       <div class="branches-drawer">
         <div class="section-hdr">
-          <span>BRANCHES</span>
-          <button class="hdr-link" onclick={() => openCloneForm(currentBranch)}>+ Clone</button>
+          <span>{t('panel.script.branchesHeader')}</span>
+          <button class="hdr-link" onclick={() => openCloneForm(currentBranch)}>{t('panel.script.cloneBtn')}</button>
         </div>
 
         {#if cloneFormOpen}
           <form class="clone-form" onsubmit={submitCloneBranch}>
-            <label class="cf-label" for="clone-src">From</label>
+            <label class="cf-label" for="clone-src">{t('panel.script.cloneFrom')}</label>
             <select id="clone-src" bind:value={cloneSourceBranch}>
-              <option value="">(empty branch)</option>
+              <option value="">{t('panel.script.emptyBranch')}</option>
               {#each branches as b}
                 <option value={b.branch}>{b.branch}</option>
               {/each}
             </select>
             <input
               type="text"
-              placeholder="New branch name..."
+              placeholder={t('panel.script.newBranchPlaceholder')}
               bind:value={cloneNewName}
               disabled={branchBusy}
             />
             <div class="cf-btns">
               <button class="btn small primary" type="submit" disabled={branchBusy || !cloneNewName.trim()}>
-                Create
+                {t('panel.script.create')}
               </button>
               <button class="btn small" type="button" onclick={() => (cloneFormOpen = false)}>
-                Cancel
+                {t('common.cancel')}
               </button>
             </div>
           </form>
@@ -699,21 +700,21 @@
             <div class="branch-item" class:current={b.branch === currentBranch}>
               {#if confirmSwitchBranch === b.branch}
                 <div class="branch-confirm">
-                  <span>Discard edits &amp; switch?</span>
-                  <button class="c-yes" onclick={() => performSwitchBranch(b.branch)}>Yes</button>
-                  <button class="c-no" onclick={() => (confirmSwitchBranch = null)}>No</button>
+                  <span>{t('panel.script.discardAndSwitch')}</span>
+                  <button class="c-yes" onclick={() => performSwitchBranch(b.branch)}>{t('panel.script.yes')}</button>
+                  <button class="c-no" onclick={() => (confirmSwitchBranch = null)}>{t('panel.script.no')}</button>
                 </div>
               {:else if confirmDeleteBranch === b.branch}
                 <div class="branch-confirm">
-                  <span>Delete "{b.branch}"?</span>
-                  <button class="c-yes danger" onclick={() => performDeleteBranch(b.branch)}>Delete</button>
-                  <button class="c-no" onclick={() => (confirmDeleteBranch = null)}>No</button>
+                  <span>{t('panel.script.deleteBranchConfirm', { branch: b.branch })}</span>
+                  <button class="c-yes danger" onclick={() => performDeleteBranch(b.branch)}>{t('common.delete')}</button>
+                  <button class="c-no" onclick={() => (confirmDeleteBranch = null)}>{t('panel.script.no')}</button>
                 </div>
               {:else}
                 <button class="branch-pick" onclick={() => requestSwitchBranch(b.branch)}>
                   <span class="b-title">{b.branch}</span>
                   {#if b.activeWorld}
-                    <span class="active-tag">ACTIVE</span>
+                    <span class="active-tag">{t('panel.script.activeTag')}</span>
                   {/if}
                 </button>
                 <div class="b-actions">
@@ -722,7 +723,7 @@
                       class="b-act"
                       disabled={branchBusy}
                       onclick={() => setActiveWorldBranch(b.branch)}
-                      title="Set as active world branch"
+                      title={t('panel.script.setActiveTitle')}
                     >
                       ★
                     </button>
@@ -731,7 +732,7 @@
                     class="b-act"
                     disabled={branchBusy}
                     onclick={() => openCloneForm(b.branch)}
-                    title="Clone branch"
+                    title={t('panel.script.cloneBranchTitle')}
                   >
                     ⧉
                   </button>
@@ -740,7 +741,7 @@
                       class="b-act del"
                       disabled={branchBusy}
                       onclick={() => (confirmDeleteBranch = b.branch)}
-                      title="Delete branch"
+                      title={t('panel.script.deleteBranchTitle')}
                     >
                       ×
                     </button>
@@ -754,7 +755,7 @@
     {:else}
       <div class="modules-pane">
         <div class="section-hdr">
-          <span>MODULES</span>
+          <span>{t('panel.script.modulesHeader')}</span>
           <span class="mod-count">{sortedModuleNames.length}</span>
         </div>
 
@@ -770,17 +771,17 @@
             >
               {#if confirmDeleteModule === name}
                 <div class="mod-confirm">
-                  <span class="mc-txt">Remove {name}?</span>
+                  <span class="mc-txt">{t('panel.script.removeModuleConfirm', { name })}</span>
                   <button class="c-yes danger" onclick={() => deleteModule(name)}>✓</button>
                   <button class="c-no" onclick={() => (confirmDeleteModule = null)}>✕</button>
                 </div>
               {:else}
                 <button class="mod-btn" onclick={() => selectModule(name)} title={name}>
                   <span class="mod-name">
-                    {name}{#if dirty}<span class="dirty-mark" title="Unsaved changes">*</span>{/if}
+                    {name}{#if dirty}<span class="dirty-mark" title={t('panel.script.unsavedChanges')}>*</span>{/if}
                   </span>
                   {#if binary}
-                    <span class="bin-tag">Binary</span>
+                    <span class="bin-tag">{t('panel.script.binaryTag')}</span>
                   {/if}
                 </button>
                 {#if !isMain}
@@ -790,8 +791,8 @@
                       e.stopPropagation();
                       confirmDeleteModule = name;
                     }}
-                    title={`Delete module ${name}`}
-                    aria-label={`Delete module ${name}`}
+                    title={t('panel.script.deleteModuleTitle', { name })}
+                    aria-label={t('panel.script.deleteModuleTitle', { name })}
                   >
                     ×
                   </button>
@@ -806,7 +807,7 @@
             type="text"
             class:invalid={newModuleInvalid}
             bind:value={newModuleName}
-            placeholder="+ New module name..."
+            placeholder={t('panel.script.newModulePlaceholder')}
             spellcheck="false"
             autocomplete="off"
           />
@@ -818,17 +819,18 @@
   <div class="editor-area">
     {#if loadError}
       <div class="banner err-banner">
-        <span>Failed to load code: {loadError}</span>
-        <button class="btn small" onclick={initLoad}>Retry</button>
+        <span>{t('panel.script.loadCodeFailed', { error: loadError })}</span>
+        <button class="btn small" onclick={initLoad}>{t('common.retry')}</button>
       </div>
     {/if}
 
     {#if remoteUpdatePending}
+      {@const remoteParts = t('panel.script.remoteUpdatedBanner', { branch: '\0' }).split('\0')}
       <div class="banner remote-banner">
-        <span>Remote code updated on <b>{currentBranch}</b></span>
+        <span>{remoteParts[0]}<b>{currentBranch}</b>{remoteParts[1] ?? ''}</span>
         <div class="banner-btns">
-          <button class="btn small primary" onclick={acceptRemoteReload}>Reload</button>
-          <button class="btn small" onclick={() => (remoteUpdatePending = null)}>Dismiss</button>
+          <button class="btn small primary" onclick={acceptRemoteReload}>{t('panel.reload')}</button>
+          <button class="btn small" onclick={() => (remoteUpdatePending = null)}>{t('panel.script.dismiss')}</button>
         </div>
       </div>
     {/if}
@@ -840,7 +842,7 @@
         class="binary-pane"
         class:drag-over={binaryDragOver}
         role="region"
-        aria-label="Binary module"
+        aria-label={t('panel.script.binaryModule')}
         ondragover={(e) => {
           e.preventDefault();
           binaryDragOver = true;
@@ -851,24 +853,27 @@
         <div class="binary-box">
           <div class="bin-title">{currentModule}</div>
           <div class="bin-meta">
-            Binary module · {(binarySizeBytes(currentValue) / 1024).toFixed(2)} KB ({binarySizeBytes(currentValue)} bytes)
+            {t('panel.script.binaryMeta', {
+              kb: (binarySizeBytes(currentValue) / 1024).toFixed(2),
+              bytes: binarySizeBytes(currentValue),
+            })}
           </div>
           <div class="bin-actions">
             <button class="btn small" onclick={() => downloadBinary(currentModule, currentValue)}>
-              Download Binary
+              {t('panel.script.downloadBinary')}
             </button>
             <label class="btn small primary upload-lbl">
-              Replace File…
+              {t('panel.script.replaceFile')}
               <input type="file" onchange={onBinaryFileInput} />
             </label>
           </div>
-          <div class="bin-hint">Or drop a file here to replace binary module contents.</div>
+          <div class="bin-hint">{t('panel.script.binaryDropHint')}</div>
         </div>
       </div>
     {/if}
 
     {#if loading}
-      <div class="loading-overlay">Loading branch…</div>
+      <div class="loading-overlay">{t('panel.script.loadingBranch')}</div>
     {/if}
   </div>
 
@@ -879,14 +884,14 @@
         class:loading={committing}
         disabled={!isDirty || committing || loading}
         onclick={commitCode}
-        title="Commit changes (Ctrl/Cmd+S)"
-        aria-label="Commit changes"
+        title={t('panel.script.commitTitle')}
+        aria-label={t('panel.script.commitAria')}
       >
         <svg viewBox="0 0 16 16" class="ctrl-ico" aria-hidden="true">
           <path d="M6.2 11.7L2.5 8l1.1-1.1 2.6 2.6 6.2-6.2 1.1 1.1-7.3 7.3z" />
         </svg>
       </button>
-      <span class="ctrl-label" class:disabled={!isDirty || committing}>Commit</span>
+      <span class="ctrl-label" class:disabled={!isDirty || committing}>{t('panel.script.commit')}</span>
     </div>
 
     <div class="ctrl-item">
@@ -894,8 +899,8 @@
         class="round-btn revert-btn"
         disabled={!isDirty || committing || loading}
         onclick={revertCode}
-        title="Revert unsaved changes"
-        aria-label="Revert changes"
+        title={t('panel.script.revertTitle')}
+        aria-label={t('panel.script.revertAria')}
       >
         <svg viewBox="0 0 16 16" class="ctrl-ico" aria-hidden="true">
           <path
@@ -903,16 +908,16 @@
           />
         </svg>
       </button>
-      <span class="ctrl-label" class:disabled={!isDirty || committing}>Revert</span>
+      <span class="ctrl-label" class:disabled={!isDirty || committing}>{t('panel.script.revert')}</span>
     </div>
 
     <div class="sync-status">
       {#if committing}
-        Saving…
+        {t('panel.script.saving')}
       {:else if isDirty}
-        <span class="dirty-count">{dirtySet.size + deletedCount} chg</span>
+        <span class="dirty-count">{t('panel.script.changesCount', { count: dirtySet.size + deletedCount })}</span>
       {:else}
-        Synced
+        {t('panel.script.synced')}
       {/if}
     </div>
   </div>

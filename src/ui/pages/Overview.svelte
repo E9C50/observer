@@ -3,6 +3,7 @@
   import { session } from '../../lib/state/session.svelte';
   import { ui } from '../../lib/state/ui.svelte';
   import { gclLevel, gplLevel, fmtNum } from '../../lib/game/format';
+  import { t, type PagesKey } from '../../lib/i18n/index.svelte';
   import RoomThumbnail from './RoomThumbnail.svelte';
   import Punchcard, { type PunchPoint } from './Punchcard.svelte';
   import ProfileStatsStrip from './ProfileStatsStrip.svelte';
@@ -18,21 +19,21 @@
 
   interface StatMeta {
     id: string;
-    label: string;
-    roomLabel: string;
-    unit: string;
+    labelKey: PagesKey;
+    roomLabelKey: PagesKey;
+    unitKey: PagesKey;
     color: string;
   }
 
   // Exact official overview.html & overview-room.html stat options & colors
   const STATS: StatMeta[] = [
-    { id: 'energyControl', label: 'Control points', roomLabel: 'Control points', unit: 'points', color: '#A7FFEB' },
-    { id: 'energyHarvested', label: 'Energy harvested', roomLabel: 'Energy harvested', unit: 'energy points', color: '#ffe56d' },
-    { id: 'energyConstruction', label: 'Energy spent on construction', roomLabel: 'Construction points', unit: 'points', color: '#ddd' },
-    { id: 'energyCreeps', label: 'Energy spent on creeps', roomLabel: 'Energy spent on creeps', unit: 'energy points', color: '#ddd' },
-    { id: 'creepsProduced', label: 'Creeps produced', roomLabel: 'Creeps produced', unit: 'creep body parts', color: '#65fd62' },
-    { id: 'creepsLost', label: 'Creeps lost', roomLabel: 'Creeps lost', unit: 'creep body parts', color: '#f96e76' },
-    { id: 'powerProcessed', label: 'Power processed', roomLabel: 'Power processed', unit: 'power points', color: '#E04040' },
+    { id: 'energyControl', labelKey: 'pages.overview.statControl', roomLabelKey: 'pages.overview.statControl', unitKey: 'pages.overview.unitPoints', color: '#A7FFEB' },
+    { id: 'energyHarvested', labelKey: 'pages.overview.statHarvested', roomLabelKey: 'pages.overview.statHarvested', unitKey: 'pages.overview.unitEnergy', color: '#ffe56d' },
+    { id: 'energyConstruction', labelKey: 'pages.overview.statConstruction', roomLabelKey: 'pages.overview.statConstructionShort', unitKey: 'pages.overview.unitPoints', color: '#ddd' },
+    { id: 'energyCreeps', labelKey: 'pages.overview.statCreeps', roomLabelKey: 'pages.overview.statCreeps', unitKey: 'pages.overview.unitEnergy', color: '#ddd' },
+    { id: 'creepsProduced', labelKey: 'pages.overview.statCreepsProduced', roomLabelKey: 'pages.overview.statCreepsProduced', unitKey: 'pages.overview.unitBodyParts', color: '#65fd62' },
+    { id: 'creepsLost', labelKey: 'pages.overview.statCreepsLost', roomLabelKey: 'pages.overview.statCreepsLost', unitKey: 'pages.overview.unitBodyParts', color: '#f96e76' },
+    { id: 'powerProcessed', labelKey: 'pages.overview.statPower', roomLabelKey: 'pages.overview.statPower', unitKey: 'pages.overview.unitPower', color: '#E04040' },
   ];
 
   // Exact official overview-room.html row order
@@ -46,10 +47,10 @@
     'powerProcessed',
   ];
 
-  const INTERVALS: { value: number; label: string }[] = [
-    { value: 8, label: '1 hour' },
-    { value: 180, label: '24 hours' },
-    { value: 1440, label: '7 days' },
+  const INTERVALS: { value: number; labelKey: PagesKey }[] = [
+    { value: 8, labelKey: 'pages.overview.interval1h' },
+    { value: 180, labelKey: 'pages.overview.interval24h' },
+    { value: 1440, labelKey: 'pages.overview.interval7d' },
   ];
 
   // Exact official offsetLabels from build.min.js
@@ -165,7 +166,7 @@
       }
     } catch (e: any) {
       if (seq !== reqSeq) return;
-      error = e?.message || 'Overview endpoint unavailable';
+      error = e?.message || t('pages.overview.errUnavailable');
     }
 
     // Fallback to user/stats for totals if server omitted overview.totals
@@ -233,7 +234,7 @@
       if (seq !== roomReqSeq) return;
       roomDetailStats = {};
       roomDetailTotals = {};
-      roomDetailError = e?.message || 'Room overview statistics unavailable on this server';
+      roomDetailError = e?.message || t('pages.overview.errRoomUnavailable');
     } finally {
       if (seq === roomReqSeq) roomDetailLoading = false;
     }
@@ -291,10 +292,10 @@
       await session.api.respawn();
       session.worldStatus = 'empty';
       respawnStep = 0;
-      ui.showToast('Respawn initiated — select a new room on the World Map');
+      ui.showToast(t('pages.overview.toastRespawn'));
       ui.page = 'world';
     } catch (e: any) {
-      respawnErr = e?.message || 'Respawn failed';
+      respawnErr = e?.message || t('pages.overview.errRespawnFailed');
     } finally {
       respawning = false;
     }
@@ -313,8 +314,8 @@
         <button
           type="button"
           class="fab-back"
-          title="Back to Overview"
-          aria-label="Back to Overview"
+          title={t('pages.backToOverview')}
+          aria-label={t('pages.backToOverview')}
           onclick={() => (selectedRoom = null)}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -323,16 +324,16 @@
         </button>
 
         <h1>
-          Room {selectedRoom.room}
+          {t('pages.overview.roomTitle', { room: selectedRoom.room })}
           <div class="subtitle">
-            Owner:
+            {t('pages.overview.owner')}
             {#if roomDetailOwner?.username}
               <button type="button" class="owner-link" onclick={() => ui.openProfile(roomDetailOwner?.username)}>
                 <img class="mini-badge" src={badgeUrl(roomDetailOwner.username)} alt="" />
                 {roomDetailOwner.username}
               </button>
             {:else}
-              <span>None</span>
+              <span>{t('pages.none')}</span>
             {/if}
           </div>
         </h1>
@@ -340,7 +341,7 @@
         <button
           type="button"
           class="jumbo-room-preview"
-          title="View room"
+          title={t('pages.overview.viewRoom')}
           onclick={() => selectedRoom && jumpToRoom(selectedRoom.room, selectedRoom.shard)}
         >
           <RoomThumbnail room={selectedRoom.room} shard={selectedRoom.shard} size={100} />
@@ -352,16 +353,16 @@
 
       <div class="overview-block">
         <div class="graph-head">
-          <h2>Graph</h2>
-          <select class="off-select" bind:value={interval} aria-label="Stats interval">
+          <h2>{t('pages.overview.graph')}</h2>
+          <select class="off-select" bind:value={interval} aria-label={t('pages.overview.statsInterval')}>
             {#each INTERVALS as iv}
-              <option value={iv.value}>{iv.label}</option>
+              <option value={iv.value}>{t(iv.labelKey)}</option>
             {/each}
           </select>
         </div>
 
         {#if roomDetailLoading && Object.keys(roomDetailStats).length === 0}
-          <div class="state-msg">Loading room statistics…</div>
+          <div class="state-msg">{t('pages.overview.loadingRoomStats')}</div>
         {:else if roomDetailError}
           <div class="state-msg err">{roomDetailError}</div>
         {:else}
@@ -375,8 +376,8 @@
               {@const st = STATS.find((x) => x.id === stId)!}
               {@const d = roomDetailStats[st.id] ?? { series: [], peak: 0 }}
               <div class="graph-item">
-                <div class="graph-label">{st.roomLabel}</div>
-                <Punchcard series={d.series} maxScale={d.peak} color={st.color} slots={offsetLabels.length} unitLabel={st.unit} />
+                <div class="graph-label">{t(st.roomLabelKey)}</div>
+                <Punchcard series={d.series} maxScale={d.peak} color={st.color} slots={offsetLabels.length} unitLabel={t(st.unitKey)} />
               </div>
             {/each}
           </div>
@@ -390,8 +391,8 @@
         <button
           type="button"
           class="fab-back"
-          title="Back to World"
-          aria-label="Back to World"
+          title={t('pages.backToWorld')}
+          aria-label={t('pages.backToWorld')}
           onclick={() => (ui.page = 'world')}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -399,15 +400,15 @@
           </svg>
         </button>
 
-        <h1>Overview</h1>
+        <h1>{t('pages.overview')}</h1>
 
         <!-- Official right .btn-more ellipsis dropdown (Stats Period + Respawn) -->
         <div class="btn-more">
           <button
             type="button"
             class="more-trigger"
-            title="Stats period & actions"
-            aria-label="More options"
+            title={t('pages.overview.moreTitle')}
+            aria-label={t('pages.overview.moreAria')}
             onclick={(e) => {
               e.stopPropagation();
               moreMenuOpen = !moreMenuOpen;
@@ -423,7 +424,7 @@
               onclick={(e) => e.stopPropagation()}
               onkeydown={(e) => e.key === 'Escape' && (moreMenuOpen = false)}
             >
-              <div class="menu-header">Stats Period</div>
+              <div class="menu-header">{t('pages.overview.statsPeriod')}</div>
               {#each INTERVALS as iv}
                 <button
                   type="button"
@@ -435,7 +436,7 @@
                   }}
                 >
                   <span class="tick">{interval === iv.value ? '✓' : ''}</span>
-                  <span>{iv.label}</span>
+                  <span>{t(iv.labelKey)}</span>
                 </button>
               {/each}
               {#if canRespawn}
@@ -450,7 +451,7 @@
                   }}
                 >
                   <span class="tick"></span>
-                  <span>Respawn…</span>
+                  <span>{t('pages.overview.respawnMenu')}</span>
                 </button>
               {/if}
             </div>
@@ -465,7 +466,11 @@
             <div class="overview-rank-left">
               <div
                 class="overview-level-icon"
-                title="Next level: {fmtNum(gcl.progress)} / {fmtNum(gcl.total)} ({gcl.progressPct.toFixed(1)}%)"
+                title={t('pages.overview.nextLevelTip', {
+                  progress: fmtNum(gcl.progress),
+                  total: fmtNum(gcl.total),
+                  pct: gcl.progressPct.toFixed(1),
+                })}
               >
                 <div class="overview-level-icon-title">GCL</div>
                 <div class="overview-level-num">{gcl.level}</div>
@@ -485,10 +490,10 @@
                 </svg>
               </div>
               <div class="rank-text">
-                <div class="gcl-title">Global Control Level</div>
+                <div class="gcl-title">{t('pages.overview.gclTitle')}</div>
                 <div class="gcl-sub">
-                  <span class="gcl-rooms">Rooms: <strong>{gcl.level}</strong></span>
-                  <span class="gcl-cpu">CPU: <strong>{session.user?.cpu ?? 0}</strong></span>
+                  <span class="gcl-rooms">{t('pages.overview.roomsLabel')} <strong>{gcl.level}</strong></span>
+                  <span class="gcl-cpu">{t('pages.overview.cpuLabel')} <strong>{session.user?.cpu ?? 0}</strong></span>
                 </div>
               </div>
             </div>
@@ -497,16 +502,16 @@
               {#if myRankWorld}
                 <div class="rank-line">
                   <span class="rank-icon">#{myRankWorld.rank}</span>
-                  {#if currentSeasonName}<span class="rank-season">in {currentSeasonName}</span>{/if}
+                  {#if currentSeasonName}<span class="rank-season">{t('pages.overview.inSeason', { season: currentSeasonName })}</span>{/if}
                 </div>
               {:else}
                 <div class="rank-line">
-                  <span class="rank-icon-empty">No rank</span>
-                  {#if currentSeasonName}<span class="rank-season">in {currentSeasonName}</span>{/if}
+                  <span class="rank-icon-empty">{t('pages.overview.noRank')}</span>
+                  {#if currentSeasonName}<span class="rank-season">{t('pages.overview.inSeason', { season: currentSeasonName })}</span>{/if}
                 </div>
               {/if}
               <button type="button" class="rank-leaderboard" onclick={() => (ui.page = 'leaderboard')}>
-                View leaderboard
+                {t('pages.overview.viewLeaderboard')}
               </button>
             </div>
           </div>
@@ -517,7 +522,11 @@
             <div class="overview-rank-left">
               <div
                 class="overview-level-icon"
-                title="Next level: {fmtNum(gpl.progress)} / {fmtNum(gpl.total)} ({gpl.progressPct.toFixed(1)}%)"
+                title={t('pages.overview.nextLevelTip', {
+                  progress: fmtNum(gpl.progress),
+                  total: fmtNum(gpl.total),
+                  pct: gpl.progressPct.toFixed(1),
+                })}
               >
                 <div class="overview-level-icon-title">GPL</div>
                 <div class="overview-level-num">{gpl.level}</div>
@@ -537,9 +546,9 @@
                 </svg>
               </div>
               <div class="rank-text">
-                <div class="power-title">Global Power Level</div>
+                <div class="power-title">{t('pages.overview.gplTitle')}</div>
                 <button type="button" class="overview-power-btn" onclick={() => (ui.page = 'power')}>
-                  Manage Power Creeps
+                  {t('pages.overview.managePowerCreeps')}
                 </button>
               </div>
             </div>
@@ -548,16 +557,16 @@
               {#if myRankPower}
                 <div class="rank-line">
                   <span class="rank-icon">#{myRankPower.rank}</span>
-                  {#if currentSeasonName}<span class="rank-season">in {currentSeasonName}</span>{/if}
+                  {#if currentSeasonName}<span class="rank-season">{t('pages.overview.inSeason', { season: currentSeasonName })}</span>{/if}
                 </div>
               {:else}
                 <div class="rank-line">
-                  <span class="rank-icon-empty">No rank</span>
-                  {#if currentSeasonName}<span class="rank-season">in {currentSeasonName}</span>{/if}
+                  <span class="rank-icon-empty">{t('pages.overview.noRank')}</span>
+                  {#if currentSeasonName}<span class="rank-season">{t('pages.overview.inSeason', { season: currentSeasonName })}</span>{/if}
                 </div>
               {/if}
               <button type="button" class="rank-leaderboard" onclick={() => (ui.page = 'leaderboard')}>
-                View leaderboard
+                {t('pages.overview.viewLeaderboard')}
               </button>
             </div>
           </div>
@@ -572,10 +581,10 @@
         <div class="overview-rooms-controls">
           {#if viewMode === 'list'}
             <div class="controls-group">
-              <label for="ov-graph-select">Graph:</label>
+              <label for="ov-graph-select">{t('pages.overview.graphLabel')}</label>
               <select id="ov-graph-select" class="off-select" bind:value={statName}>
                 {#each STATS as s}
-                  <option value={s.id}>{s.label}</option>
+                  <option value={s.id}>{t(s.labelKey)}</option>
                 {/each}
               </select>
             </div>
@@ -584,8 +593,8 @@
             type="button"
             class="view-btn"
             class:active={viewMode === 'list'}
-            title="List view"
-            aria-label="List view"
+            title={t('pages.overview.listView')}
+            aria-label={t('pages.overview.listView')}
             onclick={() => (viewMode = 'list')}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -596,8 +605,8 @@
             type="button"
             class="view-btn"
             class:active={viewMode === 'grid'}
-            title="Grid view"
-            aria-label="Grid view"
+            title={t('pages.overview.gridView')}
+            aria-label={t('pages.overview.gridView')}
             onclick={() => (viewMode = 'grid')}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -607,13 +616,13 @@
         </div>
 
         {#if loading && rooms.length === 0}
-          <div class="state-msg">Loading rooms…</div>
+          <div class="state-msg">{t('pages.overview.loadingRooms')}</div>
         {:else if error && rooms.length === 0}
           <div class="state-msg err">{error}</div>
         {:else if rooms.length === 0}
           <div class="state-msg">
-            No controlled rooms found.
-            <button type="button" class="link-inline" onclick={() => (ui.page = 'world')}>Go to World Map</button>
+            {t('pages.overview.noRooms')}
+            <button type="button" class="link-inline" onclick={() => (ui.page = 'world')}>{t('pages.overview.goToWorld')}</button>
           </div>
         {:else if viewMode === 'grid'}
           <!-- Official .overview-rooms-grid -->
@@ -621,9 +630,11 @@
             {#each roomsByShard as grp (grp.shard ?? 'default')}
               <div class="overview-shard">
                 <h2>
-                  {grp.items.length} {grp.items.length === 1 ? 'room' : 'rooms'}
+                  {grp.items.length === 1
+                    ? t('pages.roomCountOne', { count: 1 })
+                    : t('pages.roomCountMany', { count: grp.items.length })}
                   {#if grp.shard}
-                    <span class="overview-shard__title">on {grp.shard}</span>
+                    <span class="overview-shard__title">{t('pages.onShard', { shard: grp.shard })}</span>
                   {/if}
                 </h2>
                 <div class="grid-tiles">
@@ -632,7 +643,7 @@
                       <button
                         type="button"
                         class="thumb-btn"
-                        title="View room {r.room}"
+                        title={t('pages.overview.viewRoomNamed', { room: r.room })}
                         onclick={() => jumpToRoom(r.room, r.shard)}
                       >
                         <RoomThumbnail room={r.room} shard={r.shard} size={150} />
@@ -644,8 +655,8 @@
                         <button
                           type="button"
                           class="rt-list-btn"
-                          title="Room Overview"
-                          aria-label="Room Overview for {r.room}"
+                          title={t('pages.overview.roomOverview')}
+                          aria-label={t('pages.overview.roomOverviewFor', { room: r.room })}
                           onclick={(e) => {
                             e.stopPropagation();
                             openRoomDetail(r.room, r.shard);
@@ -672,8 +683,10 @@
               <div class="overview-shard">
                 {#if grp.shard && roomsByShard.length > 1}
                   <h2>
-                    {grp.items.length} {grp.items.length === 1 ? 'room' : 'rooms'}
-                    <span class="overview-shard__title">on {grp.shard}</span>
+                    {grp.items.length === 1
+                      ? t('pages.roomCountOne', { count: 1 })
+                      : t('pages.roomCountMany', { count: grp.items.length })}
+                    <span class="overview-shard__title">{t('pages.onShard', { shard: grp.shard })}</span>
                   </h2>
                 {/if}
                 {#each grp.items as r (`${r.shard ?? ''}:${r.room}`)}
@@ -682,7 +695,7 @@
                       <button
                         type="button"
                         class="room-preview-50"
-                        title="View room {r.room}"
+                        title={t('pages.overview.viewRoomNamed', { room: r.room })}
                         onclick={() => jumpToRoom(r.room, r.shard)}
                       >
                         <RoomThumbnail room={r.room} shard={r.shard} size={50} />
@@ -690,7 +703,7 @@
                       <button
                         type="button"
                         class="room-title-link"
-                        title="Open Room Overview for {r.room}"
+                        title={t('pages.overview.openRoomOverviewFor', { room: r.room })}
                         onclick={() => openRoomDetail(r.room, r.shard)}
                       >
                         {r.room}
@@ -701,7 +714,7 @@
                       maxScale={globalMax || r.peak}
                       color={activeStatMeta.color}
                       slots={offsetLabels.length}
-                      unitLabel={activeStatMeta.unit}
+                      unitLabel={t(activeStatMeta.unitKey)}
                     />
                   </div>
                 {/each}
@@ -720,30 +733,29 @@
       class="modal"
       role="dialog"
       aria-modal="true"
-      aria-label="Confirm Respawn"
+      aria-label={t('pages.overview.respawnAria')}
       tabindex="-1"
       onclick={(e) => e.stopPropagation()}
       onkeydown={(e) => e.key === 'Escape' && !respawning && (respawnStep = 0)}
     >
-      <h3>{respawnStep === 1 ? 'Respawn in a new location?' : 'Final confirmation'}</h3>
+      <h3>{respawnStep === 1 ? t('pages.overview.respawnStep1Title') : t('pages.overview.respawnStep2Title')}</h3>
       <p>
         {#if respawnStep === 1}
-          Respawning will remove all your existing rooms, structures, creeps, and construction sites. Your GCL, GPL,
-          Power Creeps, credits, and code remain intact.
+          {t('pages.overview.respawnStep1Body')}
         {:else}
-          This action cannot be undone. Are you completely sure you want to destroy all your rooms and respawn?
+          {t('pages.overview.respawnStep2Body')}
         {/if}
       </p>
       {#if respawnErr}
         <div class="modal-err">{respawnErr}</div>
       {/if}
       <div class="modal-actions">
-        <button type="button" class="md-btn" disabled={respawning} onclick={() => (respawnStep = 0)}>Cancel</button>
+        <button type="button" class="md-btn" disabled={respawning} onclick={() => (respawnStep = 0)}>{t('pages.cancel')}</button>
         {#if respawnStep === 1}
-          <button type="button" class="md-btn warn" onclick={() => (respawnStep = 2)}>Continue</button>
+          <button type="button" class="md-btn warn" onclick={() => (respawnStep = 2)}>{t('pages.overview.respawnContinue')}</button>
         {:else}
           <button type="button" class="md-btn danger" disabled={respawning} onclick={confirmRespawn}>
-            {respawning ? 'Respawning…' : 'Confirm Respawn'}
+            {respawning ? t('pages.overview.respawning') : t('pages.overview.respawnConfirm')}
           </button>
         {/if}
       </div>

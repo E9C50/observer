@@ -7,6 +7,12 @@
 
   let autoTried = $state(false);
 
+  $effect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = session.settings.language;
+    }
+  });
+
   onMount(async () => {
     // auto-login with saved credentials
     const id = getLastServerId();

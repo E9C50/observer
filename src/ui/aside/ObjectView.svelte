@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import { t, type AsideKey } from '../../lib/i18n/index.svelte';
   import { session } from '../../lib/state/session.svelte';
   import { ui } from '../../lib/state/ui.svelte';
   import {
@@ -37,10 +38,8 @@
   import ResourceBadge from './ResourceBadge.svelte';
   import {
     DENSITY_COLORS,
-    DENSITY_NAMES,
     extractStore,
     objectSortPriority,
-    objectTypeLabel,
     resolveUsername,
     ticksLeft,
   } from './helpers';
@@ -88,6 +87,113 @@
     8: '↖',
   };
 
+  const OBJ_TYPE_KEYS: Record<string, AsideKey> = {
+    spawn: 'aside.obj.spawn',
+    extension: 'aside.obj.extension',
+    road: 'aside.obj.road',
+    constructedWall: 'aside.obj.constructedWall',
+    rampart: 'aside.obj.rampart',
+    container: 'aside.obj.container',
+    tower: 'aside.obj.tower',
+    storage: 'aside.obj.storage',
+    link: 'aside.obj.link',
+    extractor: 'aside.obj.extractor',
+    terminal: 'aside.obj.terminal',
+    lab: 'aside.obj.lab',
+    factory: 'aside.obj.factory',
+    observer: 'aside.obj.observer',
+    powerSpawn: 'aside.obj.powerSpawn',
+    nuker: 'aside.obj.nuker',
+    creep: 'aside.obj.creep',
+    powerCreep: 'aside.obj.powerCreep',
+    controller: 'aside.obj.controller',
+    source: 'aside.obj.source',
+    mineral: 'aside.obj.mineral',
+    deposit: 'aside.obj.deposit',
+    constructionSite: 'aside.obj.constructionSite',
+    flag: 'aside.obj.flag',
+    tombstone: 'aside.obj.tombstone',
+    ruin: 'aside.obj.ruin',
+    portal: 'aside.obj.portal',
+    powerBank: 'aside.obj.powerBank',
+    keeperLair: 'aside.obj.keeperLair',
+    invaderCore: 'aside.obj.invaderCore',
+    nuke: 'aside.obj.nuke',
+    energy: 'aside.obj.energy',
+  };
+
+  const FLAG_COLOR_KEYS: Record<number, AsideKey> = {
+    1: 'aside.color.1',
+    2: 'aside.color.2',
+    3: 'aside.color.3',
+    4: 'aside.color.4',
+    5: 'aside.color.5',
+    6: 'aside.color.6',
+    7: 'aside.color.7',
+    8: 'aside.color.8',
+    9: 'aside.color.9',
+    10: 'aside.color.10',
+  };
+
+  const DENSITY_KEYS: Record<number, AsideKey> = {
+    1: 'aside.density.low',
+    2: 'aside.density.moderate',
+    3: 'aside.density.high',
+    4: 'aside.density.ultra',
+  };
+
+  const RES_KEYS: Record<string, AsideKey> = {
+    energy: 'aside.res.energy',
+    power: 'aside.res.power',
+    ops: 'aside.res.ops',
+    H: 'aside.res.H',
+    O: 'aside.res.O',
+    X: 'aside.res.X',
+    silicon: 'aside.res.silicon',
+    metal: 'aside.res.metal',
+    biomass: 'aside.res.biomass',
+    mist: 'aside.res.mist',
+  };
+
+  const CLASS_KEYS: Record<string, AsideKey> = {
+    operator: 'aside.class.operator',
+    commander: 'aside.class.commander',
+    executor: 'aside.class.executor',
+  };
+
+  function localizedObjectType(obj: RoomObject): string {
+    if (obj.type === 'energy' && obj.resourceType && obj.resourceType !== 'energy') {
+      return t('aside.obj.resourceTyped', { type: obj.resourceType });
+    }
+    const key = OBJ_TYPE_KEYS[obj.type];
+    return key ? t(key) : obj.type;
+  }
+
+  function localizedStructureName(type: string): string {
+    const key = OBJ_TYPE_KEYS[type];
+    return key ? t(key) : STRUCTURE_NAMES[type] || type;
+  }
+
+  function flagColorLabel(num: number): string {
+    const key = FLAG_COLOR_KEYS[num];
+    return key ? t(key) : FLAG_COLOR_NAMES[num] || String(num);
+  }
+
+  function densityLabel(density: number): string {
+    const key = DENSITY_KEYS[density];
+    return key ? t(key) : '';
+  }
+
+  function localizedResourceName(res: string): string {
+    const key = RES_KEYS[res];
+    return key ? t(key) : RESOURCE_NAMES[res] || res;
+  }
+
+  function classNameLabel(cls: string): string {
+    const key = CLASS_KEYS[cls];
+    return key ? t(key) : cls;
+  }
+
   function isDebrisType(type: string): boolean {
     return type === 'tombstone' || type === 'ruin';
   }
@@ -99,7 +205,7 @@
       return name ? String(name) : '';
     }
     if (obj.type === 'ruin' && obj.structure?.type) {
-      return STRUCTURE_NAMES[obj.structure.type] || String(obj.structure.type);
+      return localizedStructureName(String(obj.structure.type));
     }
     return '';
   }
@@ -132,7 +238,7 @@
 
   function startDestroyConfirm(id: string, state: any) {
     if (hasHostileCreeps(state)) {
-      ui.showToast('It is not allowed to destroy a structure when hostile creeps are in the room.', 'error');
+      ui.showToast(t('aside.toast.destroyHostilePresent'), 'error');
       return;
     }
     confirmDestroyId = id;
@@ -157,7 +263,7 @@
   async function submitEditPos(obj: Record<string, any>) {
     const r = editRoom.trim().toUpperCase();
     if (!isRoomName(r)) {
-      ui.showToast(`Invalid room name: ${editRoom}`, 'error');
+      ui.showToast(t('aside.toast.invalidRoomName', { room: editRoom }), 'error');
       return;
     }
     const x = Math.max(0, Math.min(49, Number(editX) | 0));
@@ -219,7 +325,7 @@
       if (copyTimer) clearTimeout(copyTimer);
       copyTimer = setTimeout(() => (copiedId = null), 1200);
     } catch {
-      ui.showToast('Failed to copy ID', 'error');
+      ui.showToast(t('aside.toast.copyIdFailed'), 'error');
     }
   }
 
@@ -260,19 +366,19 @@
     const log = obj.actionLog;
     if (!log || typeof log !== 'object') return [];
     const lines: string[] = [];
-    if (log.attack) lines.push(`Attack → (${log.attack.x}, ${log.attack.y})`);
-    if (log.heal) lines.push(`Heal → (${log.heal.x}, ${log.heal.y})`);
-    if (log.repair) lines.push(`Repair → (${log.repair.x}, ${log.repair.y})`);
+    if (log.attack) lines.push(t('aside.action.attack', { x: log.attack.x, y: log.attack.y }));
+    if (log.heal) lines.push(t('aside.action.heal', { x: log.heal.x, y: log.heal.y }));
+    if (log.repair) lines.push(t('aside.action.repair', { x: log.repair.x, y: log.repair.y }));
     if (log.runReaction) {
       const r = log.runReaction;
-      lines.push(`Reaction (${r.x1},${r.y1}) + (${r.x2},${r.y2})`);
+      lines.push(t('aside.action.reaction', { x1: r.x1, y1: r.y1, x2: r.x2, y2: r.y2 }));
     }
     if (log.reverseReaction) {
       const r = log.reverseReaction;
-      lines.push(`Reverse (${r.x1},${r.y1}) + (${r.x2},${r.y2})`);
+      lines.push(t('aside.action.reverseReaction', { x1: r.x1, y1: r.y1, x2: r.x2, y2: r.y2 }));
     }
-    if (log.transferEnergy) lines.push(`Transfer → (${log.transferEnergy.x}, ${log.transferEnergy.y})`);
-    if (log.processPower) lines.push('Processing power');
+    if (log.transferEnergy) lines.push(t('aside.action.transfer', { x: log.transferEnergy.x, y: log.transferEnergy.y }));
+    if (log.processPower) lines.push(t('aside.action.processPower'));
     return lines;
   }
 
@@ -297,7 +403,7 @@
 
   <AsideBlock
     id={`view:${obj._id}`}
-    title={objectTypeLabel(obj)}
+    title={localizedObjectType(obj)}
     badge={itemBadge(obj)}
     highlight={true}
     defaultOpen={startOpen}
@@ -306,11 +412,11 @@
     <div class="object-properties">
       <!-- Official .object-properties-id full-bleed strip -->
       <div class="object-properties-id">
-        <span class="id-text selectable" title={obj._id}>ID: {obj._id}</span>
+        <span class="id-text selectable" title={obj._id}>{t('aside.id')}: {obj._id}</span>
         <button
           type="button"
           class="copy-btn"
-          title={copiedId === obj._id ? 'Copied!' : 'Copy ID'}
+          title={copiedId === obj._id ? t('aside.copied') : t('aside.copyId')}
           onclick={() => copyId(obj._id)}
         >
           {#if copiedId === obj._id}
@@ -329,24 +435,24 @@
           <OwnerRow username={resolveUsername(state, obj.user)} userId={obj.user} />
         {/if}
         {#if obj.name}
-          <div class="prop-line"><span class="label">Name:</span><span class="selectable">{obj.name}</span></div>
+          <div class="prop-line"><span class="label">{t('aside.name')}:</span><span class="selectable">{obj.name}</span></div>
         {/if}
-        <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
+        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
         {#if obj.type === 'powerCreep'}
           {#if obj.className}
-            <div class="prop-line"><span class="label">Class:</span>{obj.className}</div>
+            <div class="prop-line"><span class="label">{t('aside.class')}:</span>{classNameLabel(obj.className)}</div>
           {/if}
           {#if typeof obj.level === 'number'}
-            <div class="prop-line"><span class="label">Level:</span>{obj.level}</div>
+            <div class="prop-line"><span class="label">{t('aside.level')}:</span>{obj.level}</div>
           {/if}
         {/if}
         {#if obj.spawning}
-          <div class="prop-line"><span class="label">Status:</span><span class="amber">Spawning</span></div>
+          <div class="prop-line"><span class="label">{t('aside.status')}:</span><span class="amber">{t('aside.spawning')}</span></div>
         {/if}
         {#if typeof obj.hits === 'number'}
           {@const hasMax = typeof obj.hitsMax === 'number'}
           <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
-            <span class="label">Hits:</span>
+            <span class="label">{t('aside.hits')}:</span>
             <span class:damaged={hasMax && obj.hitsMax > 0 && obj.hits < obj.hitsMax * 0.3}>
               {fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
             </span>
@@ -354,22 +460,22 @@
         {/if}
         {#if obj.type === 'creep'}
           <div class="prop-line">
-            <span class="label">Fatigue:</span>
+            <span class="label">{t('aside.fatigue')}:</span>
             <span class:warn={(obj.fatigue ?? 0) > 0}>{fmtNum(obj.fatigue ?? 0)}</span>
           </div>
         {/if}
         {#if ttl !== null}
           <div class="prop-line">
-            <span class="label">Time to live:</span>
+            <span class="label">{t('aside.timeToLive')}:</span>
             <span class:damaged={ttl < 50}>{fmtNum(ttl)}</span>
           </div>
         {/if}
         {#if saying}
           <div class="say-box selectable">&ldquo;{saying}&rdquo;</div>
         {/if}
-        <StoreView {store} title="Carry" showEmpty={!!obj.storeCapacity} />
+        <StoreView {store} title={t('aside.carry')} showEmpty={!!obj.storeCapacity} />
         {#if obj.type === 'creep'}
-          <CreepBody body={obj.body} />
+          <CreepBody body={obj.body} title={t('aside.body')} />
         {/if}
         {#if obj.type === 'powerCreep' && obj.powers && typeof obj.powers === 'object'}
           {@const powerEntries = Object.entries(obj.powers as Record<string, any>)
@@ -378,7 +484,7 @@
           {#if powerEntries.length > 0}
             <div class="body pc-powers-block">
               <div class="body-header">
-                <span class="label">Powers</span>
+                <span class="label">{t('aside.powers')}</span>
                 <span class="pull-right">{powerEntries.length}</span>
               </div>
               <div class="pc-powers-list">
@@ -391,8 +497,14 @@
                     class="pc-power-item"
                     class:cooling={!!(cd && cd > 0)}
                     title={meta
-                      ? `${meta.name} (Lv ${lvl}/5) — ${meta.desc}\nEffect: ${effText}\n${powerSpecsLine(meta)}`
-                      : `Power #${pid} (Lv ${lvl})`}
+                      ? t('aside.powerTooltip', {
+                          name: meta.name,
+                          level: lvl,
+                          desc: meta.desc,
+                          effect: effText,
+                          specs: powerSpecsLine(meta),
+                        })
+                      : t('aside.powerUnknownTooltip', { id: pid, level: lvl })}
                   >
                     <div class="pc-power-icon">
                       {#if meta?.icon}
@@ -418,7 +530,7 @@
                       {#if cd && cd > 0}
                         <span class="cd-val">{fmtNum(cd)}</span>
                       {:else}
-                        <span class="cd-ready">Ready</span>
+                        <span class="cd-ready">{t('aside.ready')}</span>
                       {/if}
                     </div>
                   </div>
@@ -445,7 +557,7 @@
               checked={obj.notifyWhenAttacked !== false}
               onchange={(e) => setNotifyWhenAttacked(obj._id, (e.currentTarget as HTMLInputElement).checked)}
             />
-            <span>Notify me when attacked</span>
+            <span>{t('aside.notifyWhenAttacked')}</span>
           </label>
           <div class="actions">
             {#if obj.name}
@@ -454,12 +566,12 @@
                 class="aside-btn primary"
                 onclick={() => watchMemory(obj.type === 'powerCreep' ? 'powerCreeps.' : 'creeps.', obj.name)}
               >
-                View memory
+                {t('aside.viewMemory')}
               </button>
             {/if}
             {#if obj.type === 'creep'}
               <button type="button" class="aside-btn warn-btn" onclick={() => suicideCreep(room, obj._id)}>
-                Suicide
+                {t('aside.suicide')}
               </button>
             {/if}
           </div>
@@ -471,17 +583,17 @@
           <OwnerRow username={resolveUsername(state, obj.user)} userId={obj.user} />
         {/if}
         {#if obj.name}
-          <div class="prop-line"><span class="label">Name:</span><span class="selectable">{obj.name}</span></div>
+          <div class="prop-line"><span class="label">{t('aside.name')}:</span><span class="selectable">{obj.name}</span></div>
         {/if}
-        <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
+        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
         {#if obj.off}
-          <div class="prop-line warn">Disabled (RCL too low)</div>
+          <div class="prop-line warn">{t('aside.disabledRclTooLow')}</div>
         {/if}
-        <StoreView {store} title="Energy" />
+        <StoreView {store} title={t('aside.energy')} />
         {#if typeof obj.hits === 'number'}
           {@const hasMax = typeof obj.hitsMax === 'number'}
           <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
-            <span class="label">Hits:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
+            <span class="label">{t('aside.structureHits')}:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
           </div>
         {/if}
         {#if obj.spawning}
@@ -489,28 +601,28 @@
           {@const rem = sp.remainingTime !== undefined ? sp.remainingTime : ticksLeft(sp.spawnTime, gameTime)}
           {@const need = sp.needTime ?? 0}
           <div class="body">
-            <div class="body-header"><span class="label">Spawning</span></div>
+            <div class="body-header"><span class="label">{t('aside.spawning')}</span></div>
             {#if rem !== null}
               <div class="prop-line">
-                <span class="label">Time remaining:</span>
+                <span class="label">{t('aside.timeRemaining')}:</span>
                 {fmtNum(rem)}{#if need > 0} / {fmtNum(need)}{/if}
               </div>
             {/if}
             {#if Array.isArray(sp.directions) && sp.directions.length > 0}
               <div class="prop-line">
-                <span class="label">Directions:</span>
+                <span class="label">{t('aside.directions')}:</span>
                 {sp.directions.map((d: number) => DIR_ARROWS[d] || d).join(' ')}
               </div>
             {/if}
             {#if sp.name}
-              <div class="prop-line"><span class="label">Name:</span><span class="selectable">{sp.name}</span></div>
+              <div class="prop-line"><span class="label">{t('aside.name')}:</span><span class="selectable">{sp.name}</span></div>
             {/if}
           </div>
         {/if}
         {#if isOwn && obj.name}
           <div class="actions">
             <button type="button" class="aside-btn primary" onclick={() => watchMemory('spawns.', obj.name)}>
-              View memory
+              {t('aside.viewMemory')}
             </button>
           </div>
         {/if}
@@ -530,19 +642,19 @@
         {#if obj.user}
           <OwnerRow username={resolveUsername(state, obj.user)} userId={obj.user} />
         {:else}
-          <div class="prop-line"><span class="label">Owner:</span>None</div>
+          <div class="prop-line"><span class="label">{t('aside.owner')}:</span>{t('aside.none')}</div>
         {/if}
-        <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
-        <div class="prop-line"><span class="label">Level:</span>{level}</div>
+        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
+        <div class="prop-line"><span class="label">{t('aside.level')}:</span>{level}</div>
         {#if progressTotal}
           <div class="prop-line">
-            <span class="label">Progress:</span>
+            <span class="label">{t('aside.progress')}:</span>
             {fmtNum(obj.progress ?? 0)} / {fmtNum(progressTotal)}
           </div>
         {/if}
         {#if res?.user}
           <OwnerRow
-            label="Reserved"
+            label={t('aside.reserved')}
             username={resolveUsername(state, res.user)}
             userId={res.user}
             suffix={resTicks !== null ? `(${fmtNum(resTicks)})` : ''}
@@ -550,25 +662,25 @@
         {/if}
         {#if downgradeTicks !== null}
           <div class="prop-line" class:damaged={downgradeTicks < 1000}>
-            <span class="label">Downgrade in:</span>{fmtNum(downgradeTicks)}
+            <span class="label">{t('aside.downgradeIn')}:</span>{fmtNum(downgradeTicks)}
           </div>
         {/if}
         {#if upgBlocked && upgBlocked > 0}
-          <div class="prop-line damaged"><span class="label">Upgrade blocked:</span>{fmtNum(upgBlocked)}</div>
+          <div class="prop-line damaged"><span class="label">{t('aside.upgradeBlocked')}:</span>{fmtNum(upgBlocked)}</div>
         {/if}
-        <div class="prop-line"><span class="label">Safe modes available:</span>{obj.safeModeAvailable ?? 0}</div>
+        <div class="prop-line"><span class="label">{t('aside.safeModesAvailable')}:</span>{obj.safeModeAvailable ?? 0}</div>
         {#if safeCd && safeCd > 0}
-          <div class="prop-line"><span class="label">Safe mode cooldown:</span>{fmtNum(safeCd)}</div>
+          <div class="prop-line"><span class="label">{t('aside.safeModeCooldown')}:</span>{fmtNum(safeCd)}</div>
         {/if}
         {#if safeTicks !== null}
-          <div class="prop-line safe"><span class="label">Safe mode:</span>{fmtNum(safeTicks)}</div>
+          <div class="prop-line safe"><span class="label">{t('aside.safeMode')}:</span>{fmtNum(safeTicks)}</div>
         {/if}
         <div class="prop-line">
-          <span class="label">Power enabled:</span>
+          <span class="label">{t('aside.powerEnabled')}:</span>
           {#if obj.isPowerEnabled}
-            <span class="damaged">Yes</span>
+            <span class="damaged">{t('aside.yes')}</span>
           {:else}
-            <span>No</span>
+            <span>{t('aside.no')}</span>
           {/if}
         </div>
         {#if obj.hardSign || obj.sign}
@@ -586,10 +698,10 @@
               disabled={!canSafeMode}
               onclick={() => activateSafeMode(room, obj._id)}
             >
-              Activate safe mode
+              {t('aside.activateSafeMode')}
             </button>
             <button type="button" class="aside-btn primary" onclick={() => unclaimController(room, obj._id)}>
-              Unclaim
+              {t('aside.unclaim')}
             </button>
           </div>
         {/if}
@@ -597,32 +709,33 @@
       <!-- SOURCE -->
       {:else if obj.type === 'source'}
         {@const regen = ticksLeft(obj.nextRegenerationTime, gameTime)}
-        <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
+        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
         <div class="prop-line">
-          <span class="label">Energy:</span>{fmtNum(obj.energy ?? 0)} / {fmtNum(obj.energyCapacity ?? 3000)}
+          <span class="label">{t('aside.energy')}:</span>{fmtNum(obj.energy ?? 0)} / {fmtNum(obj.energyCapacity ?? 3000)}
         </div>
         {#if regen && regen > 0}
-          <div class="prop-line"><span class="label">Regeneration in:</span>{fmtNum(regen)}</div>
+          <div class="prop-line"><span class="label">{t('aside.regenerationIn')}:</span>{fmtNum(regen)}</div>
         {/if}
 
       <!-- MINERAL -->
       {:else if obj.type === 'mineral'}
         {@const regen = ticksLeft(obj.nextRegenerationTime, gameTime)}
-        <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
+        {@const densityText = obj.density ? densityLabel(obj.density) : ''}
+        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
         <div class="prop-line">
-          <span class="label">Mineral:</span>
+          <span class="label">{t('aside.mineral')}:</span>
           <ResourceBadge resource={obj.mineralType} />
-          <span>{RESOURCE_NAMES[obj.mineralType] || obj.mineralType}</span>
+          <span>{localizedResourceName(obj.mineralType)}</span>
         </div>
-        {#if obj.density && DENSITY_NAMES[obj.density]}
+        {#if obj.density && densityText}
           <div class="prop-line">
-            <span class="label">Density:</span>
-            <span style="color:{DENSITY_COLORS[obj.density]}">{DENSITY_NAMES[obj.density]}</span>
+            <span class="label">{t('aside.density')}:</span>
+            <span style="color:{DENSITY_COLORS[obj.density]}">{densityText}</span>
           </div>
         {/if}
-        <div class="prop-line"><span class="label">Amount:</span>{fmtNum(obj.mineralAmount ?? 0)}</div>
+        <div class="prop-line"><span class="label">{t('aside.amount')}:</span>{fmtNum(obj.mineralAmount ?? 0)}</div>
         {#if regen && regen > 0}
-          <div class="prop-line"><span class="label">Regeneration in:</span>{fmtNum(regen)}</div>
+          <div class="prop-line"><span class="label">{t('aside.regenerationIn')}:</span>{fmtNum(regen)}</div>
         {/if}
 
       <!-- DEPOSIT -->
@@ -631,21 +744,21 @@
         {@const decay = ticksLeft(obj.decayTime, gameTime)}
         {@const harvested = Number(obj.harvested ?? 0)}
         {@const lastCd = harvested > 0 ? Math.ceil(0.001 * Math.pow(harvested, 1.2)) : (typeof obj.lastCooldown === 'number' ? obj.lastCooldown : 0)}
-        <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
+        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
         <div class="prop-line">
-          <span class="label">Deposit:</span>
+          <span class="label">{t('aside.deposit')}:</span>
           <ResourceBadge resource={obj.depositType || ''} />
-          <span>{RESOURCE_NAMES[obj.depositType] || obj.depositType || ''}</span>
+          <span>{localizedResourceName(obj.depositType || '')}</span>
         </div>
-        <div class="prop-line"><span class="label">Harvested:</span>{fmtNum(harvested)}</div>
+        <div class="prop-line"><span class="label">{t('aside.harvested')}:</span>{fmtNum(harvested)}</div>
         {#if lastCd > 0 || harvested > 0}
-          <div class="prop-line"><span class="label">Last cooldown:</span>{fmtNum(lastCd)}</div>
+          <div class="prop-line"><span class="label">{t('aside.lastCooldown')}:</span>{fmtNum(lastCd)}</div>
         {/if}
         {#if cd > 0}
-          <div class="prop-line"><span class="label">Cooldown:</span><span class="warn">{fmtNum(cd)}</span></div>
+          <div class="prop-line"><span class="label">{t('aside.cooldown')}:</span><span class="warn">{fmtNum(cd)}</span></div>
         {/if}
         {#if decay !== null}
-          <div class="prop-line"><span class="label">Decay in:</span>{fmtNum(decay)}</div>
+          <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
         {/if}
 
       <!-- CONSTRUCTION SITE -->
@@ -654,19 +767,19 @@
           <OwnerRow username={resolveUsername(state, obj.user)} userId={obj.user} />
         {/if}
         <div class="prop-line">
-          <span class="label">Structure:</span>{STRUCTURE_NAMES[obj.structureType] || obj.structureType}
+          <span class="label">{t('aside.structure')}:</span>{localizedStructureName(obj.structureType)}
         </div>
         {#if obj.name}
-          <div class="prop-line"><span class="label">Name:</span><span class="selectable">{obj.name}</span></div>
+          <div class="prop-line"><span class="label">{t('aside.name')}:</span><span class="selectable">{obj.name}</span></div>
         {/if}
-        <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
+        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
         <div class="prop-line">
-          <span class="label">Progress:</span>{fmtNum(obj.progress ?? 0)} / {fmtNum(obj.progressTotal ?? 0)}
+          <span class="label">{t('aside.progress')}:</span>{fmtNum(obj.progress ?? 0)} / {fmtNum(obj.progressTotal ?? 0)}
         </div>
         {#if isOwn}
           <div class="actions">
             <button type="button" class="aside-btn warn-btn" onclick={() => removeConstructionSite(room, obj._id)}>
-              Remove construction site
+              {t('aside.removeConstructionSite')}
             </button>
           </div>
         {/if}
@@ -677,17 +790,17 @@
         {#if obj.user}
           <OwnerRow username={resolveUsername(state, obj.user)} userId={obj.user} />
         {/if}
-        <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
+        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
         {#if typeof obj.hits === 'number'}
           {@const hasMax = typeof obj.hitsMax === 'number'}
           <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
-            <span class="label">Hits:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
+            <span class="label">{t('aside.structureHits')}:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
           </div>
         {:else if obj.type === 'constructedWall'}
-          <div class="prop-line"><span class="label">Hits:</span>Indestructible</div>
+          <div class="prop-line"><span class="label">{t('aside.structureHits')}:</span>{t('aside.indestructible')}</div>
         {/if}
         {#if decay !== null}
-          <div class="prop-line"><span class="label">Decay in:</span>{fmtNum(decay)}</div>
+          <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
         {/if}
         {#if obj.type === 'rampart'}
           {#if isOwn}
@@ -697,23 +810,23 @@
                 checked={!!obj.isPublic}
                 onchange={(e) => setRampartPublic(room, obj._id, (e.currentTarget as HTMLInputElement).checked)}
               />
-              <span>Public rampart</span>
+              <span>{t('aside.publicRampart')}</span>
             </label>
           {:else}
-            <div class="prop-line"><span class="label">Public:</span>{obj.isPublic ? 'Yes' : 'No'}</div>
+            <div class="prop-line"><span class="label">{t('aside.public')}:</span>{obj.isPublic ? t('aside.yes') : t('aside.no')}</div>
           {/if}
         {/if}
 
       <!-- FLAG -->
       {:else if obj.type === 'flag'}
         {@const isMovingThis = ui.mode === 'moveFlag' && ui.movingFlag?.name === obj.name}
-        <div class="prop-line"><span class="label">Name:</span><span class="selectable">{obj.name}</span></div>
+        <div class="prop-line"><span class="label">{t('aside.name')}:</span><span class="selectable">{obj.name}</span></div>
         <div class="prop-line pos-line">
-          <span><span class="label">Position:</span>{room} ({obj.x}, {obj.y})</span>
+          <span><span class="label">{t('aside.position')}:</span>{room} ({obj.x}, {obj.y})</span>
           <button
             type="button"
             class="pos-edit-toggle"
-            title="Enter target coordinates"
+            title={t('aside.flag.enterCoords')}
             onclick={() => openEditPos(obj._id, room, obj.x, obj.y)}
           >
             {editPosId === obj._id ? '×' : '✎'}
@@ -727,39 +840,41 @@
               submitEditPos(obj);
             }}
           >
-            <input type="text" class="fp-room" bind:value={editRoom} placeholder="Room" aria-label="Target room" />
-            <input type="number" class="fp-xy" min="0" max="49" bind:value={editX} aria-label="Target X" />
-            <input type="number" class="fp-xy" min="0" max="49" bind:value={editY} aria-label="Target Y" />
-            <button type="submit" class="fp-go">Go</button>
+            <input type="text" class="fp-room" bind:value={editRoom} placeholder={t('aside.room')} aria-label={t('aside.flag.targetRoom')} />
+            <input type="number" class="fp-xy" min="0" max="49" bind:value={editX} aria-label={t('aside.flag.targetX')} />
+            <input type="number" class="fp-xy" min="0" max="49" bind:value={editY} aria-label={t('aside.flag.targetY')} />
+            <button type="submit" class="fp-go">{t('aside.flag.go')}</button>
           </form>
         {/if}
         <div class="flag-colors">
-          <div class="flag-label">Primary color</div>
+          <div class="flag-label">{t('aside.flag.primaryColor')}</div>
           <div class="swatches">
             {#each Object.entries(FLAG_COLORS) as [cid, hex]}
               {@const num = Number(cid)}
+              {@const cname = flagColorLabel(num)}
               <button
                 type="button"
                 class="swatch"
                 class:active={obj.color === num}
                 style="background:{hex}"
-                title={FLAG_COLOR_NAMES[num] || cid}
-                aria-label="Primary color {FLAG_COLOR_NAMES[num] || cid}"
+                title={cname}
+                aria-label={t('aside.flag.primaryColorAria', { color: cname })}
                 onclick={() => changeFlagColor(room, obj.name, num, obj.secondaryColor)}
               ></button>
             {/each}
           </div>
-          <div class="flag-label">Secondary color</div>
+          <div class="flag-label">{t('aside.flag.secondaryColor')}</div>
           <div class="swatches">
             {#each Object.entries(FLAG_COLORS) as [cid, hex]}
               {@const num = Number(cid)}
+              {@const cname = flagColorLabel(num)}
               <button
                 type="button"
                 class="swatch"
                 class:active={obj.secondaryColor === num}
                 style="background:{hex}"
-                title={FLAG_COLOR_NAMES[num] || cid}
-                aria-label="Secondary color {FLAG_COLOR_NAMES[num] || cid}"
+                title={cname}
+                aria-label={t('aside.flag.secondaryColorAria', { color: cname })}
                 onclick={() => changeFlagColor(room, obj.name, obj.color, num)}
               ></button>
             {/each}
@@ -773,13 +888,13 @@
             class:active-move={isMovingThis}
             onclick={() => startMoveFlag(room, { name: obj.name, color: obj.color, secondaryColor: obj.secondaryColor })}
           >
-            {isMovingThis ? 'Click tile to place (Cancel)' : 'Change position'}
+            {isMovingThis ? t('aside.flag.clickToPlace') : t('aside.flag.changePosition')}
           </button>
           <button type="button" class="aside-btn primary" onclick={() => watchMemory('flags.', obj.name)}>
-            View memory
+            {t('aside.viewMemory')}
           </button>
           <button type="button" class="aside-btn warn-btn" onclick={() => removeFlag(room, obj.name)}>
-            Remove flag
+            {t('aside.flag.remove')}
           </button>
         </div>
 
@@ -799,39 +914,39 @@
         {/if}
         {#if isPcTomb}
           {#if obj.powerCreepName}
-            <div class="prop-line"><span class="label">Power Creep:</span><span class="selectable">{obj.powerCreepName}</span></div>
+            <div class="prop-line"><span class="label">{t('aside.obj.powerCreep')}:</span><span class="selectable">{obj.powerCreepName}</span></div>
           {/if}
           {#if obj.powerCreepClassName}
-            <div class="prop-line"><span class="label">Class:</span>{obj.powerCreepClassName}</div>
+            <div class="prop-line"><span class="label">{t('aside.class')}:</span>{classNameLabel(obj.powerCreepClassName)}</div>
           {/if}
           {#if typeof obj.powerCreepLevel === 'number'}
-            <div class="prop-line"><span class="label">Level:</span>{obj.powerCreepLevel}</div>
+            <div class="prop-line"><span class="label">{t('aside.level')}:</span>{obj.powerCreepLevel}</div>
           {/if}
         {:else if obj.creepName}
-          <div class="prop-line"><span class="label">Creep:</span><span class="selectable">{obj.creepName}</span></div>
+          <div class="prop-line"><span class="label">{t('aside.obj.creep')}:</span><span class="selectable">{obj.creepName}</span></div>
         {/if}
-        <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
+        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
         {#if obj.deathTime}
-          <div class="prop-line"><span class="label">Died at:</span>tick #{fmtNum(obj.deathTime)}</div>
+          <div class="prop-line"><span class="label">{t('aside.diedAt')}:</span>{t('aside.tickNum', { tick: fmtNum(obj.deathTime) })}</div>
         {/if}
         {#if typeof (obj.creepTicksToLive ?? obj.powerCreepTicksToLive) === 'number'}
           <div class="prop-line">
-            <span class="label">TTL left:</span>{fmtNum(Math.max(0, obj.creepTicksToLive ?? obj.powerCreepTicksToLive))}
+            <span class="label">{t('aside.ttlLeft')}:</span>{fmtNum(Math.max(0, obj.creepTicksToLive ?? obj.powerCreepTicksToLive))}
           </div>
         {/if}
         {#if obj.creepSaying || obj.powerCreepSaying}
           <div class="say-box selectable">&ldquo;{obj.creepSaying || obj.powerCreepSaying}&rdquo;</div>
         {/if}
         {#if decay !== null}
-          <div class="prop-line"><span class="label">Decay in:</span>{fmtNum(decay)}</div>
+          <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
         {/if}
         {#if obj.creepBody}
-          <CreepBody body={obj.creepBody} showSummary title="Creep Body" />
+          <CreepBody body={obj.creepBody} showSummary title={t('aside.creepBody')} />
         {/if}
         {#if pcTombPowers.length > 0}
           <div class="body pc-powers-block">
             <div class="body-header">
-              <span class="label">Powers</span>
+              <span class="label">{t('aside.powers')}</span>
               <span class="pull-right">{pcTombPowers.length}</span>
             </div>
             <div class="pc-powers-list">
@@ -864,7 +979,7 @@
             </div>
           </div>
         {/if}
-        <StoreView {store} title="Store" showEmpty />
+        <StoreView {store} title={t('aside.store')} showEmpty />
 
       <!-- RUIN -->
       {:else if obj.type === 'ruin'}
@@ -875,29 +990,29 @@
           <OwnerRow username={resolveUsername(state, sOwner)} userId={sOwner} />
         {/if}
         {#if sType}
-          <div class="prop-line"><span class="label">Structure:</span>{STRUCTURE_NAMES[sType] || sType}</div>
+          <div class="prop-line"><span class="label">{t('aside.structure')}:</span>{localizedStructureName(sType)}</div>
         {/if}
-        <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
+        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
         {#if obj.destroyTime}
-          <div class="prop-line"><span class="label">Destroyed:</span>tick #{fmtNum(obj.destroyTime)}</div>
+          <div class="prop-line"><span class="label">{t('aside.destroyed')}:</span>{t('aside.tickNum', { tick: fmtNum(obj.destroyTime) })}</div>
         {/if}
         {#if decay !== null}
-          <div class="prop-line"><span class="label">Decay in:</span>{fmtNum(decay)}</div>
+          <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
         {/if}
-        <StoreView {store} title="Store" showEmpty />
+        <StoreView {store} title={t('aside.store')} showEmpty />
 
       <!-- PORTAL -->
       {:else if obj.type === 'portal'}
         {@const dest = obj.destination}
         {@const decay = ticksLeft(obj.decayTime, gameTime)}
-        <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
+        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
         {#if dest}
           {#if dest.shard}
-            <div class="prop-line"><span class="label">Dest shard:</span>{dest.shard}</div>
+            <div class="prop-line"><span class="label">{t('aside.destShard')}:</span>{dest.shard}</div>
           {/if}
           {#if dest.room}
             <div class="prop-line">
-              <span class="label">Destination:</span>
+              <span class="label">{t('aside.destination')}:</span>
               {#if !dest.shard || dest.shard === session.shard}
                 <button type="button" class="link-btn" onclick={() => jumpToRoom(dest.room, dest.x, dest.y)}>
                   {dest.room}
@@ -912,40 +1027,40 @@
           {/if}
         {/if}
         {#if obj.unstableDate}
-          <div class="prop-line"><span class="label">Unstable:</span><span class="warn">{fmtDate(obj.unstableDate)}</span></div>
+          <div class="prop-line"><span class="label">{t('aside.unstable')}:</span><span class="warn">{fmtDate(obj.unstableDate)}</span></div>
         {/if}
         {#if decay !== null}
-          <div class="prop-line"><span class="label">Decay in:</span>{fmtNum(decay)}</div>
+          <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
         {/if}
 
       <!-- POWER BANK -->
       {:else if obj.type === 'powerBank'}
         {@const decay = ticksLeft(obj.decayTime, gameTime)}
         {@const powerAmt = Number(obj.store?.power ?? obj.power ?? 0)}
-        <div class="prop-line"><span class="label">Owner:</span><span>Power Bank</span></div>
-        <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
+        <div class="prop-line"><span class="label">{t('aside.owner')}:</span><span>{t('aside.obj.powerBank')}</span></div>
+        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
         {#if typeof obj.hits === 'number'}
           {@const hasMax = typeof obj.hitsMax === 'number'}
           <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
-            <span class="label">Hits:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
+            <span class="label">{t('aside.structureHits')}:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
           </div>
         {/if}
         <div class="prop-line">
-          <span class="label">Power:</span>
+          <span class="label">{t('aside.power')}:</span>
           <ResourceBadge resource="power" />
           {fmtNum(powerAmt)}
         </div>
         {#if decay !== null}
-          <div class="prop-line"><span class="label">Decay in:</span>{fmtNum(decay)}</div>
+          <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
         {/if}
 
       <!-- KEEPER LAIR -->
       {:else if obj.type === 'keeperLair'}
         {@const spawnIn = ticksLeft(obj.nextSpawnTime, gameTime)}
         <OwnerRow username={resolveUsername(state, obj.user || '3')} userId={obj.user || '3'} />
-        <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
+        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
         {#if spawnIn !== null}
-          <div class="prop-line"><span class="label">Next spawn:</span>{fmtNum(spawnIn)}</div>
+          <div class="prop-line"><span class="label">{t('aside.nextSpawn')}:</span>{fmtNum(spawnIn)}</div>
         {/if}
 
       <!-- INVADER CORE -->
@@ -953,58 +1068,58 @@
         {@const deployIn = ticksLeft(obj.deployTime, gameTime)}
         {@const decay = ticksLeft(obj.decayTime, gameTime)}
         <OwnerRow username={resolveUsername(state, obj.user || '2')} userId={obj.user || '2'} />
-        <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
+        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
         {#if typeof obj.level === 'number'}
-          <div class="prop-line"><span class="label">Level:</span>{obj.level}</div>
+          <div class="prop-line"><span class="label">{t('aside.level')}:</span>{obj.level}</div>
         {/if}
         {#if typeof obj.hits === 'number'}
           {@const hasMax = typeof obj.hitsMax === 'number'}
           <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
-            <span class="label">Hits:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
+            <span class="label">{t('aside.structureHits')}:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
           </div>
         {/if}
         {#if deployIn && deployIn > 0}
-          <div class="prop-line"><span class="label">Deploys in:</span><span class="warn">{fmtNum(deployIn)}</span></div>
+          <div class="prop-line"><span class="label">{t('aside.deploysIn')}:</span><span class="warn">{fmtNum(deployIn)}</span></div>
         {/if}
         {#if obj.spawning}
           {@const rem = ticksLeft(obj.spawning.spawnTime, gameTime)}
           <div class="prop-line">
-            <span class="label">Spawning:</span>
+            <span class="label">{t('aside.spawning')}:</span>
             <span class="amber">{obj.spawning.name || 'Invader'}{rem !== null ? ` (${rem})` : ''}</span>
           </div>
         {/if}
         {#if decay !== null}
-          <div class="prop-line"><span class="label">Decay in:</span>{fmtNum(decay)}</div>
+          <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
         {/if}
-        <StoreView {store} title="Store" />
+        <StoreView {store} title={t('aside.store')} />
 
       <!-- NUKE -->
       {:else if obj.type === 'nuke'}
         {@const landIn = ticksLeft(obj.landTime, gameTime)}
-        <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
+        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
         {#if obj.launchRoomName}
           <div class="prop-line">
-            <span class="label">Launch room:</span>
+            <span class="label">{t('aside.launchRoom')}:</span>
             <button type="button" class="link-btn" onclick={() => jumpToRoom(obj.launchRoomName)}>
               {obj.launchRoomName}
             </button>
           </div>
         {/if}
         {#if landIn !== null}
-          <div class="prop-line"><span class="label">Lands in:</span><span class="damaged">{fmtNum(landIn)}</span></div>
+          <div class="prop-line"><span class="label">{t('aside.landsIn')}:</span><span class="damaged">{fmtNum(landIn)}</span></div>
         {/if}
 
       <!-- DROPPED RESOURCE -->
       {:else if obj.type === 'energy'}
         {@const resType = obj.resourceType || 'energy'}
         {@const amt = Number(obj[resType] ?? obj.amount ?? obj.energy ?? 0)}
-        <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
+        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
         <div class="prop-line">
-          <span class="label">Resource:</span>
+          <span class="label">{t('aside.resource')}:</span>
           <ResourceBadge resource={resType} />
-          <span>{RESOURCE_NAMES[resType] || resType}</span>
+          <span>{localizedResourceName(resType)}</span>
         </div>
-        <div class="prop-line"><span class="label">Amount:</span>{fmtNum(amt)}</div>
+        <div class="prop-line"><span class="label">{t('aside.amount')}:</span>{fmtNum(amt)}</div>
 
       <!-- STANDARD STRUCTURES -->
       {:else}
@@ -1015,30 +1130,30 @@
           <OwnerRow username={resolveUsername(state, obj.user)} userId={obj.user} />
         {/if}
         {#if obj.name}
-          <div class="prop-line"><span class="label">Name:</span><span class="selectable">{obj.name}</span></div>
+          <div class="prop-line"><span class="label">{t('aside.name')}:</span><span class="selectable">{obj.name}</span></div>
         {/if}
-        <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
+        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
         {#if obj.off}
-          <div class="prop-line warn">Disabled (RCL too low)</div>
+          <div class="prop-line warn">{t('aside.disabledRclTooLow')}</div>
         {/if}
         {#if typeof obj.hits === 'number'}
           {@const hasMax = typeof obj.hitsMax === 'number'}
           <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
-            <span class="label">Hits:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
+            <span class="label">{t('aside.structureHits')}:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
           </div>
         {/if}
         {#if obj.type === 'factory' && typeof obj.level === 'number'}
-          <div class="prop-line"><span class="label">Level:</span>{obj.level}</div>
+          <div class="prop-line"><span class="label">{t('aside.level')}:</span>{obj.level}</div>
         {/if}
         {#if obj.type === 'lab' && obj.mineralType}
           <div class="prop-line">
-            <span class="label">Mineral:</span>
+            <span class="label">{t('aside.mineral')}:</span>
             <ResourceBadge resource={obj.mineralType} />
           </div>
         {/if}
         {#if obj.type === 'observer' && obj.observeRoom}
           <div class="prop-line">
-            <span class="label">Observing:</span>
+            <span class="label">{t('aside.observing')}:</span>
             <button type="button" class="link-btn" onclick={() => jumpToRoom(obj.observeRoom)}>
               {obj.observeRoom}
             </button>
@@ -1046,22 +1161,22 @@
         {/if}
         {#if obj.type === 'terminal' && obj.send}
           <div class="prop-line">
-            <span class="label">Sending:</span>
+            <span class="label">{t('aside.sending')}:</span>
             {fmtNum(obj.send.amount)} {obj.send.resourceType} → {obj.send.targetRoomName}
           </div>
         {/if}
         {#if cd > 0}
-          <div class="prop-line"><span class="label">Cooldown:</span><span class="warn">{fmtNum(cd)}</span></div>
+          <div class="prop-line"><span class="label">{t('aside.cooldown')}:</span><span class="warn">{fmtNum(cd)}</span></div>
         {/if}
         {#if decay !== null}
-          <div class="prop-line"><span class="label">Decay in:</span>{fmtNum(decay)}</div>
+          <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
         {/if}
         {#if STORAGE_STRUCT_TYPES.has(obj.type) || store.hasData}
-          <StoreView {store} title="Store" />
+          <StoreView {store} title={t('aside.store')} />
         {/if}
         {#if actions.length > 0}
           <div class="body">
-            <div class="body-header"><span class="label">Action</span></div>
+            <div class="body-header"><span class="label">{t('aside.action')}</span></div>
             {#each actions as act}
               <div class="sub-line">{act}</div>
             {/each}
@@ -1072,7 +1187,7 @@
       <!-- Active Power / Special Effects -->
       {#if effects.length > 0}
         <div class="body">
-          <div class="body-header"><span class="label">Effects</span><span class="pull-right">{effects.length}</span></div>
+          <div class="body-header"><span class="label">{t('aside.effects')}</span><span class="pull-right">{effects.length}</span></div>
           {#each effects as eff}
             {@const left = ticksLeft(eff.endTime, gameTime)}
             <div class="sub-row">
@@ -1093,7 +1208,7 @@
             checked={obj.notifyWhenAttacked !== false}
             onchange={(e) => setNotifyWhenAttacked(obj._id, (e.currentTarget as HTMLInputElement).checked)}
           />
-          <span>Notify me when attacked</span>
+          <span>{t('aside.notifyWhenAttacked')}</span>
         </label>
       {/if}
 
@@ -1103,7 +1218,7 @@
           {#if confirmDestroyId === obj._id}
             <div class="destroy-confirm">
               <div class="destroy-confirm-text">
-                Destroy this {isOwn || !obj.user ? 'structure' : 'hostile structure'}? This cannot be undone.
+                {isOwn || !obj.user ? t('aside.destroyConfirmOwn') : t('aside.destroyConfirmHostile')}
               </div>
               <div class="destroy-confirm-row">
                 <button
@@ -1111,14 +1226,14 @@
                   class="aside-btn danger-solid"
                   onclick={() => confirmDestroy(room, obj._id, controllerUser)}
                 >
-                  Confirm
+                  {t('aside.confirm')}
                 </button>
                 <button
                   type="button"
                   class="aside-btn"
                   onclick={() => (confirmDestroyId = null)}
                 >
-                  Cancel
+                  {t('aside.cancel')}
                 </button>
               </div>
             </div>
@@ -1128,7 +1243,7 @@
               class="aside-btn warn-btn"
               onclick={() => startDestroyConfirm(obj._id, state)}
             >
-              Destroy this structure
+              {t('aside.destroyStructure')}
             </button>
           {/if}
         </div>
