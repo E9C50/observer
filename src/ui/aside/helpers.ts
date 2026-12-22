@@ -66,6 +66,31 @@ export function objectTypeLabel(obj: RoomObject): string {
   return OBJECT_TYPE_LABELS[obj.type] || obj.type;
 }
 
+/**
+ * Canonical display & selection order for overlapping objects on the same tile:
+ *  1. Creeps & Power Creeps
+ *  2. Ramparts
+ *  3. Structures (major structures -> road -> constructionSite)
+ *  4. Flags
+ *  5. Dropped resources
+ *  6. Tombstones & Ruins
+ */
+const OBJECT_SORT_PRIORITY: Record<string, number> = {
+  creep: 100,
+  powerCreep: 99,
+  rampart: 80,
+  road: 55,
+  constructionSite: 50,
+  flag: 40,
+  energy: 30,
+  tombstone: 20,
+  ruin: 15,
+};
+
+export function objectSortPriority(type: string): number {
+  return OBJECT_SORT_PRIORITY[type] ?? 60;
+}
+
 export function badgeUrl(username: string | null | undefined): string {
   void session.badgeVersion;
   if (!username || !session.server?.url) return '';

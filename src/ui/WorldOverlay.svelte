@@ -47,18 +47,52 @@
     session.setShard(name);
   }
 
-  // Room history replay state
+  // Room history replay state (24-hour window)
+  const HISTORY_WINDOW_SEC = 24 * 3600;
+  const HISTORY_SPEEDS = [1, 2, 4, 8, 16];
   let historyOpen = $state(false);
   let historyRoom = $state('');
   let historyTick = $state(0);
   let historyMin = $state(0);
   let historyMax = $state(0);
+  let historyChunkSize = $state(100);
+  let historyTickSec = $state(3);
+  let historyTimestamp = $state<number | null>(null);
   let historyPlaying = $state(false);
   let historyLoading = $state(false);
   let historySpeed = $state(1);
   let historyError = $state('');
   let historyLoader: RoomHistory | null = null;
   let historyTimer: any = null;
+  let historyScrubTimer: any = null;
+  let historySeekSeq = 0;
+
+  let historyBigStep = $derived(Math.max(historyChunkSize, 100));
+
+  let historySpanLabel = $derived.by(() => {
+    const sec = Math.max(0, (historyMax - historyMin) * historyTickSec);
+    const hrs = sec / 3600;
+    if (hrs >= 23.5) return '-24h';
+    if (hrs >= 1) return `-${hrs.toFixed(hrs >= 10 ? 0 : 1)}h`;
+    const mins = Math.max(1, Math.round(sec / 60));
+    return `-${mins}m`;
+  });
+
+  let historyTimeLabel = $derived.by(() => {
+    if (historyTimestamp) {
+      const d = new Date(historyTimestamp);
+      const pad = (n: number) => String(n).padStart(2, '0');
+      return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    }
+    const deltaTicks = Math.max(0, historyMax - historyTick);
+    const agoSec = Math.round(deltaTicks * historyTickSec);
+    if (agoSec < 60) return `-${agoSec}s`;
+    const m = Math.floor(agoSec / 60);
+    if (m < 60) return `-${m}m`;
+    const h = Math.floor(m / 60);
+    const rm = m % 60;
+    return rm > 0 ? `-${h}h ${rm}m` : `-${h}h`;
+  });
 
   function toggleHistory() {
     if (historyOpen) {
@@ -79,59 +113,133 @@
     historyRoom = room;
     historyLoader = new RoomHistory(room, session.shard ?? undefined);
     const sz = historyLoader.chunkSize;
-    historyMax = Math.max(1, nowTick - 1);
-    historyMin = Math.max(1, historyMax - sz * 10);
-    historyTick = Math.max(historyMin, historyLoader.chunkBase(historyMax) - sz);
+    historyChunkSize = sz;
+    const tickSec = session.tickRate > 0.05 ? session.tickRate : session.isOfficial ? 3.5 : 1.0;
+    historyTickSec = tickSec;
+    // End on the latest completed history chunk (in-progress chunk is not persisted yet)
+    const latestCompleteEnd = historyLoader.chunkBase(nowTick) - 1;
+    historyMax = Math.max(1, latestCompleteEnd > 0 ? latestCompleteEnd : nowTick - 1);
+    const span24h = Math.ceil(HISTORY_WINDOW_SEC / tickSec);
+    const alignedSpan = Math.max(sz * 10, Math.ceil(span24h / sz) * sz);
+    historyMin = Math.max(1, historyLoader.chunkBase(Math.max(1, historyMax - alignedSpan)));
+    historyTick = Math.max(historyMin, historyLoader.chunkBase(historyMax));
+    historyTimestamp = null;
     historyOpen = true;
     historyError = '';
-    seekHistory(historyTick);
+    void seekHistory(historyTick);
   }
 
-  async function seekHistory(t: number) {
+  async function seekHistory(t: number, animate = false) {
     if (!historyLoader) return;
-    historyTick = Math.max(historyMin, Math.min(historyMax, Math.floor(t)));
+    clearTimeout(historyScrubTimer);
+    const target = Math.max(historyMin, Math.min(historyMax, Math.floor(t)));
+    historyTick = target;
+    const seq = ++historySeekSeq;
     historyLoading = true;
     historyError = '';
     const d = ui.world?.details.get(historyRoom);
-    const st = await historyLoader.getStateAt(historyTick, d?.state.users || {});
+    const snap = await historyLoader.getSnapshotAt(target, d?.state.users || {});
+    if (!historyOpen || seq !== historySeekSeq) return;
     historyLoading = false;
-    if (!historyOpen) return;
-    if (!st) {
-      historyError = `No history available for ${historyRoom} @ tick ${historyTick}`;
+    if (!snap) {
+      historyTimestamp = null;
+      historyError = `暂无 ${historyRoom} @ Tick ${target} 的历史记录`;
       historyPlaying = false;
       clearInterval(historyTimer);
       return;
     }
-    d?.applyHistoryState(st, historyPlaying ? Math.max(0.1, 0.5 / historySpeed) : 0);
+    historyTimestamp =
+      snap.timestamp !== null ? snap.timestamp + Math.max(0, target - snap.base) * historyTickSec * 1000 : null;
+    d?.applyHistoryState(snap.state, animate ? Math.max(0.08, 0.5 / historySpeed) : 0);
+    // Preload next chunk in background when approaching chunk end during playback
+    if (historyPlaying) {
+      const sz = historyLoader.chunkSize;
+      if (target - snap.base >= Math.floor(sz * 0.6) && target + sz <= historyMax) {
+        historyLoader.prefetchForTick(target + sz);
+      }
+    }
+  }
+
+  function onHistoryScrubInput(t: number) {
+    const target = Math.max(historyMin, Math.min(historyMax, Math.floor(t)));
+    historyTick = target;
+    historyTimestamp = null;
+    historyError = '';
+    clearTimeout(historyScrubTimer);
+    historyScrubTimer = setTimeout(() => {
+      void seekHistory(historyTick, false);
+    }, 120);
+  }
+
+  function onHistoryScrubCommit(t: number) {
+    clearTimeout(historyScrubTimer);
+    void seekHistory(t, false);
+  }
+
+  function stepHistory(delta: number) {
+    if (historyPlaying) {
+      historyPlaying = false;
+      clearInterval(historyTimer);
+    }
+    void seekHistory(historyTick + delta, false);
+  }
+
+  function startHistoryInterval() {
+    clearInterval(historyTimer);
+    historyTimer = setInterval(() => {
+      if (!historyOpen || historyLoading) return;
+      if (historyTick >= historyMax) {
+        historyPlaying = false;
+        clearInterval(historyTimer);
+        return;
+      }
+      void seekHistory(historyTick + 1, true);
+    }, Math.max(60, Math.round(600 / historySpeed)));
   }
 
   function toggleHistoryPlay() {
     historyPlaying = !historyPlaying;
     clearInterval(historyTimer);
     if (historyPlaying) {
-      historyTimer = setInterval(() => {
-        if (!historyOpen || historyLoading) return;
-        if (historyTick >= historyMax) {
-          historyPlaying = false;
-          clearInterval(historyTimer);
-          return;
-        }
-        seekHistory(historyTick + 1);
-      }, Math.max(120, Math.round(600 / historySpeed)));
+      if (historyTick >= historyMax) {
+        void seekHistory(historyMin, false);
+      }
+      startHistoryInterval();
     }
+  }
+
+  function cycleHistorySpeed() {
+    const idx = HISTORY_SPEEDS.indexOf(historySpeed);
+    historySpeed = HISTORY_SPEEDS[(idx + 1) % HISTORY_SPEEDS.length];
+    if (historyPlaying) startHistoryInterval();
   }
 
   function stopHistory() {
     clearInterval(historyTimer);
+    clearTimeout(historyScrubTimer);
+    historySeekSeq++;
     historyPlaying = false;
+    historyLoading = false;
     if (historyRoom) ui.world?.details.get(historyRoom)?.exitHistory();
     historyOpen = false;
     historyLoader = null;
+    historyTimestamp = null;
     historyError = '';
   }
 
   onDestroy(() => {
     clearInterval(historyTimer);
+    clearTimeout(historyScrubTimer);
+  });
+
+  // Automatically exit history replay if user switches shard
+  let lastHistoryShard = session.shard;
+  $effect(() => {
+    const sh = session.shard;
+    if (sh !== lastHistoryShard) {
+      lastHistoryShard = sh;
+      if (historyOpen) stopHistory();
+    }
   });
 
   function formatDurationCompact(sec: number): string {
@@ -398,32 +506,6 @@
   {/if}
 </div>
 
-{#if historyOpen}
-  <div class="history-controls" class:striped={historyLoading}>
-    <button type="button" class="btn small flat" onclick={toggleHistoryPlay}>{historyPlaying ? '❚❚' : '▶'}</button>
-    <button type="button" class="btn small flat" onclick={() => seekHistory(historyTick - 1)} title="Previous tick">◀</button>
-    <input
-      type="range"
-      min={historyMin}
-      max={historyMax}
-      value={historyTick}
-      oninput={(e) => seekHistory(Number((e.currentTarget as HTMLInputElement).value))}
-    />
-    <button type="button" class="btn small flat" onclick={() => seekHistory(historyTick + 1)} title="Next tick">▶</button>
-    <button
-      type="button"
-      class="btn small flat"
-      onclick={() => (historySpeed = historySpeed === 1 ? 2 : historySpeed === 2 ? 4 : 1)}
-      title="Playback speed"
-    >
-      {historySpeed}×
-    </button>
-    <span class="hist-tick">Tick # {historyTick} ({historyRoom})</span>
-    <button type="button" class="btn small flat" onclick={stopHistory} title="Exit history view">✕ Exit</button>
-    {#if historyError}<div class="hist-err">{historyError}</div>{/if}
-  </div>
-{/if}
-
 <!-- Official top-right world-map display pill + display options gear (always inside map viewport) -->
 <div class="map-display-bar">
   <label class="disp-item">
@@ -564,6 +646,7 @@
   <button
     type="button"
     class="rate-limit-warn-btn"
+    class:history-open={historyOpen}
     class:pulse={Boolean(primaryRl?.status429)}
     title={rateLimitTooltip}
     aria-label="API 限流警告，点击前往官方页面临时解除限流"
@@ -593,12 +676,135 @@
 {/if}
 
 <!-- Compact bottom-right status & metrics pill -->
-<div class="status-bar">
+<div class="status-bar" class:history-open={historyOpen}>
   {#if session.gameTime}
     <span class="tick-pill" title={tickPillTitle}>Tick {session.gameTime}{#if session.tickRate} · {session.tickRate.toFixed(2)}s{/if}</span>
   {/if}
   <span class="perf" title={ui.maxMs ? `Worst frame in last 1s: ${ui.maxMs}ms` : ''}>{ui.fps} fps · {ui.metrics.objects} obj</span>
 </div>
+
+<!-- Bottom-docked 24h Room History Replay bar (anchored inside .viewport so it moves smoothly with Console drag) -->
+{#if historyOpen}
+  <div class="history-controls" class:striped={historyLoading}>
+    <div class="hist-row">
+      <!-- Distinct circular primary Play / Pause button -->
+      <button
+        type="button"
+        class="hist-play-btn"
+        class:playing={historyPlaying}
+        onclick={toggleHistoryPlay}
+        title={historyPlaying ? '暂停回放' : '开始播放'}
+        aria-label={historyPlaying ? 'Pause replay' : 'Play replay'}
+      >
+        {#if historyPlaying}
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+            <rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" />
+            <rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" />
+          </svg>
+        {:else}
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+            <path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11.02-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z" fill="currentColor" />
+          </svg>
+        {/if}
+      </button>
+
+      <!-- Left time-step controls (clean stroke chevrons, unmistakably distinct from Play) -->
+      <div class="hist-steps">
+        <button
+          type="button"
+          class="hist-step-btn"
+          disabled={historyTick <= historyMin}
+          onclick={() => stepHistory(-historyBigStep)}
+          title="后退 {historyBigStep} ticks"
+          aria-label="Rewind {historyBigStep} ticks"
+        >
+          <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+            <path d="M11.5 17L6.5 12l5-5M17.5 17l-5-5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="hist-step-btn"
+          disabled={historyTick <= historyMin}
+          onclick={() => stepHistory(-1)}
+          title="上一 tick (-1)"
+          aria-label="Previous tick"
+        >
+          <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+            <path d="M7 6v12M16.5 17L11 12l5.5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- 24h timeline slider -->
+      <div class="hist-slider-wrap">
+        <span class="hist-bound">{historySpanLabel}</span>
+        <input
+          type="range"
+          min={historyMin}
+          max={historyMax}
+          step="1"
+          value={historyTick}
+          oninput={(e) => onHistoryScrubInput(Number((e.currentTarget as HTMLInputElement).value))}
+          onchange={(e) => onHistoryScrubCommit(Number((e.currentTarget as HTMLInputElement).value))}
+          aria-label="History timeline (24h)"
+        />
+        <span class="hist-bound">最新</span>
+      </div>
+
+      <!-- Right time-step controls -->
+      <div class="hist-steps">
+        <button
+          type="button"
+          class="hist-step-btn"
+          disabled={historyTick >= historyMax}
+          onclick={() => stepHistory(1)}
+          title="下一 tick (+1)"
+          aria-label="Next tick"
+        >
+          <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+            <path d="M7.5 17L13 12 7.5 7M17 6v12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="hist-step-btn"
+          disabled={historyTick >= historyMax}
+          onclick={() => stepHistory(historyBigStep)}
+          title="前进 {historyBigStep} ticks"
+          aria-label="Forward {historyBigStep} ticks"
+        >
+          <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+            <path d="M6.5 17l5-5-5-5M12.5 17l5-5-5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Playback speed -->
+      <button
+        type="button"
+        class="hist-speed-btn"
+        onclick={cycleHistorySpeed}
+        title="切换播放速度 (1× / 2× / 4× / 8× / 16×)"
+      >
+        {historySpeed}×
+      </button>
+
+      <!-- Tick & timestamp readout -->
+      <div class="hist-meta" title="房间 {historyRoom} · Tick #{historyTick} · {historyTimeLabel}">
+        <span class="hist-tick">#{historyTick}</span>
+        <span class="hist-room">{historyRoom}</span>
+        <span class="hist-time">{historyTimeLabel}</span>
+      </div>
+
+      <!-- Exit history -->
+      <button type="button" class="hist-exit-btn" onclick={stopHistory} title="退出历史回放">
+        ✕ 退出
+      </button>
+    </div>
+    {#if historyError}<div class="hist-err">{historyError}</div>{/if}
+  </div>
+{/if}
 
 <!-- Official bottom-right aside collapse button (anchored inside map viewport, never overlapping Console) -->
 <div class="aside-toggle-wrap">
@@ -1065,7 +1271,7 @@
     cursor: pointer;
     white-space: nowrap;
     box-shadow: 0 2px 10px rgba(245, 184, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.35);
-    transition: transform 0.12s ease, filter 0.15s ease, box-shadow 0.15s ease;
+    transition: bottom 0.15s ease, transform 0.12s ease, filter 0.15s ease, box-shadow 0.15s ease;
     font-variant-numeric: tabular-nums;
   }
   .rate-limit-warn-btn:hover {
@@ -1108,6 +1314,9 @@
     text-underline-offset: 2px;
   }
 
+  .rate-limit-warn-btn.history-open {
+    bottom: 96px;
+  }
   .status-bar {
     position: absolute;
     right: 44px;
@@ -1122,6 +1331,11 @@
     border-radius: 3px;
     color: #999;
     font-variant-numeric: tabular-nums;
+    transition: bottom 0.15s ease, right 0.15s ease;
+  }
+  .status-bar.history-open {
+    bottom: 64px;
+    right: 12px;
   }
   .tick-pill {
     color: #bbb;
@@ -1170,49 +1384,190 @@
     transform: rotate(180deg);
   }
 
+  /* Bottom-docked 24h room history bar (inside .viewport -> moves directly with Console drag) */
   .history-controls {
     position: absolute;
-    top: 64px;
-    left: 18%;
-    right: 18%;
-    background: rgba(0, 0, 0, 0.55);
-    backdrop-filter: blur(4px);
-    padding: 6px 14px;
-    border-radius: 3px;
+    bottom: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(880px, calc(100% - 96px));
+    background: rgba(24, 26, 33, 0.92);
+    border: 1px solid rgba(236, 239, 255, 0.14);
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(6px);
+    padding: 7px 12px;
+    border-radius: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    z-index: 24;
+  }
+  .hist-row {
     display: flex;
     align-items: center;
     gap: 8px;
-    z-index: 23;
-    flex-wrap: wrap;
+    min-width: 0;
   }
-  .history-controls input[type='range'] {
+  .hist-play-btn {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    border: none;
+    background: #3f51b5;
+    color: #fff;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    box-shadow: 0 2px 6px rgba(63, 81, 181, 0.45);
+    transition: background 0.15s, transform 0.12s, box-shadow 0.15s;
+    padding: 0;
+  }
+  .hist-play-btn:hover {
+    background: #5366cf;
+    transform: scale(1.06);
+  }
+  .hist-play-btn.playing {
+    background: #5973ff;
+    box-shadow: 0 0 10px rgba(89, 115, 255, 0.65);
+  }
+  .hist-steps {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+  }
+  .hist-step-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 4px;
+    border: 1px solid rgba(236, 239, 255, 0.14);
+    background: rgba(255, 255, 255, 0.05);
+    color: #c5cbe3;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    transition: background 0.12s, border-color 0.12s, color 0.12s;
+  }
+  .hist-step-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(236, 239, 255, 0.3);
+    color: #fff;
+  }
+  .hist-step-btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+  .hist-slider-wrap {
     flex: 1;
-    min-width: 140px;
-    accent-color: var(--primary-light);
+    min-width: 110px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .hist-bound {
+    font-size: 10px;
+    color: #7d859f;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .hist-slider-wrap input[type='range'] {
+    flex: 1;
+    min-width: 70px;
+    accent-color: #5973ff;
+    cursor: pointer;
+    margin: 0;
+  }
+  .hist-speed-btn {
+    min-width: 36px;
+    height: 26px;
+    padding: 0 7px;
+    border-radius: 4px;
+    border: 1px solid rgba(236, 239, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+    color: #d7dcf0;
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .hist-speed-btn:hover {
+    background: rgba(89, 115, 255, 0.22);
+    border-color: rgba(89, 115, 255, 0.5);
+    color: #fff;
+  }
+  .hist-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 0 4px;
   }
   .hist-tick {
+    color: #8fa4ff;
+    font-weight: 600;
+  }
+  .hist-room {
+    color: #d2d6e8;
+  }
+  .hist-time {
+    color: #8b93ae;
+  }
+  .hist-exit-btn {
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 4px;
+    border: 1px solid rgba(255, 115, 120, 0.35);
+    background: rgba(220, 60, 60, 0.16);
+    color: #ffb0b3;
     font-size: 11px;
-    color: #7986cb;
-    font-family: var(--font-mono);
+    font-weight: 500;
+    cursor: pointer;
     white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .hist-exit-btn:hover {
+    background: rgba(220, 60, 60, 0.32);
+    color: #fff;
   }
   .hist-err {
-    width: 100%;
     font-size: 11px;
     color: var(--error-soft);
+    padding-left: 38px;
   }
   .history-controls.striped {
     background-image: linear-gradient(
       135deg,
-      rgba(255, 255, 255, 0.08) 25%,
+      rgba(255, 255, 255, 0.06) 25%,
       transparent 25%,
       transparent 50%,
-      rgba(255, 255, 255, 0.08) 50%,
-      rgba(255, 255, 255, 0.08) 75%,
+      rgba(255, 255, 255, 0.06) 50%,
+      rgba(255, 255, 255, 0.06) 75%,
       transparent 75%,
       transparent
     );
     background-size: 40px 40px;
     animation: stripes 2s linear infinite;
+  }
+  @container (max-width: 720px) {
+    .history-controls {
+      left: 10px;
+      transform: none;
+      width: calc(100% - 56px);
+      padding: 6px 8px;
+    }
+    .hist-bound,
+    .hist-time {
+      display: none;
+    }
   }
 </style>

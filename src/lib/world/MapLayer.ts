@@ -882,8 +882,9 @@ export class MapLayer {
     fontSize: number,
     fourCorners: boolean,
   ) {
-    const padX = fontSize * 0.35;
-    const padY = fontSize * 0.22;
+    // Keep corner room names cleanly inside the Safe Mode yellow border (~2px core + ~4px glow)
+    const padX = fontSize * 0.72;
+    const padY = fontSize * 0.6;
     const coords: [number, number][] = [
       [padX, padY],
       [ROOM_SIZE - padX, padY],

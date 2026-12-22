@@ -590,17 +590,21 @@ export class WorldView {
       }
     }
 
-    // Yellow Safe Mode borders — always rendered on top of BOTH simplified map tiles and live detailed rooms
+    // Yellow Safe Mode borders — always rendered on top of BOTH simplified map tiles and live detailed rooms.
+    // Thickness is bounded in screen pixels (1..2px core, 2..4px soft glow) so it stays crisp at all zooms
+    // without ballooning or overlapping the 4 corner room name labels.
     if (safeModeRooms.length > 0 && range.roomPx >= 6) {
-      const glowW = Math.min(ROOM_SIZE * 0.04, Math.max(5 * px, ROOM_SIZE * 0.014));
-      const coreW = Math.min(ROOM_SIZE * 0.02, Math.max(2 * px, ROOM_SIZE * 0.0055));
-      const inset = coreW * 0.65;
-      const glowInset = glowW * 0.55;
+      const corePx = Math.max(1, Math.min(2, range.roomPx * 0.04));
+      const glowPx = Math.max(2, Math.min(4, range.roomPx * 0.08));
+      const coreW = corePx * px;
+      const glowW = glowPx * px;
+      const inset = (corePx * 0.5 + 0.5) * px;
+      const glowInset = (glowPx * 0.5 + 0.5) * px;
       for (const name of safeModeRooms) {
         const [ox, oy] = roomOrigin(name);
-        g.lineStyle(glowW, 0xffd500, 0.24);
+        g.lineStyle(glowW, 0xffd500, 0.18);
         g.drawRect(ox + glowInset, oy + glowInset, ROOM_SIZE - glowInset * 2, ROOM_SIZE - glowInset * 2);
-        g.lineStyle(coreW, 0xffe838, 0.92);
+        g.lineStyle(coreW, 0xffe838, 0.9);
         g.drawRect(ox + inset, oy + inset, ROOM_SIZE - inset * 2, ROOM_SIZE - inset * 2);
       }
     }

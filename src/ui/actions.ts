@@ -3,22 +3,11 @@ import { session } from '../lib/state/session.svelte';
 import { ui } from '../lib/state/ui.svelte';
 import type { CellClick } from '../lib/world/WorldView';
 import type { RoomObject } from '../lib/game/RoomState';
-
-const PRIORITY: Record<string, number> = {
-  creep: 10,
-  powerCreep: 10,
-  flag: 2,
-  constructionSite: 4,
-  road: 1,
-  rampart: 3,
-  energy: 6,
-  tombstone: 5,
-  ruin: 5,
-};
+import { objectSortPriority } from './aside/helpers';
 
 function pickObject(objs: RoomObject[]): RoomObject | null {
   if (!objs.length) return null;
-  return [...objs].sort((a, b) => (PRIORITY[b.type] ?? 7) - (PRIORITY[a.type] ?? 7))[0];
+  return [...objs].sort((a, b) => objectSortPriority(b.type) - objectSortPriority(a.type))[0];
 }
 
 export function selectTile(room: string, x: number, y: number, id?: string | null) {

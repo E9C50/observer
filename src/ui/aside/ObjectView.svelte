@@ -39,6 +39,7 @@
     DENSITY_COLORS,
     DENSITY_NAMES,
     extractStore,
+    objectSortPriority,
     objectTypeLabel,
     resolveUsername,
     ticksLeft,
@@ -87,17 +88,21 @@
     8: '↖',
   };
 
-  const OBJECT_PRIORITY: Record<string, number> = {
-    creep: 10,
-    powerCreep: 10,
-    energy: 6,
-    tombstone: 5,
-    ruin: 5,
-    constructionSite: 4,
-    rampart: 3,
-    flag: 2,
-    road: 1,
-  };
+  function isDebrisType(type: string): boolean {
+    return type === 'tombstone' || type === 'ruin';
+  }
+
+  function itemBadge(obj: RoomObject): string {
+    if (obj.name) return String(obj.name);
+    if (obj.type === 'tombstone') {
+      const name = obj.creepName || obj.powerCreepName;
+      return name ? String(name) : '';
+    }
+    if (obj.type === 'ruin' && obj.structure?.type) {
+      return STRUCTURE_NAMES[obj.structure.type] || String(obj.structure.type);
+    }
+    return '';
+  }
 
   let copiedId = $state<string | null>(null);
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -187,8 +192,8 @@
     if (entries.length === 0) return [];
 
     entries.sort((a, b) => {
-      const pa = OBJECT_PRIORITY[a.obj.type] ?? 7;
-      const pb = OBJECT_PRIORITY[b.obj.type] ?? 7;
+      const pa = objectSortPriority(a.obj.type);
+      const pb = objectSortPriority(b.obj.type);
       if (pa !== pb) return pb - pa;
       return String(a.obj._id).localeCompare(String(b.obj._id));
     });
@@ -274,6 +279,9 @@
   function jumpToRoom(roomName: string, x?: number, y?: number) {
     ui.world?.goToRoom(roomName, { x, y, roomPx: 800 });
   }
+
+  /** Collapse tombstones & ruins by default when the clicked tile contains more than 5 elements. */
+  let collapseDebrisByDefault = $derived(ui.selectedIds.length > 5);
 </script>
 
 {#each inspectedItems as item (`${ui.selectionSeq}:${item.obj._id}`)}
@@ -285,13 +293,14 @@
   {@const isOwnStructure = isOwn && isDestructibleType}
   {@const canDestroyStructure = isMyRoom && isDestructibleType && !isIndestructibleWall}
   {@const effects = extractEffects(obj)}
+  {@const startOpen = !(collapseDebrisByDefault && isDebrisType(obj.type))}
 
   <AsideBlock
     id={`view:${obj._id}`}
     title={objectTypeLabel(obj)}
-    badge={obj.name ? String(obj.name) : ''}
+    badge={itemBadge(obj)}
     highlight={true}
-    defaultOpen={true}
+    defaultOpen={startOpen}
     persist={false}
   >
     <div class="object-properties">
@@ -334,10 +343,13 @@
         {#if obj.spawning}
           <div class="prop-line"><span class="label">Status:</span><span class="amber">Spawning</span></div>
         {/if}
-        {#if typeof obj.hits === 'number' && typeof obj.hitsMax === 'number' && obj.hitsMax > 0}
-          <div class="prop-line" title="{fmtNum(obj.hits)} / {fmtNum(obj.hitsMax)}">
+        {#if typeof obj.hits === 'number'}
+          {@const hasMax = typeof obj.hitsMax === 'number'}
+          <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
             <span class="label">Hits:</span>
-            <span class:damaged={obj.hits < obj.hitsMax * 0.3}>{fmtRound(obj.hits)} / {fmtRound(obj.hitsMax)}</span>
+            <span class:damaged={hasMax && obj.hitsMax > 0 && obj.hits < obj.hitsMax * 0.3}>
+              {fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
+            </span>
           </div>
         {/if}
         {#if obj.type === 'creep'}
@@ -466,8 +478,11 @@
           <div class="prop-line warn">Disabled (RCL too low)</div>
         {/if}
         <StoreView {store} title="Energy" />
-        {#if typeof obj.hits === 'number' && obj.hitsMax > 0}
-          <div class="prop-line" title="{fmtNum(obj.hits)} / {fmtNum(obj.hitsMax)}"><span class="label">Hits:</span>{fmtRound(obj.hits)} / {fmtRound(obj.hitsMax)}</div>
+        {#if typeof obj.hits === 'number'}
+          {@const hasMax = typeof obj.hitsMax === 'number'}
+          <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
+            <span class="label">Hits:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
+          </div>
         {/if}
         {#if obj.spawning}
           {@const sp = obj.spawning}
@@ -663,8 +678,11 @@
           <OwnerRow username={resolveUsername(state, obj.user)} userId={obj.user} />
         {/if}
         <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
-        {#if typeof obj.hits === 'number' && typeof obj.hitsMax === 'number' && obj.hitsMax > 0}
-          <div class="prop-line" title="{fmtNum(obj.hits)} / {fmtNum(obj.hitsMax)}"><span class="label">Hits:</span>{fmtRound(obj.hits)} / {fmtRound(obj.hitsMax)}</div>
+        {#if typeof obj.hits === 'number'}
+          {@const hasMax = typeof obj.hitsMax === 'number'}
+          <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
+            <span class="label">Hits:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
+          </div>
         {:else if obj.type === 'constructedWall'}
           <div class="prop-line"><span class="label">Hits:</span>Indestructible</div>
         {/if}
@@ -906,8 +924,11 @@
         {@const powerAmt = Number(obj.store?.power ?? obj.power ?? 0)}
         <div class="prop-line"><span class="label">Owner:</span><span>Power Bank</span></div>
         <div class="prop-line"><span class="label">Position:</span>{obj.x}, {obj.y}</div>
-        {#if typeof obj.hits === 'number' && obj.hitsMax > 0}
-          <div class="prop-line" title="{fmtNum(obj.hits)} / {fmtNum(obj.hitsMax)}"><span class="label">Hits:</span>{fmtRound(obj.hits)} / {fmtRound(obj.hitsMax)}</div>
+        {#if typeof obj.hits === 'number'}
+          {@const hasMax = typeof obj.hitsMax === 'number'}
+          <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
+            <span class="label">Hits:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
+          </div>
         {/if}
         <div class="prop-line">
           <span class="label">Power:</span>
@@ -936,8 +957,11 @@
         {#if typeof obj.level === 'number'}
           <div class="prop-line"><span class="label">Level:</span>{obj.level}</div>
         {/if}
-        {#if typeof obj.hits === 'number' && obj.hitsMax > 0}
-          <div class="prop-line" title="{fmtNum(obj.hits)} / {fmtNum(obj.hitsMax)}"><span class="label">Hits:</span>{fmtRound(obj.hits)} / {fmtRound(obj.hitsMax)}</div>
+        {#if typeof obj.hits === 'number'}
+          {@const hasMax = typeof obj.hitsMax === 'number'}
+          <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
+            <span class="label">Hits:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
+          </div>
         {/if}
         {#if deployIn && deployIn > 0}
           <div class="prop-line"><span class="label">Deploys in:</span><span class="warn">{fmtNum(deployIn)}</span></div>
@@ -997,8 +1021,11 @@
         {#if obj.off}
           <div class="prop-line warn">Disabled (RCL too low)</div>
         {/if}
-        {#if typeof obj.hits === 'number' && typeof obj.hitsMax === 'number' && obj.hitsMax > 0}
-          <div class="prop-line" title="{fmtNum(obj.hits)} / {fmtNum(obj.hitsMax)}"><span class="label">Hits:</span>{fmtRound(obj.hits)} / {fmtRound(obj.hitsMax)}</div>
+        {#if typeof obj.hits === 'number'}
+          {@const hasMax = typeof obj.hitsMax === 'number'}
+          <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
+            <span class="label">Hits:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
+          </div>
         {/if}
         {#if obj.type === 'factory' && typeof obj.level === 'number'}
           <div class="prop-line"><span class="label">Level:</span>{obj.level}</div>

@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.0.11
+
+### Right Inspector Ordering, Auto-Collapse & Unclaimed Structure Hits
+- **Updated multi-object tile ordering**: Unified object priority across `ObjectView.svelte` and `actions.ts` (`helpers.ts` `objectSortPriority`): Creeps / Power Creeps → Ramparts → Structures (major structures → Roads → Construction Sites) → Flags → Dropped Resources → Tombstones & Ruins.
+- **Auto-collapse Tombstones & Ruins on crowded tiles**: When a clicked tile contains more than 5 elements (`> 5`), all Tombstones and Ruins default to collapsed (with creep name / ruined structure type shown in their headers), while higher-priority cards remain expanded.
+- **Show Hits on unclaimed/unowned Ramparts & Structures**: Fixed `Hits:` visibility in `ObjectView.svelte` when a room is unclaimed or downgraded and `hitsMax` becomes `0` (or omitted), ensuring remaining HP (e.g. `10.0M / 0`) always stays visible across Ramparts and all other structures.
+
+### Safe Mode Border & Corner Labels
+- **Crisp screen-pixel Safe Mode border without overlapping room names**: Bounded the yellow Safe Mode border thickness in `WorldView.ts` (`1–2px` core, `2–4px` subtle glow at all zoom levels) and increased corner room name padding in `MapLayer.ts` so all 4 corner room labels sit cleanly inside the border without overlap.
+
+### 24-Hour Room History Replay
+- **24-hour replay range & smooth scrubbing**: Dynamically computed a full 24-hour tick window from real server tick rate, upgraded `RoomHistory.ts` with in-flight chunk deduplication, 80-chunk LRU caching, background next-chunk prefetching, and real chunk timestamps; added debounced scrubbing with stale-seek cancellation and `1× / 2× / 4× / 8× / 16×` live playback speed switching.
+- **Distinct Play/Pause vs. time-step controls & bottom docking**: Styled Play/Pause as a primary circular button and rewind/forward step buttons (`−100t`, `−1t`, `+1t`, `+100t`) as outlined stroke-chevron icon buttons; moved the replay bar to the bottom of the map viewport so it tracks Console vertical dragging seamlessly while shifting status/rate-limit pills clear.
+
 ## v0.0.10
 
 ### Official Custom Badge Skins, Map Skins, Creep Skins & Inventory
