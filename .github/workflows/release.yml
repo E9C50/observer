@@ -103,25 +103,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: macOS Apple Silicon
+          - name: macOS (Apple Silicon + Intel)
             platform: macos-latest
-            rust_target: aarch64-apple-darwin
-            args: '--target aarch64-apple-darwin'
-            artifact: macos-aarch64
-          - name: macOS Intel
-            platform: macos-latest
-            rust_target: x86_64-apple-darwin
-            args: '--target x86_64-apple-darwin'
-            artifact: macos-x64
+            rust_targets: 'aarch64-apple-darwin,x86_64-apple-darwin'
+            artifact: macos
           - name: Linux x64
             platform: ubuntu-22.04
-            rust_target: ''
-            args: ''
+            rust_targets: ''
             artifact: linux-x64
           - name: Windows x64
             platform: windows-latest
-            rust_target: ''
-            args: ''
+            rust_targets: ''
             artifact: windows-x64
 
     runs-on: ${{ matrix.platform }}
@@ -135,7 +127,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.rust_target }}
+          targets: ${{ matrix.rust_targets }}
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -157,18 +149,41 @@ jobs:
           npm ci
           npm run check
 
-      - name: Build and upload release assets
-        if: needs.create-release.outputs.release_id != ''
+      - name: Build and upload release assets (macOS Apple Silicon)
+        if: needs.create-release.outputs.release_id != '' && matrix.platform == 'macos-latest'
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           releaseId: ${{ needs.create-release.outputs.release_id }}
-          args: ${{ matrix.args }}
+          args: '--target aarch64-apple-darwin'
+
+      - name: Build and upload release assets (macOS Intel)
+        if: needs.create-release.outputs.release_id != '' && matrix.platform == 'macos-latest'
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          releaseId: ${{ needs.create-release.outputs.release_id }}
+          args: '--target x86_64-apple-darwin'
+
+      - name: Build and upload release assets
+        if: needs.create-release.outputs.release_id != '' && matrix.platform != 'macos-latest'
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          releaseId: ${{ needs.create-release.outputs.release_id }}
+
+      - name: Build dry-run bundles (macOS Apple Silicon + Intel)
+        if: needs.create-release.outputs.release_id == '' && matrix.platform == 'macos-latest'
+        run: |
+          npm run tauri:build -- --target aarch64-apple-darwin
+          npm run tauri:build -- --target x86_64-apple-darwin
 
       - name: Build dry-run bundles (workflow_dispatch without release)
-        if: needs.create-release.outputs.release_id == ''
-        run: npm run tauri:build -- ${{ matrix.args }}
+        if: needs.create-release.outputs.release_id == '' && matrix.platform != 'macos-latest'
+        run: npm run tauri:build
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
