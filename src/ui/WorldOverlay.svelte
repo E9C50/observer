@@ -426,8 +426,12 @@
       session.settings.maxDetailRooms = count;
       session.saveSettings();
     }
+    const area = Math.max(1, w.camera.width * w.camera.height);
+    // Stay strictly inside the 5×5 (25-room) detail ceiling so detail rooms activate cleanly
+    const minPxFor5x5 = Math.sqrt(area / 24.5);
     const minPx = count >= 25 ? 110 : count >= 16 ? 150 : session.settings.detailMinRoomPx + 12;
-    w.goToRoom(w.centerRoom, { roomPx: Math.max(minPx, Math.min(w.camera.width, w.camera.height) / (side + 0.08)) });
+    const fitShort = Math.min(w.camera.width, w.camera.height) / (side + 0.08);
+    w.goToRoom(w.centerRoom, { roomPx: Math.max(minPx, minPxFor5x5, fitShort) });
   }
 
   function worldMap() {

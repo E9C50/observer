@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.0.13
+
+### Official Structure Icons in Room Auto-Layout Preview & 5×5 World Map Detail Cutoff
+- **1:1 official structure graphics in layout preview (`LayoutPreviewLayer.ts`, `engine/index.js`)**:
+  - Replaced schematic placeholder silhouettes with the exact bundled official Screeps structure SVGs (`/renderer/*.svg`) multiplicatively tinted with official `userOwnerColor` (`#8fbb93`), covering `extension` (scaling with preview RCL 50/100/200), `tower`, `storage`, `terminal`, `lab`, `link`, `factory`, `nuker`, `extractor`, and `constructedWall`, plus exact official procedural geometries for `spawn`, `powerSpawn`, `observer`, and `container` in official `zIndex` order.
+  - Upgraded preview **roads** to a single round-capped official-width (`0.30 * tile`) flat path matching ambient-lit official roads with clean 8-direction joints and zero winding holes.
+  - Upgraded preview **ramparts** and **constructed walls** to use the official `getRenderPath` C1-continuous `0.5`-cell rounded SVG path with `paint-order: stroke`, rendering ramparts on a dedicated additive-blended (`BLEND_MODES.ADD`, `alpha ≈ 0.40`) layer matching official `effectsLayer` green shields while keeping preview translucency, drop shadows, and dashed slot outlines clearly distinguishable from real constructed structures.
+- **Automatic simplified world map beyond 5×5 (25 rooms) viewport (`WorldView.ts`, `WorldOverlay.svelte`)**:
+  - Enforced a viewport-area detail ceiling (`Math.sqrt((width * height) / 25.5)`) in `effectiveMinRoomPx()` so zooming out past 5×5 (25 visible rooms) immediately disables all live per-room detail rendering and falls back to clean simplified map tiles across the whole screen.
+  - Eliminated threshold transition lag and skipped spawn/apply/visual/hover updates for rooms queued for removal, and aligned the `25` (5×5) zoom preset button to land cleanly inside the detail threshold.
+
 ## v0.0.12
 
 ### Room Auto-Layout Planner (Custom JS Strategies & Live Blueprint Preview)

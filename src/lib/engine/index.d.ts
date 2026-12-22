@@ -27,5 +27,13 @@ export class GameRenderer {
   static compileMetadata(metadata: any): void;
 }
 
+export function getRenderPath(
+  worldOptions: { ROOM_SIZE: number },
+  objectsArray: Array<Array<{ x: number; y: number; type?: string }>>,
+  filter: (obj: any) => boolean,
+  prevMd5?: string | null,
+  diagonalConnect?: boolean,
+): { md5: string; result: string | false | null };
+
 export const PIXI: typeof import('pixi.js');
 export default MultiRoomRenderer;

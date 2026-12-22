@@ -67,6 +67,7 @@ export class WorldView {
   private lastCameraVersion = -1;
   private lastDetailCheck = 0;
   private lastCenterRoom = '';
+  private lastDetailedMode = false;
   private lastOuterCreateAt = 0;
   private lastMapKey = '';
   private lastGridKey = '';
@@ -315,9 +316,10 @@ export class WorldView {
     const detailArr = this.detailArr;
     const count = detailArr.length;
 
-    // 1. Cheap fade-in animations
+    // 1. Cheap fade-in animations (skip rooms queued for teardown so zoomed-out map stays clean)
     for (let i = 0; i < count; i++) {
       const d = detailArr[i];
+      if (this.pendingRemoval.has(d.name)) continue;
       const wasVisible = d.fullyVisible;
       d.frame(now);
       if (!wasVisible && d.fullyVisible) detailSetChanged = true;
@@ -329,6 +331,7 @@ export class WorldView {
       const rem = FRAME_BUDGET_MS - (performance.now() - workStart);
       if (rem <= 0.4) break;
       const d = detailArr[i];
+      if (this.pendingRemoval.has(d.name)) continue;
       if (d.needsSpawn) {
         const wasVisible = d.fullyVisible;
         // Give the center room priority slice so it finishes spawning first
@@ -378,7 +381,7 @@ export class WorldView {
     const tApp0 = performance.now();
     if (count > 0) {
       const centerD = detailArr[0];
-      if (centerD.needsApply(now, 0)) {
+      if (!this.pendingRemoval.has(centerD.name) && centerD.needsApply(now, 0)) {
         const wasVisible = centerD.fullyVisible;
         p.appRoom = centerD.name;
         const rem = Math.max(2.0, FRAME_BUDGET_MS - (performance.now() - workStart));
@@ -395,6 +398,7 @@ export class WorldView {
           this.applyCursor = (this.applyCursor + 1) % restCount;
           checked++;
           const d = detailArr[idx];
+          if (this.pendingRemoval.has(d.name)) continue;
           if (d.needsApply(now, idx)) {
             const wasVisible = d.fullyVisible;
             p.appRoom = d.name;
@@ -421,7 +425,7 @@ export class WorldView {
       const zoomSettled = now - this.lastCamChangeAt > 90;
 
       const centerD = detailArr[0];
-      if (centerD.needsVisualUpdate(vp, zoomSettled)) {
+      if (!this.pendingRemoval.has(centerD.name) && centerD.needsVisualUpdate(vp, zoomSettled)) {
         p.visRoom = centerD.name;
         centerD.stepVisual(vp);
       } else if (count > 1) {
@@ -429,6 +433,7 @@ export class WorldView {
         for (let i = 0; i < restCount; i++) {
           const idx = 1 + ((this.visualCursor + i) % restCount);
           const d = detailArr[idx];
+          if (this.pendingRemoval.has(d.name)) continue;
           if (d.needsVisualUpdate(vp, zoomSettled)) {
             p.visRoom = d.name;
             d.stepVisual(vp);
@@ -506,19 +511,33 @@ export class WorldView {
     const centerNow = this.centerRoom;
     const centerChanged = centerNow !== this.lastCenterRoom;
     if (centerChanged) this.lastCenterRoom = centerNow;
-    // Immediately re-evaluate detail priorities when viewport enters a new center room (zero 160ms lag)
-    if (centerChanged || now - this.lastDetailCheck > 160) {
+    const detailedNow = range.roomPx >= this.effectiveMinRoomPx();
+    const detailModeChanged = detailedNow !== this.lastDetailedMode;
+    if (detailModeChanged) this.lastDetailedMode = detailedNow;
+    // Immediately re-evaluate detail rooms when crossing the 5×5 zoom threshold or entering a new center room (0ms lag)
+    if (detailModeChanged || centerChanged || now - this.lastDetailCheck > 160) {
       this.lastDetailCheck = now;
       this.updateDetailSet(range);
     }
   }
 
+  /**
+   * Minimum on-screen room size (px) required for live detailed room rendering.
+   * Enforces the standard 5×5 (25-room) viewport ceiling: whenever the viewport
+   * shows more than 25 rooms in area, detail rendering turns OFF completely and
+   * all rooms fall back to simplified world-map rendering.
+   */
   private effectiveMinRoomPx(): number {
     const s = session.settings;
     const max = Math.max(0, Math.min(25, s.maxDetailRooms | 0));
-    if (max >= 25) return Math.min(s.detailMinRoomPx, 105);
-    if (max >= 16) return Math.min(s.detailMinRoomPx, 145);
-    return s.detailMinRoomPx;
+    let base = s.detailMinRoomPx;
+    if (max >= 25) base = Math.min(s.detailMinRoomPx, 105);
+    else if (max >= 16) base = Math.min(s.detailMinRoomPx, 145);
+    const area = Math.max(1, this.camera.width * this.camera.height);
+    // Visible room count = (width / roomPx) * (height / roomPx) = area / roomPx^2
+    // Beyond 5×5 (25 rooms), disable detail rendering and render simplified map only.
+    const minPxFor5x5 = Math.sqrt(area / 25.5);
+    return Math.max(base, minPxFor5x5);
   }
 
   /** Returns true if a room is currently in Safe Mode (checking live controller state first, then map-stats). */
@@ -699,17 +718,22 @@ export class WorldView {
     this.sortDetailsByCenter(range.centerWX, range.centerWY);
     const zoomedOut = range.roomPx < minRoomPx;
     for (const [name, d] of this.details) {
-      if (!wanted.has(name) && !this.pendingRemoval.has(name)) {
-        // Seed simplified MapLayer from live RoomState before hiding/removing detail view (zero blank gap)
-        this.map.seedFromRoomState(name, d.state);
-        // when zoomed out keep briefly (fast zoom back), when panned away remove sooner
-        const grace = zoomedOut ? 4000 : 600;
-        this.pendingRemoval.set(name, performance.now() + grace);
+      if (!wanted.has(name)) {
+        if (!this.pendingRemoval.has(name)) {
+          // Seed simplified MapLayer from live RoomState before hiding/removing detail view (zero blank gap)
+          this.map.seedFromRoomState(name, d.state);
+          // when zoomed out keep briefly (fast zoom back), when panned away remove sooner
+          const grace = zoomedOut ? 2500 : 600;
+          this.pendingRemoval.set(name, performance.now() + grace);
+          changed = true;
+        }
         if (zoomedOut || !this.isRoomVisible(name, range)) {
-          if (d.world) d.world.stage.visible = false;
+          if (d.world && d.world.stage.visible) {
+            d.world.stage.visible = false;
+            changed = true;
+          }
           d.setVisualsVisible(false);
         }
-        changed = true;
       }
     }
     if (changed) this.syncMapDetailSet();
@@ -1034,7 +1058,7 @@ export class WorldView {
       const r = rect();
       const [wx, wy] = this.camera.screenToWorld(e.clientX - r.left, e.clientY - r.top);
       const p = worldToRoomPos(wx, wy);
-      if (this.roomPx < session.settings.detailMinRoomPx * 1.5) {
+      if (this.roomPx < this.effectiveMinRoomPx() * 1.5) {
         const target = Math.min(this.camera.height, this.camera.width) * 0.9;
         this.goToRoom(p.room, { roomPx: target });
       } else {
@@ -1070,12 +1094,13 @@ export class WorldView {
     const [wx, wy] = this.camera.screenToWorld(sx, sy);
     const p = worldToRoomPos(wx, wy);
     const t = terrainRepo.get(p.room);
+    const d = this.details.get(p.room);
     const info: HoverInfo = {
       room: p.room,
       x: p.x,
       y: p.y,
       terrain: t ? terrainAt(t, p.x, p.y) : '',
-      detailed: !!this.details.get(p.room)?.world,
+      detailed: !!d?.world?.stage.visible && !this.pendingRemoval.has(p.room),
       screenX: sx,
       screenY: sy,
     };

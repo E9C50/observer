@@ -1,449 +1,501 @@
 /**
- * Translucent, shadowed blueprint/hologram renderer for the Room Auto-Layout Planner.
+ * Official-icon translucent blueprint renderer for the Room Auto-Layout Planner.
  *
- * Composites all planned structures for the active center room onto a single crisp
- * 2000×2000 offscreen Canvas2D (40 px/tile) with floating drop shadows, dashed
- * schematic cell frames, connected dashed blueprint roads, translucent rampart shields,
- * and iconic Screeps structure silhouettes — clearly distinguishable from real built
- * structures and costing only 1 GPU quad per frame (locked 60 FPS).
+ * Uses the exact bundled official Screeps structure SVGs (`/renderer/*.svg`) and
+ * official procedural geometries/proportions from `src/lib/metadata/objects/*.metadata.js`
+ * (matching official `CELL_SIZE = 100` & `userOwnerColor = #8fbb93`), composited onto a
+ * single crisp 2000×2000 offscreen Canvas2D (40 px/tile) with floating drop shadows,
+ * subtle dashed preview tile frames, and adjustable ghost translucency so planned
+ * structures look 1:1 like official icons while staying clearly distinguishable from
+ * live constructed buildings (only 1 GPU quad per frame, locked 60 FPS).
  */
-import { BaseTexture, Container, MIPMAP_MODES, SCALE_MODES, Sprite, Texture } from 'pixi.js';
+import { BaseTexture, BLEND_MODES, Container, MIPMAP_MODES, SCALE_MODES, Sprite, Texture } from 'pixi.js';
+import { getRenderPath } from '../engine';
 import { ROOM_SIZE, roomOrigin } from '../game/rooms';
 import type { PlannedBuilding } from '../planner/types';
 
 const TILE_PX = 40;
-const CANVAS_PX = TILE_PX * 50; // 2000x2000
+const CANVAS_PX = TILE_PX * 50; // 2000×2000
+const S = TILE_PX / 100; // official CELL_SIZE = 100 -> 0.4 px/unit
 
-const BLUEPRINT_STROKE = 'rgba(104, 216, 255, 0.88)';
-const BLUEPRINT_CELL = 'rgba(104, 216, 255, 0.28)';
+// Official Screeps owned-structure outline color (from _all.metadata.js userOwnerColor=true)
+const PLAYER_COLOR = '#8fbb93';
+const BLUEPRINT_CELL = 'rgba(110, 216, 255, 0.28)';
 
-function drawRegularPoly(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, sides: number, rot = 0) {
-  ctx.beginPath();
-  for (let i = 0; i < sides; i++) {
-    const a = rot + (i * Math.PI * 2) / sides;
-    const x = cx + Math.cos(a) * r;
-    const y = cy + Math.sin(a) * r;
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
+const OFFICIAL_SVGS = [
+  'extension',
+  'extension-border50',
+  'extension-border100',
+  'extension-border200',
+  'tower-base',
+  'tower-rotatable',
+  'storage',
+  'storage-border',
+  'terminal',
+  'terminal-border',
+  'terminal-arrows',
+  'lab',
+  'lab-mineral',
+  'link',
+  'link-border',
+  'factory',
+  'factory-border',
+  'factory-highlight',
+  'factory-lvl0',
+  'nuker',
+  'nuker-border',
+  'extractor',
+  'constructedWall',
+] as const;
+
+type OfficialSvgName = (typeof OFFICIAL_SVGS)[number];
+
+// Official z-index order from src/lib/metadata/objects/*.metadata.js
+const STRUCTURE_Z: Record<PlannedBuilding['type'], number> = {
+  road: -1,
+  constructedWall: 0,
+  extractor: 0,
+  container: 4,
+  extension: 7,
+  storage: 7,
+  factory: 7,
+  nuker: 7,
+  link: 9,
+  observer: 10,
+  powerSpawn: 12,
+  spawn: 12,
+  tower: 12,
+  lab: 15,
+  terminal: 16,
+  rampart: 20,
+};
+
+// Shared SVG image & multiplicative-tint bitmap cache across instances
+const svgImages = new Map<string, HTMLImageElement>();
+const tintedBitmaps = new Map<string, HTMLCanvasElement>();
+const readyListeners = new Set<() => void>();
+let preloadStarted = false;
+let pendingLoads = 0;
+
+function ensurePreload() {
+  if (preloadStarted) return;
+  preloadStarted = true;
+  for (const name of OFFICIAL_SVGS) {
+    const img = new Image();
+    pendingLoads++;
+    const done = () => {
+      pendingLoads = Math.max(0, pendingLoads - 1);
+      if (pendingLoads === 0) {
+        for (const cb of readyListeners) cb();
+      }
+    };
+    img.onload = done;
+    img.onerror = done;
+    img.src = `/renderer/${name}.svg`;
+    svgImages.set(name, img);
   }
-  ctx.closePath();
 }
 
-function drawRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
-  const rad = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + rad, y);
-  ctx.lineTo(x + w - rad, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
-  ctx.lineTo(x + w, y + h - rad);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
-  ctx.lineTo(x + rad, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
-  ctx.lineTo(x, y + rad);
-  ctx.quadraticCurveTo(x, y, x + rad, y);
-  ctx.closePath();
+function isSvgLoaded(img: HTMLImageElement | undefined): img is HTMLImageElement {
+  return !!img && img.complete && img.naturalWidth > 0;
+}
+
+/**
+ * Returns a crisp cached bitmap for an official SVG, optionally tinted via exact
+ * PIXI-equivalent multiplicative tinting (`multiply` + `destination-in` alpha preserve).
+ */
+function getOfficialSprite(
+  name: OfficialSvgName,
+  cachePx: number,
+  tint?: string,
+): HTMLImageElement | HTMLCanvasElement | null {
+  ensurePreload();
+  const img = svgImages.get(name);
+  if (!isSvgLoaded(img)) return null;
+  if (!tint) return img;
+
+  const key = `${name}|${cachePx}|${tint}`;
+  const hit = tintedBitmaps.get(key);
+  if (hit) return hit;
+
+  const c = document.createElement('canvas');
+  c.width = cachePx;
+  c.height = cachePx;
+  const g = c.getContext('2d')!;
+  g.clearRect(0, 0, cachePx, cachePx);
+  g.globalCompositeOperation = 'source-over';
+  g.drawImage(img, 0, 0, cachePx, cachePx);
+  g.globalCompositeOperation = 'multiply';
+  g.fillStyle = tint;
+  g.fillRect(0, 0, cachePx, cachePx);
+  g.globalCompositeOperation = 'destination-in';
+  g.drawImage(img, 0, 0, cachePx, cachePx);
+  g.globalCompositeOperation = 'source-over';
+
+  tintedBitmaps.set(key, c);
+  return c;
+}
+
+function setFloatShadow(ctx: CanvasRenderingContext2D) {
+  ctx.shadowColor = 'rgba(0, 4, 12, 0.88)';
+  ctx.shadowBlur = 7;
+  ctx.shadowOffsetX = 2;
+  ctx.shadowOffsetY = 3;
+}
+
+function clearShadow(ctx: CanvasRenderingContext2D) {
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 0;
+}
+
+function drawCenteredSprite(
+  ctx: CanvasRenderingContext2D,
+  name: OfficialSvgName,
+  cx: number,
+  cy: number,
+  worldW: number,
+  worldH: number,
+  tint?: string,
+  withShadow = false,
+) {
+  const dw = worldW * S;
+  const dh = worldH * S;
+  const cachePx = worldW >= 250 ? 240 : worldW >= 150 ? 160 : 96;
+  const bmp = getOfficialSprite(name, cachePx, tint);
+  if (!bmp) return false;
+  if (withShadow) setFloatShadow(ctx);
+  else clearShadow(ctx);
+  ctx.drawImage(bmp, cx - dw / 2, cy - dh / 2, dw, dh);
+  if (withShadow) clearShadow(ctx);
+  return true;
 }
 
 function drawBlueprintCellFrame(ctx: CanvasRenderingContext2D, x: number, y: number, color = BLUEPRINT_CELL) {
-  const pad = 2.5;
+  const pad = 2;
   ctx.save();
   ctx.strokeStyle = color;
-  ctx.lineWidth = 1.2;
+  ctx.lineWidth = 1.1;
   ctx.setLineDash([4, 3]);
   ctx.strokeRect(x * TILE_PX + pad, y * TILE_PX + pad, TILE_PX - pad * 2, TILE_PX - pad * 2);
   ctx.restore();
 }
 
-function drawBlueprintStructure(ctx: CanvasRenderingContext2D, b: PlannedBuilding) {
-  const cx = (b.x + 0.5) * TILE_PX;
-  const cy = (b.y + 0.5) * TILE_PX;
-  const T = TILE_PX;
+/**
+ * Official Screeps roads (`src/lib/engine/lib/processors/road.js`):
+ * Exact width `0.30 * TILE_PX` (`r = 0.15 * TILE_PX`), round joint caps on every
+ * bend/endpoint/8-way intersection, flat on the terrain (no floating bridge shadow),
+ * and ambient-matched `#8a8a8a` color (blending to official `#666` over dark floor).
+ *
+ * Uses a single round-capped stroke path instead of mixed-winding filled quads so
+ * NE/NW/orthogonal intersections never cancel out or punch winding holes.
+ */
+function drawOfficialRoads(ctx: CanvasRenderingContext2D, roads: PlannedBuilding[]) {
+  if (!roads.length) return;
+  const grid = new Uint8Array(2500);
+  for (const r of roads) {
+    if (r.x >= 0 && r.x < 50 && r.y >= 0 && r.y < 50) grid[r.y * 50 + r.x] = 1;
+  }
 
   ctx.save();
-  // Floating blueprint shadow so preview stands apart from real built structures
-  ctx.shadowColor = 'rgba(0, 6, 18, 0.85)';
-  ctx.shadowBlur = 7;
-  ctx.shadowOffsetX = 1.5;
-  ctx.shadowOffsetY = 2.5;
+  clearShadow(ctx);
+  ctx.strokeStyle = '#8a8a8a';
+  ctx.lineWidth = 0.3 * TILE_PX; // exact official r = 0.15 * CELL_SIZE (diameter = 0.30)
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
 
+  ctx.beginPath();
+  for (let y = 0; y < 50; y++) {
+    const row = y * 50;
+    for (let x = 0; x < 50; x++) {
+      if (!grid[row + x]) continue;
+      const cx = (x + 0.5) * TILE_PX;
+      const cy = (y + 0.5) * TILE_PX;
+      let connected = false;
+
+      // Emit each undirected 8-neighbor edge once (NW, N, NE, W)
+      if (x > 0 && y > 0 && grid[row - 50 + x - 1]) {
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx - TILE_PX, cy - TILE_PX);
+        connected = true;
+      }
+      if (y > 0 && grid[row - 50 + x]) {
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx, cy - TILE_PX);
+        connected = true;
+      }
+      if (x < 49 && y > 0 && grid[row - 50 + x + 1]) {
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + TILE_PX, cy - TILE_PX);
+        connected = true;
+      }
+      if (x > 0 && grid[row + x - 1]) {
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx - TILE_PX, cy);
+        connected = true;
+      }
+
+      // Check remaining 4 directions only to detect isolated single-tile road nodes
+      if (
+        !connected &&
+        !(x < 49 && grid[row + x + 1]) &&
+        !(x > 0 && y < 49 && grid[row + 50 + x - 1]) &&
+        !(y < 49 && grid[row + 50 + x]) &&
+        !(x < 49 && y < 49 && grid[row + 50 + x + 1])
+      ) {
+        // Zero-length segment with round lineCap draws an exact circle of radius 0.15 * TILE_PX
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + 0.01, cy);
+      }
+    }
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Official Screeps constructedWalls (`src/lib/engine/lib/pathHelper.js` + `terrain.js` + `constructedWall.svg`):
+ * Exact 0.5-cell organic rounded path with `paint-order: stroke` (`#000` width 10 outer crease
+ * + `#111` fill covering internal seams) overlaid with official `constructedWall.svg` brick lines.
+ */
+function drawOfficialWalls(ctx: CanvasRenderingContext2D, walls: PlannedBuilding[]) {
+  if (!walls.length) return;
+  const { result: wallPath } = getRenderPath({ ROOM_SIZE: 50 }, [walls], () => true, '', false);
+  if (typeof wallPath !== 'string' || !wallPath) return;
+
+  const p2d = new Path2D(wallPath);
+  ctx.save();
+  ctx.scale(S, S);
+
+  // paint-order: stroke -> stroke first (#000 width 10) with soft floating drop shadow, then fill (#111) on top
+  setFloatShadow(ctx);
+  ctx.strokeStyle = '#000000';
+  ctx.lineWidth = 10;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.stroke(p2d);
+
+  clearShadow(ctx);
+  ctx.fillStyle = '#111111';
+  ctx.fill(p2d);
+  ctx.restore();
+
+  // Official `constructedWall.svg` masonry seams on each tile
+  ctx.save();
+  for (const w of walls) {
+    const cx = (w.x + 0.5) * TILE_PX;
+    const cy = (w.y + 0.5) * TILE_PX;
+    drawCenteredSprite(ctx, 'constructedWall', cx, cy, 100, 100, undefined, false);
+  }
+  ctx.restore();
+}
+
+/**
+ * Official Screeps private green ramparts (`src/lib/engine/lib/pathHelper.js` + `terrain.js` + `terrainGpu.js`):
+ * Uses the exact official C1-continuous `0.5`-cell rounded SVG path (`getRenderPath`) with
+ * `paint-order: stroke` (`#44ff44` width 25 outer glow rim, then opaque `#105010` fill covering
+ * all internal shared subpath edges) onto a dedicated `BLEND_MODES.ADD` sprite (`alpha ~ 0.40`).
+ */
+function drawOfficialRamparts(ctx: CanvasRenderingContext2D, ramparts: PlannedBuilding[]): boolean {
+  ctx.clearRect(0, 0, CANVAS_PX, CANVAS_PX);
+  if (!ramparts.length) return false;
+  const { result: rampartPath } = getRenderPath({ ROOM_SIZE: 50 }, [ramparts], () => true, '', false);
+  if (typeof rampartPath !== 'string' || !rampartPath) return false;
+
+  const p2d = new Path2D(rampartPath);
+  ctx.save();
+  ctx.scale(S, S);
+  // Official paint-order: stroke — stroke first, then fill on top to cleanly cover internal subpath seams
+  ctx.strokeStyle = '#44ff44';
+  ctx.lineWidth = 25;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.stroke(p2d);
+
+  ctx.fillStyle = '#105010';
+  ctx.fill(p2d);
+  ctx.restore();
+  return true;
+}
+
+function drawOfficialStructure(ctx: CanvasRenderingContext2D, b: PlannedBuilding, maxRcl: number) {
+  const cx = (b.x + 0.5) * TILE_PX;
+  const cy = (b.y + 0.5) * TILE_PX;
+
+  ctx.save();
   switch (b.type) {
     case 'spawn': {
+      // Exact official spawn.metadata.js: r=70 #cccccc, r=59 #181818, r=38 #555555 + #ffe56d energy core
+      setFloatShadow(ctx);
       ctx.beginPath();
-      ctx.arc(cx, cy, T * 0.42, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(38, 60, 88, 0.72)';
+      ctx.arc(cx, cy, 70 * S, 0, Math.PI * 2);
+      ctx.fillStyle = '#cccccc';
       ctx.fill();
-      ctx.lineWidth = 2.4;
-      ctx.strokeStyle = '#7ce4ff';
-      ctx.stroke();
 
-      ctx.shadowColor = 'transparent';
+      clearShadow(ctx);
       ctx.beginPath();
-      ctx.arc(cx, cy, T * 0.28, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255, 226, 108, 0.72)';
+      ctx.arc(cx, cy, 59 * S, 0, Math.PI * 2);
+      ctx.fillStyle = '#181818';
       ctx.fill();
-      ctx.lineWidth = 1.8;
-      ctx.strokeStyle = 'rgba(255, 245, 190, 0.9)';
-      ctx.stroke();
 
       ctx.beginPath();
-      ctx.arc(cx, cy, T * 0.11, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(20, 32, 48, 0.85)';
+      ctx.arc(cx, cy, 38 * S, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffe56d';
       ctx.fill();
       break;
     }
 
     case 'extension': {
-      ctx.beginPath();
-      ctx.arc(cx, cy, T * 0.3, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(42, 62, 84, 0.72)';
-      ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = '#7ce4ff';
-      ctx.stroke();
-
-      ctx.shadowColor = 'transparent';
-      ctx.beginPath();
-      ctx.arc(cx, cy, T * 0.17, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255, 229, 109, 0.82)';
-      ctx.fill();
+      // Exact official extension.metadata.js (scales with RCL: <=6 -> 50/68, 7 -> 100/80, 8 -> 200/100)
+      const borderSvg: OfficialSvgName =
+        maxRcl >= 8 ? 'extension-border200' : maxRcl === 7 ? 'extension-border100' : 'extension-border50';
+      const innerSize = maxRcl >= 8 ? 100 : maxRcl === 7 ? 80 : 68;
+      drawCenteredSprite(ctx, borderSvg, cx, cy, 100, 100, PLAYER_COLOR, true);
+      drawCenteredSprite(ctx, 'extension', cx, cy, innerSize, innerSize, undefined, false);
       break;
     }
 
     case 'tower': {
-      ctx.beginPath();
-      ctx.arc(cx, cy, T * 0.39, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(34, 52, 76, 0.78)';
-      ctx.fill();
-      ctx.lineWidth = 2.2;
-      ctx.strokeStyle = '#6ad8ff';
-      ctx.stroke();
-
-      ctx.shadowColor = 'transparent';
-      // Turret barrel pointing NE (classic blueprint pose)
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(-Math.PI / 4);
-      drawRoundedRect(ctx, -T * 0.1, -T * 0.44, T * 0.2, T * 0.34, 3);
-      ctx.fillStyle = 'rgba(170, 232, 255, 0.85)';
-      ctx.fill();
-      ctx.restore();
-
-      ctx.beginPath();
-      ctx.arc(cx, cy, T * 0.21, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255, 210, 96, 0.76)';
-      ctx.fill();
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = '#d4f6ff';
-      ctx.stroke();
+      // Exact official tower.metadata.js: tower-base (200x200 tinted) + tower-rotatable (115x115, pivot.y=32)
+      drawCenteredSprite(ctx, 'tower-base', cx, cy, 200, 200, PLAYER_COLOR, true);
+      const rot = getOfficialSprite('tower-rotatable', 128);
+      if (rot) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        // Official tower-rotatable.svg barrel points +Y; -135 deg rotates barrel to classic NE angle
+        ctx.rotate(-Math.PI * 0.75);
+        ctx.drawImage(rot, -57.5 * S, -32 * S, 115 * S, 115 * S);
+        ctx.restore();
+      }
       break;
     }
 
     case 'storage': {
-      drawRoundedRect(ctx, cx - T * 0.36, cy - T * 0.42, T * 0.72, T * 0.84, 6);
-      ctx.fillStyle = 'rgba(34, 54, 78, 0.78)';
-      ctx.fill();
-      ctx.lineWidth = 2.2;
-      ctx.strokeStyle = '#6ad8ff';
-      ctx.stroke();
-
-      ctx.shadowColor = 'transparent';
-      drawRoundedRect(ctx, cx - T * 0.22, cy - T * 0.26, T * 0.44, T * 0.52, 3);
-      ctx.fillStyle = 'rgba(255, 224, 106, 0.72)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 246, 200, 0.8)';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
+      // Exact official storage.metadata.js: storage-border (200x200 tinted) + storage (200x200)
+      drawCenteredSprite(ctx, 'storage-border', cx, cy, 200, 200, PLAYER_COLOR, true);
+      drawCenteredSprite(ctx, 'storage', cx, cy, 200, 200, undefined, false);
       break;
     }
 
     case 'terminal': {
-      drawRegularPoly(ctx, cx, cy, T * 0.44, 8, Math.PI / 8);
-      ctx.fillStyle = 'rgba(36, 56, 86, 0.8)';
-      ctx.fill();
-      ctx.lineWidth = 2.2;
-      ctx.strokeStyle = '#75dfff';
-      ctx.stroke();
-
-      ctx.shadowColor = 'transparent';
-      drawRegularPoly(ctx, cx, cy, T * 0.26, 4, 0);
-      ctx.fillStyle = 'rgba(148, 228, 255, 0.82)';
-      ctx.fill();
-      drawRegularPoly(ctx, cx, cy, T * 0.13, 4, 0);
-      ctx.fillStyle = 'rgba(255, 226, 112, 0.9)';
-      ctx.fill();
+      // Exact official terminal.metadata.js: border + base + arrows (all 200x200)
+      drawCenteredSprite(ctx, 'terminal-border', cx, cy, 200, 200, PLAYER_COLOR, true);
+      drawCenteredSprite(ctx, 'terminal', cx, cy, 200, 200, undefined, false);
+      drawCenteredSprite(ctx, 'terminal-arrows', cx, cy, 200, 200, undefined, false);
       break;
     }
 
     case 'lab': {
-      // Flask body
-      ctx.beginPath();
-      ctx.arc(cx, cy - T * 0.04, T * 0.33, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(36, 54, 82, 0.78)';
-      ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = '#78e0ff';
-      ctx.stroke();
-
-      ctx.shadowColor = 'transparent';
-      // Flat base bar
-      drawRoundedRect(ctx, cx - T * 0.28, cy + T * 0.22, T * 0.56, T * 0.14, 2);
-      ctx.fillStyle = 'rgba(130, 218, 255, 0.85)';
-      ctx.fill();
-      // Inner reagent chamber
-      ctx.beginPath();
-      ctx.arc(cx, cy - T * 0.04, T * 0.18, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(182, 146, 255, 0.78)';
-      ctx.fill();
+      // Exact official lab.metadata.js: lab (200x200 tinted) + lab-mineral (128*0.6875=88, anchor(0.5,1), y=+25, tint #777)
+      drawCenteredSprite(ctx, 'lab', cx, cy, 200, 200, PLAYER_COLOR, true);
+      const min = getOfficialSprite('lab-mineral', 96, '#777777');
+      if (min) {
+        const sz = 88 * S;
+        ctx.drawImage(min, cx - sz / 2, cy + 25 * S - sz, sz, sz);
+      }
       break;
     }
 
     case 'link': {
-      drawRegularPoly(ctx, cx, cy, T * 0.38, 4, 0);
-      ctx.fillStyle = 'rgba(36, 58, 88, 0.78)';
-      ctx.fill();
-      ctx.lineWidth = 2.2;
-      ctx.strokeStyle = '#75e2ff';
-      ctx.stroke();
-
-      ctx.shadowColor = 'transparent';
-      drawRegularPoly(ctx, cx, cy, T * 0.21, 4, 0);
-      ctx.fillStyle = 'rgba(255, 226, 108, 0.82)';
-      ctx.fill();
+      // Exact official link.metadata.js: link-border (100x100 tinted) + link (100x100)
+      drawCenteredSprite(ctx, 'link-border', cx, cy, 100, 100, PLAYER_COLOR, true);
+      drawCenteredSprite(ctx, 'link', cx, cy, 100, 100, undefined, false);
       break;
     }
 
     case 'factory': {
-      drawRegularPoly(ctx, cx, cy, T * 0.42, 6, 0);
-      ctx.fillStyle = 'rgba(42, 58, 86, 0.78)';
-      ctx.fill();
-      ctx.lineWidth = 2.2;
-      ctx.strokeStyle = '#84e4ff';
-      ctx.stroke();
-
-      ctx.shadowColor = 'transparent';
-      ctx.beginPath();
-      ctx.arc(cx, cy, T * 0.22, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(255, 212, 128, 0.88)';
-      ctx.lineWidth = 2.4;
-      ctx.setLineDash([4, 3]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.beginPath();
-      ctx.arc(cx, cy, T * 0.1, 0, Math.PI * 2);
-      ctx.fillStyle = '#c8f2ff';
-      ctx.fill();
+      // Exact official factory.metadata.js: border + factory + highlight(0.4) + lvl0 + 50x50 inner container (#555)
+      drawCenteredSprite(ctx, 'factory-border', cx, cy, 200, 200, PLAYER_COLOR, true);
+      drawCenteredSprite(ctx, 'factory', cx, cy, 200, 200, undefined, false);
+      const prevAlpha = ctx.globalAlpha;
+      ctx.globalAlpha = prevAlpha * 0.4;
+      drawCenteredSprite(ctx, 'factory-highlight', cx, cy, 200, 200, undefined, false);
+      ctx.globalAlpha = prevAlpha;
+      drawCenteredSprite(ctx, 'factory-lvl0', cx, cy, 200, 200, undefined, false);
+      const cs = 50 * S;
+      ctx.fillStyle = '#555555';
+      ctx.fillRect(cx - cs / 2, cy - cs / 2, cs, cs);
       break;
     }
 
     case 'observer': {
+      // Exact official observer.metadata.js: ellipse(45,40) fill #111 stroke 5 playerColor + eye r=20 playerColor
+      setFloatShadow(ctx);
       ctx.beginPath();
-      ctx.arc(cx, cy, T * 0.36, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(26, 46, 74, 0.78)';
+      ctx.ellipse(cx, cy, 45 * S, 40 * S, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#111111';
       ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = '#6ad8ff';
+      clearShadow(ctx);
+      ctx.lineWidth = 5 * S;
+      ctx.strokeStyle = PLAYER_COLOR;
       ctx.stroke();
 
-      ctx.shadowColor = 'transparent';
       ctx.beginPath();
-      ctx.arc(cx + T * 0.08, cy - T * 0.06, T * 0.15, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(130, 232, 255, 0.9)';
+      ctx.ellipse(cx + 15 * S, cy, 20 * S, 20 * S, 0, 0, Math.PI * 2);
+      ctx.fillStyle = PLAYER_COLOR;
       ctx.fill();
       break;
     }
 
     case 'powerSpawn': {
+      // Exact official powerSpawn.metadata.js: r=75 (#222, stroke #ccc w=7), r=68 (#222, stroke #f41f33 w=10), r=59 #181818, r=38 #555555
+      setFloatShadow(ctx);
       ctx.beginPath();
-      ctx.arc(cx, cy, T * 0.42, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(56, 30, 48, 0.8)';
+      ctx.arc(cx, cy, 75 * S, 0, Math.PI * 2);
+      ctx.fillStyle = '#222222';
       ctx.fill();
-      ctx.lineWidth = 2.4;
-      ctx.strokeStyle = '#ff6b81';
+      clearShadow(ctx);
+      ctx.lineWidth = 7 * S;
+      ctx.strokeStyle = '#cccccc';
       ctx.stroke();
 
-      ctx.shadowColor = 'transparent';
       ctx.beginPath();
-      ctx.arc(cx, cy, T * 0.25, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255, 76, 102, 0.8)';
+      ctx.arc(cx, cy, 68 * S, 0, Math.PI * 2);
+      ctx.fillStyle = '#222222';
       ctx.fill();
+      ctx.lineWidth = 10 * S;
+      ctx.strokeStyle = '#f41f33';
+      ctx.stroke();
+
       ctx.beginPath();
-      ctx.arc(cx, cy, T * 0.11, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255, 229, 109, 0.9)';
+      ctx.arc(cx, cy, 59 * S, 0, Math.PI * 2);
+      ctx.fillStyle = '#181818';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, 38 * S, 0, Math.PI * 2);
+      ctx.fillStyle = '#555555';
       ctx.fill();
       break;
     }
 
     case 'nuker': {
-      ctx.beginPath();
-      ctx.moveTo(cx, cy - T * 0.44);
-      ctx.lineTo(cx + T * 0.34, cy + T * 0.38);
-      ctx.lineTo(cx - T * 0.34, cy + T * 0.38);
-      ctx.closePath();
-      ctx.fillStyle = 'rgba(42, 54, 80, 0.8)';
-      ctx.fill();
-      ctx.lineWidth = 2.2;
-      ctx.strokeStyle = '#7ce4ff';
-      ctx.stroke();
-
-      ctx.shadowColor = 'transparent';
-      ctx.beginPath();
-      ctx.moveTo(cx, cy - T * 0.2);
-      ctx.lineTo(cx + T * 0.16, cy + T * 0.2);
-      ctx.lineTo(cx - T * 0.16, cy + T * 0.2);
-      ctx.closePath();
-      ctx.fillStyle = 'rgba(255, 198, 92, 0.85)';
-      ctx.fill();
+      // Exact official nuker.metadata.js: nuker-border + nuker (300x300, y = -40)
+      drawCenteredSprite(ctx, 'nuker-border', cx, cy - 40 * S, 300, 300, PLAYER_COLOR, true);
+      drawCenteredSprite(ctx, 'nuker', cx, cy - 40 * S, 300, 300, undefined, false);
       break;
     }
 
     case 'extractor': {
-      ctx.beginPath();
-      ctx.arc(cx, cy, T * 0.42, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(110, 240, 175, 0.9)';
-      ctx.lineWidth = 3;
-      ctx.setLineDash([7, 5]);
-      ctx.stroke();
-      ctx.setLineDash([]);
+      // Exact official extractor.metadata.js: extractor (200x200 tinted)
+      drawCenteredSprite(ctx, 'extractor', cx, cy, 200, 200, PLAYER_COLOR, true);
       break;
     }
 
     case 'container': {
-      drawRoundedRect(ctx, cx - T * 0.26, cy - T * 0.32, T * 0.52, T * 0.64, 3);
-      ctx.fillStyle = 'rgba(40, 56, 76, 0.78)';
-      ctx.fill();
-      ctx.lineWidth = 1.8;
-      ctx.strokeStyle = '#7ce4ff';
-      ctx.stroke();
-
-      ctx.shadowColor = 'transparent';
-      drawRoundedRect(ctx, cx - T * 0.16, cy - T * 0.2, T * 0.32, T * 0.4, 2);
-      ctx.fillStyle = 'rgba(255, 224, 118, 0.62)';
-      ctx.fill();
-      break;
-    }
-
-    case 'constructedWall': {
-      const pad = 3;
-      drawRoundedRect(ctx, b.x * T + pad, b.y * T + pad, T - pad * 2, T - pad * 2, 4);
-      ctx.fillStyle = 'rgba(26, 36, 56, 0.72)';
-      ctx.fill();
-      ctx.lineWidth = 1.8;
-      ctx.strokeStyle = BLUEPRINT_STROKE;
-      ctx.setLineDash([5, 3]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      // Diagonal schematic hatch
-      ctx.shadowColor = 'transparent';
-      ctx.strokeStyle = 'rgba(104, 216, 255, 0.35)';
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.moveTo(b.x * T + 7, b.y * T + T - 7);
-      ctx.lineTo(b.x * T + T - 7, b.y * T + 7);
-      ctx.moveTo(b.x * T + 7, b.y * T + T * 0.5);
-      ctx.lineTo(b.x * T + T * 0.5, b.y * T + 7);
-      ctx.moveTo(b.x * T + T * 0.5, b.y * T + T - 7);
-      ctx.lineTo(b.x * T + T - 7, b.y * T + T * 0.5);
-      ctx.stroke();
+      // Exact official container.metadata.js: outer 60x70 #181818, inner 40x50 #555555
+      setFloatShadow(ctx);
+      ctx.fillStyle = '#181818';
+      ctx.fillRect(cx - 30 * S, cy - 35 * S, 60 * S, 70 * S);
+      clearShadow(ctx);
+      ctx.fillStyle = '#555555';
+      ctx.fillRect(cx - 20 * S, cy - 25 * S, 40 * S, 50 * S);
       break;
     }
 
     default:
       break;
-  }
-
-  ctx.restore();
-}
-
-function drawBlueprintRoads(ctx: CanvasRenderingContext2D, roads: PlannedBuilding[]) {
-  if (!roads.length) return;
-  const grid = new Uint8Array(2500);
-  for (const r of roads) grid[r.y * 50 + r.x] = 1;
-
-  ctx.save();
-  ctx.shadowColor = 'rgba(0, 8, 22, 0.65)';
-  ctx.shadowBlur = 4;
-  ctx.shadowOffsetX = 1;
-  ctx.shadowOffsetY = 1.5;
-
-  // Connected dashed blueprint road lines (distinct from built solid gray roads)
-  ctx.strokeStyle = 'rgba(130, 216, 255, 0.62)';
-  ctx.lineWidth = 5;
-  ctx.lineCap = 'round';
-  ctx.setLineDash([6, 5]);
-  ctx.beginPath();
-  for (const r of roads) {
-    const cx = (r.x + 0.5) * TILE_PX;
-    const cy = (r.y + 0.5) * TILE_PX;
-    const dirs = [
-      [1, 0],
-      [0, 1],
-      [1, 1],
-      [-1, 1],
-    ];
-    for (const [dx, dy] of dirs) {
-      const nx = r.x + dx;
-      const ny = r.y + dy;
-      if (nx < 0 || nx > 49 || ny < 0 || ny > 49) continue;
-      if (!grid[ny * 50 + nx]) continue;
-      ctx.moveTo(cx, cy);
-      ctx.lineTo((nx + 0.5) * TILE_PX, (ny + 0.5) * TILE_PX);
-    }
-  }
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Subtle translucent ring nodes at each planned road tile
-  ctx.fillStyle = 'rgba(130, 216, 255, 0.34)';
-  ctx.strokeStyle = 'rgba(170, 232, 255, 0.75)';
-  ctx.lineWidth = 1.3;
-  for (const r of roads) {
-    const cx = (r.x + 0.5) * TILE_PX;
-    const cy = (r.y + 0.5) * TILE_PX;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 4.6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-  }
-  ctx.restore();
-}
-
-function drawBlueprintRamparts(ctx: CanvasRenderingContext2D, ramparts: PlannedBuilding[]) {
-  if (!ramparts.length) return;
-  const T = TILE_PX;
-  ctx.save();
-  for (const r of ramparts) {
-    const x0 = r.x * T + 2;
-    const y0 = r.y * T + 2;
-    const s = T - 4;
-    // Translucent emerald-cyan shield glow
-    drawRoundedRect(ctx, x0, y0, s, s, 5);
-    ctx.fillStyle = 'rgba(78, 240, 178, 0.2)';
-    ctx.fill();
-    ctx.lineWidth = 1.8;
-    ctx.strokeStyle = 'rgba(96, 255, 194, 0.82)';
-    ctx.setLineDash([5, 3]);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // Corner blueprint brackets
-    const b = 6;
-    ctx.strokeStyle = 'rgba(166, 255, 224, 0.92)';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.moveTo(x0, y0 + b);
-    ctx.lineTo(x0, y0);
-    ctx.lineTo(x0 + b, y0);
-    ctx.moveTo(x0 + s - b, y0);
-    ctx.lineTo(x0 + s, y0);
-    ctx.lineTo(x0 + s, y0 + b);
-    ctx.moveTo(x0, y0 + s - b);
-    ctx.lineTo(x0, y0 + s);
-    ctx.lineTo(x0 + b, y0 + s);
-    ctx.moveTo(x0 + s - b, y0 + s);
-    ctx.lineTo(x0 + s, y0 + s);
-    ctx.lineTo(x0 + s, y0 + s - b);
-    ctx.stroke();
   }
   ctx.restore();
 }
@@ -456,7 +508,7 @@ function drawWallConflicts(ctx: CanvasRenderingContext2D, conflicts: PlannedBuil
     const x0 = b.x * T + 2;
     const y0 = b.y * T + 2;
     const s = T - 4;
-    ctx.fillStyle = 'rgba(255, 68, 84, 0.25)';
+    ctx.fillStyle = 'rgba(255, 68, 84, 0.28)';
     ctx.fillRect(x0, y0, s, s);
     ctx.strokeStyle = 'rgba(255, 92, 106, 0.95)';
     ctx.lineWidth = 2;
@@ -477,9 +529,16 @@ export class LayoutPreviewLayer {
   private ctx: CanvasRenderingContext2D;
   private base: BaseTexture;
   private sprite: Sprite;
+  private rampartCanvas: HTMLCanvasElement;
+  private rampartCtx: CanvasRenderingContext2D;
+  private rampartBase: BaseTexture;
+  private rampartSprite: Sprite;
   private currentRoom = '';
+  private lastArgs: { roomName: string; buildings: PlannedBuilding[]; maxRcl: number; opacity: number } | null = null;
+  private readonly onAssetsReady: () => void;
 
   constructor() {
+    ensurePreload();
     this.canvas = document.createElement('canvas');
     this.canvas.width = CANVAS_PX;
     this.canvas.height = CANVAS_PX;
@@ -493,23 +552,58 @@ export class LayoutPreviewLayer {
     this.sprite.height = ROOM_SIZE;
     this.sprite.visible = false;
     this.sprite.alpha = 0.62;
-    this.root.addChild(this.sprite);
+
+    // Dedicated additive-blended rampart canvas matching official `effectsLayer` (`BLEND_MODES.ADD`, `alpha ~ 0.40`)
+    this.rampartCanvas = document.createElement('canvas');
+    this.rampartCanvas.width = CANVAS_PX;
+    this.rampartCanvas.height = CANVAS_PX;
+    this.rampartCtx = this.rampartCanvas.getContext('2d')!;
+    this.rampartBase = BaseTexture.from(this.rampartCanvas, {
+      scaleMode: SCALE_MODES.LINEAR,
+      mipmap: MIPMAP_MODES.ON,
+    });
+    this.rampartSprite = new Sprite(new Texture(this.rampartBase));
+    this.rampartSprite.width = ROOM_SIZE;
+    this.rampartSprite.height = ROOM_SIZE;
+    this.rampartSprite.blendMode = BLEND_MODES.ADD;
+    this.rampartSprite.visible = false;
+    this.rampartSprite.alpha = 0.4;
+
+    this.root.addChild(this.sprite, this.rampartSprite);
+
+    this.onAssetsReady = () => {
+      if (this.lastArgs && (this.sprite.visible || this.rampartSprite.visible)) {
+        const a = this.lastArgs;
+        this.render(a.roomName, a.buildings, a.maxRcl, a.opacity);
+      }
+    };
+    readyListeners.add(this.onAssetsReady);
   }
 
   setOpacity(alpha: number) {
-    this.sprite.alpha = Math.max(0.15, Math.min(0.95, alpha));
+    const clamped = Math.max(0.15, Math.min(0.95, alpha));
+    this.sprite.alpha = clamped;
+    // Scale additive rampart intensity proportionally (0.62 -> 0.40 matching official alpha 0.4)
+    this.rampartSprite.alpha = Math.min(0.6, clamped * 0.65);
+    if (this.lastArgs) this.lastArgs.opacity = clamped;
   }
 
   clear() {
     this.currentRoom = '';
+    this.lastArgs = null;
     this.sprite.visible = false;
+    this.rampartSprite.visible = false;
     this.ctx.clearRect(0, 0, CANVAS_PX, CANVAS_PX);
+    this.rampartCtx.clearRect(0, 0, CANVAS_PX, CANVAS_PX);
   }
 
   render(roomName: string, buildings: PlannedBuilding[], maxRcl = 8, opacity = 0.62) {
+    ensurePreload();
     this.currentRoom = roomName;
+    this.lastArgs = { roomName, buildings, maxRcl, opacity };
     const [ox, oy] = roomOrigin(roomName);
     this.sprite.position.set(ox, oy);
+    this.rampartSprite.position.set(ox, oy);
     this.setOpacity(opacity);
 
     const ctx = this.ctx;
@@ -518,6 +612,7 @@ export class LayoutPreviewLayer {
     const visible = buildings.filter((b) => b.rcl === undefined || b.rcl <= maxRcl);
     if (!visible.length) {
       this.sprite.visible = false;
+      this.rampartSprite.visible = false;
       this.base.update();
       return;
     }
@@ -536,30 +631,37 @@ export class LayoutPreviewLayer {
       else structs.push(b);
     }
 
-    // 1. Roads (bottom-most)
-    drawBlueprintRoads(ctx, roads);
+    // Sort non-road/non-wall/non-rampart structures by official Screeps zIndex
+    structs.sort((a, b) => (STRUCTURE_Z[a.type] ?? 7) - (STRUCTURE_Z[b.type] ?? 7));
 
-    // 2. Subtle dashed blueprint slot outlines under non-road structures
+    // 1. Official connected roads (bottom-most, zIndex -1)
+    drawOfficialRoads(ctx, roads);
+
+    // 2. Subtle dashed preview slot outline beneath planned non-road/non-wall structures
     const slotSeen = new Set<number>();
-    for (const b of [...walls, ...structs]) {
+    for (const b of structs) {
       const idx = b.y * 50 + b.x;
       if (slotSeen.has(idx)) continue;
       slotSeen.add(idx);
       drawBlueprintCellFrame(ctx, b.x, b.y);
     }
 
-    // 3. Constructed walls & major structures (with floating shadows)
-    for (const w of walls) drawBlueprintStructure(ctx, w);
-    for (const s of structs) drawBlueprintStructure(ctx, s);
+    // 3. Official connected constructed walls (zIndex 0)
+    drawOfficialWalls(ctx, walls);
 
-    // 4. Translucent rampart shield overlay on top so structures beneath stay visible
-    drawBlueprintRamparts(ctx, ramparts);
+    // 4. Official structure icons in official z-order with floating drop shadows
+    for (const s of structs) drawOfficialStructure(ctx, s, maxRcl);
 
-    // 5. Wall conflict markers on top
+    // 5. Wall conflict markers on top of normal layer
     drawWallConflicts(ctx, conflicts);
 
     this.base.update();
-    this.sprite.visible = true;
+    this.sprite.visible = roads.length > 0 || walls.length > 0 || structs.length > 0 || conflicts.length > 0;
+
+    // 6. Official additive-blended connected green ramparts (`effectsLayer` style)
+    const hasRamparts = drawOfficialRamparts(this.rampartCtx, ramparts);
+    if (hasRamparts) this.rampartBase.update();
+    this.rampartSprite.visible = hasRamparts;
   }
 
   get room(): string {
@@ -567,7 +669,9 @@ export class LayoutPreviewLayer {
   }
 
   destroy() {
+    readyListeners.delete(this.onAssetsReady);
     this.sprite.destroy({ texture: true, baseTexture: true });
+    this.rampartSprite.destroy({ texture: true, baseTexture: true });
     this.root.destroy({ children: true });
   }
 }
