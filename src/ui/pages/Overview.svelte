@@ -256,7 +256,7 @@
   });
 
   onMount(() => {
-    session.api?.me().then((me) => { if (me) session.user = me; }).catch(() => {});
+    session.api?.me().then((me) => { if (me) session.applyMe(me); }).catch(() => {});
     session.api?.worldStatus().then((ws) => { if (ws?.status) session.worldStatus = ws.status; }).catch(() => {});
 
     if (session.api) {

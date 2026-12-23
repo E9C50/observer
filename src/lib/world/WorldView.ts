@@ -101,6 +101,7 @@ export class WorldView {
   private velSamples: { dx: number; dy: number; t: number }[] = [];
   selectedId: string | null = null;
   selectedRoom: string | null = null;
+  private layoutHiddenRoom: string | null = null;
   ghost: CursorGhost = { kind: null };
   private disposers: (() => void)[] = [];
 
@@ -122,11 +123,17 @@ export class WorldView {
       userOwnerColor: true,
       userFlagColor: true,
       metadata,
-      BADGE_URL: proxify(`${session.server!.url}api/user/badge-svg?username=%1`),
+      BADGE_URL: this.currentBadgeUrl(),
       lighting: s.lighting,
       gameData: this.gameData(),
     };
     this.renderer = new MultiRoomRenderer({ worldConfigs, resourceMap });
+  }
+
+  private currentBadgeUrl(): string {
+    const v = session.badgeVersion;
+    const bust = v > 0 ? `&_v=${v}` : '';
+    return proxify(`${session.server!.url}api/user/badge-svg?username=%1${bust}`);
   }
 
   gameData() {
@@ -763,7 +770,16 @@ export class WorldView {
   }
 
   private createDetail(name: string, priority = false) {
-    const d = new DetailRoom(name, this.renderer, this.visualsRoot, () => ({ gameData: this.gameData() }), priority);
+    const d = new DetailRoom(
+      name,
+      this.renderer,
+      this.visualsRoot,
+      () => ({ gameData: this.gameData(), BADGE_URL: this.currentBadgeUrl() }),
+      priority,
+    );
+    if (this.layoutHiddenRoom === name) {
+      d.setHideExistingObjects(true);
+    }
     d.onChange = (room) => {
       this.map.syncStatsFromRoomState(room.name, room.state);
       this.onRoomUpdate?.(room);
@@ -1182,9 +1198,11 @@ export class WorldView {
     this.onDetailsChanged?.();
   }
 
-  /** Redraws player badges on the world map after the user saves a new badge. */
+  /** Redraws player badges on the world map and live rooms after badge/skin changes. */
   refreshUserBadges() {
+    const url = this.currentBadgeUrl();
     this.map.refreshBadges();
+    this.details.forEach((d) => d.refreshBadges(url));
   }
 
   /** Reloads decorations for all active detailed rooms and refreshes world-map skin overlays. */
@@ -1204,6 +1222,15 @@ export class WorldView {
       return;
     }
     this.layoutPreview.render(roomName, buildings, maxRcl, opacity);
+  }
+
+  /** Hides existing structures & units in `roomName` (and restores the previous room) during Layout Preview. */
+  setLayoutHideRoom(roomName: string | null) {
+    if (this.layoutHiddenRoom === roomName) return;
+    const prev = this.layoutHiddenRoom;
+    this.layoutHiddenRoom = roomName;
+    if (prev) this.details.get(prev)?.setHideExistingObjects(false);
+    if (roomName) this.details.get(roomName)?.setHideExistingObjects(true);
   }
 
   /** Adjusts the blueprint preview transparency without re-rasterizing. */

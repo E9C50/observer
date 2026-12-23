@@ -538,7 +538,7 @@
   }
 
   function refreshCurrent() {
-    session.api?.me().then((me) => { if (me) session.user = me; }).catch(() => {});
+    session.api?.me().then((me) => { if (me) session.applyMe(me); }).catch(() => {});
     if (tab === 'orders') {
       loadIndex();
       if (selectedResource) loadResource(selectedResource);

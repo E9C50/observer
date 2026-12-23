@@ -16,6 +16,8 @@ export interface BadgeData {
   color3: string;
   param: number;
   flip: boolean;
+  /** Optional official badge decoration ID returned by `screeps.com` when a badge skin is equipped. */
+  decoration?: string;
 }
 
 interface BadgePathDef {
@@ -449,12 +451,14 @@ export function normalizeBadge(raw: any): BadgeData {
   const type =
     typeof raw.type === 'number'
       ? Math.max(1, Math.min(24, Math.round(raw.type)))
-      : raw.type && typeof raw.type === 'object' && typeof raw.type.path1 === 'string'
+      : raw.type &&
+          typeof raw.type === 'object' &&
+          (typeof raw.type.path1 === 'string' || typeof raw.type.path2 === 'string')
         ? { ...raw.type }
         : 1;
   const paramNum = Number(raw.param);
   const param = Number.isFinite(paramNum) ? Math.max(-100, Math.min(100, Math.round(paramNum))) : 0;
-  return {
+  const out: BadgeData = {
     type,
     color1: getBadgeColor(raw.color1 ?? '#000077'),
     color2: getBadgeColor(raw.color2 ?? '#5555dd'),
@@ -462,6 +466,10 @@ export function normalizeBadge(raw: any): BadgeData {
     param,
     flip: Boolean(raw.flip),
   };
+  if (typeof raw.decoration === 'string' && raw.decoration) {
+    out.decoration = raw.decoration;
+  }
+  return out;
 }
 
 /** Exact official contrast-aware random badge generator (matching Top.AccountBadge.randomize). */

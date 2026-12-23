@@ -167,7 +167,7 @@
   onMount(async () => {
     session.api?.me().then((me) => {
       if (me) {
-        session.user = me;
+        session.applyMe(me);
         notifySendOnline = Boolean(me.notifyPrefs?.sendOnline);
         notifyErrorsInterval = Number(me.notifyPrefs?.errorsInterval) || 0;
         notifyDisabledOnMessages = Boolean(me.notifyPrefs?.disabledOnMessages);

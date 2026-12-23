@@ -114,8 +114,8 @@
       if (isSelf) {
         const me = await session.api.me().catch(() => session.user);
         if (me) {
-          session.user = me;
-          userObj = me;
+          session.applyMe(me);
+          userObj = session.user;
         } else {
           userObj = session.user;
         }

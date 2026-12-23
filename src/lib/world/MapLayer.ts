@@ -789,7 +789,11 @@ export class MapLayer {
   }
 
   private badgeUrl(username: string): string {
-    return proxify(`${session.server!.url}api/user/badge-svg?username=${encodeURIComponent(username)}&border=1`);
+    const isSelf =
+      Boolean(session.user?.username) &&
+      username.trim().toLowerCase() === String(session.user.username).trim().toLowerCase();
+    const bust = isSelf && session.badgeVersion > 0 ? `&_v=${session.badgeVersion}` : '';
+    return proxify(`${session.server!.url}api/user/badge-svg?username=${encodeURIComponent(username)}&border=1${bust}`);
   }
 
   private drawStats(name: string, data: any) {

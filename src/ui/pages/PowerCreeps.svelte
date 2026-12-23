@@ -4,6 +4,16 @@
   import { ui } from '../../lib/state/ui.svelte';
   import { gplLevel, fmtNum, fmtRound } from '../../lib/game/format';
   import { OPERATOR_POWERS, POWER_MAP, powersAreValid, type PowerMeta } from '../../lib/game/powers';
+  import {
+    pcPresets,
+    computePresetPlan,
+    isPowerAvailableInSim,
+    powersToSteps,
+    removePowerFromSteps,
+    stepsToPowers,
+    summarizeUpgradeSteps,
+    type PowerCreepPreset,
+  } from '../../lib/game/pcPresets.svelte';
   import { t, type PagesKey } from '../../lib/i18n/index.svelte';
   import { badgeUrl, jumpToRoom } from './helpers';
 
@@ -61,7 +71,7 @@
     powers?: Record<string, PowerCreepPower>;
   }
 
-  type ViewMode = 'list' | 'create-type' | 'tool';
+  type ViewMode = 'list' | 'create-type' | 'tool' | 'presets' | 'preset-editor';
 
   let mode = $state<ViewMode>('list');
   let creeps = $state<PowerCreep[]>([]);
@@ -107,6 +117,24 @@
   let expStarting = $state(false);
   let expErr = $state('');
 
+  // Skill Presets & Unlimited-GPL Simulator state
+  let selectedPresetId = $state<string>('');
+  let presetReturnMode = $state<'list' | 'tool'>('list');
+  let editingPresetId = $state<string | null>(null);
+  let simName = $state('');
+  let simDesc = $state('');
+  let simSteps = $state<number[]>([]);
+  let simPreviewLevel = $state<number | null>(null);
+  let simConfirmReset = $state(false);
+  let confirmDeletePresetId = $state<string | null>(null);
+
+  // List-card inline preset binding & quick-upgrade confirmation
+  let bindPickerCreepId = $state<string | null>(null);
+  let quickConfirmCreepId = $state<string | null>(null);
+  let quickConfirmSteps = $state<number[]>([]);
+  let quickConfirmPresetName = $state('');
+  let quickUpgradingId = $state<string | null>(null);
+
   let gpl = $derived(gplLevel(session.user?.power || 0));
   let myBadge = $derived(session.user?.username ? badgeUrl(session.user.username) : '');
   let sumLevels = $derived(creeps.reduce((s, c) => s + (Number(c.level) || 0), 0));
@@ -141,6 +169,35 @@
   let remainingFreeInTool = $derived(Math.max(0, freeLevels - totalGplCost));
   let canSaveTool = $derived(isNewCreep ? freeLevels >= totalGplCost : draftAdded > 0);
 
+  // Active preset & quick-upgrade plan inside Upgrade/Create tool
+  let activeToolPreset = $derived(pcPresets.getPreset(selectedPresetId));
+  let toolPresetPlan = $derived.by(() =>
+    activeToolPreset ? computePresetPlan(draftPowers, activeToolPreset, remainingFreeInTool) : null,
+  );
+  let toolNextPowerMeta = $derived(
+    toolPresetPlan?.nextStepId ? (POWER_MAP.get(toolPresetPlan.nextStepId) ?? null) : null,
+  );
+
+  // Unlimited-GPL Simulator derived state
+  let simFullPowers = $derived(stepsToPowers(simSteps));
+  let simTotalLevel = $derived(simSteps.length);
+  let simActiveLevel = $derived(
+    simPreviewLevel === null ? simTotalLevel : Math.max(0, Math.min(simPreviewLevel, simTotalLevel)),
+  );
+  let simIsPreviewing = $derived(simPreviewLevel !== null && simPreviewLevel < simTotalLevel);
+  let simShownPowers = $derived(
+    simIsPreviewing ? stepsToPowers(simSteps.slice(0, simActiveLevel)) : simFullPowers,
+  );
+  let simStepEntries = $derived.by(() => {
+    const counts: Record<number, number> = {};
+    return simSteps.map((id, idx) => {
+      const lvl = (counts[id] || 0) + 1;
+      counts[id] = lvl;
+      return { stepIndex: idx + 1, powerId: id, level: lvl, meta: POWER_MAP.get(id)! };
+    });
+  });
+  let creepIdSet = $derived(new Set(creeps.map((c) => c._id)));
+
   function isSpawned(pc: PowerCreep): boolean {
     return Boolean(pc.room) || Boolean(pc.shard);
   }
@@ -157,6 +214,8 @@
       return;
     }
     confirmRenameId = null;
+    quickConfirmCreepId = null;
+    bindPickerCreepId = null;
     confirmDeleteId = confirmDeleteId === pc._id ? null : pc._id;
   }
 
@@ -257,6 +316,215 @@
     draftPowers = map;
   }
 
+  function creepPowersMap(pc: PowerCreep): Record<number, number> {
+    const map: Record<number, number> = {};
+    for (const p of OPERATOR_POWERS) {
+      const lvl = Number(pc.powers?.[String(p.id)]?.level) || 0;
+      if (lvl > 0) map[p.id] = lvl;
+    }
+    return map;
+  }
+
+  function presetLearnedPowers(preset: PowerCreepPreset): { meta: PowerMeta; level: number }[] {
+    const out: { meta: PowerMeta; level: number }[] = [];
+    for (const p of OPERATOR_POWERS) {
+      const lvl = preset.powers[p.id] || 0;
+      if (lvl > 0) out.push({ meta: p, level: lvl });
+    }
+    return out;
+  }
+
+  function selectToolPreset(presetId: string) {
+    selectedPresetId = presetId;
+    if (!isNewCreep && toolCreep) {
+      pcPresets.bindCreep(toolCreep._id, presetId || null);
+    }
+  }
+
+  function applyPresetStepsInTool(count: number) {
+    if (!toolPresetPlan || savingTool || count <= 0) return;
+    const toApply = toolPresetPlan.availableSteps.slice(0, count);
+    if (toApply.length === 0) return;
+    const next = { ...draftPowers };
+    for (const id of toApply) {
+      next[id] = (next[id] || 0) + 1;
+    }
+    draftPowers = next;
+    undoStack = [...undoStack, ...toApply];
+    toolError = '';
+  }
+
+  function saveCurrentToolAsPreset() {
+    if (!toolCreep) return;
+    const steps = powersToSteps(draftPowers, undoStack);
+    if (steps.length === 0) {
+      ui.showToast(t('pages.power.presetToastNeedLevels'), 'error');
+      return;
+    }
+    const name = `${toolCreep.name} (Lv.${steps.length})`;
+    const created = pcPresets.createPreset({ name, steps });
+    selectedPresetId = created.id;
+    if (!isNewCreep) pcPresets.bindCreep(toolCreep._id, created.id);
+    ui.showToast(t('pages.power.presetToastSavedFromCreep', { name: created.name }));
+  }
+
+  function openPresetsHub(from: 'list' | 'tool' = 'list') {
+    presetReturnMode = from;
+    confirmDeletePresetId = null;
+    mode = 'presets';
+  }
+
+  function openPresetEditor(preset: PowerCreepPreset | null, from: 'list' | 'tool' = presetReturnMode) {
+    presetReturnMode = from;
+    simConfirmReset = false;
+    simPreviewLevel = null;
+    if (preset) {
+      editingPresetId = preset.id;
+      simName = preset.name;
+      simDesc = preset.description || '';
+      simSteps = [...preset.steps];
+    } else {
+      editingPresetId = null;
+      simName = `Preset #${pcPresets.presets.length + 1}`;
+      simDesc = '';
+      simSteps = [];
+    }
+    mode = 'preset-editor';
+  }
+
+  function clickPowerInSim(p: PowerMeta) {
+    if (simIsPreviewing) return;
+    if (!isPowerAvailableInSim(simFullPowers, p.id)) return;
+    simSteps = [...simSteps, p.id];
+  }
+
+  function rightClickPowerInSim(p: PowerMeta) {
+    if (simIsPreviewing) return;
+    if ((simFullPowers[p.id] || 0) <= 0) return;
+    const next = removePowerFromSteps(simSteps, p.id);
+    if (next === null) {
+      ui.showToast(t('pages.power.presetToastCannotRemove', { power: powerConstShort(p) }), 'error');
+      return;
+    }
+    simSteps = next;
+  }
+
+  function undoSimStep() {
+    if (simSteps.length === 0) return;
+    simPreviewLevel = null;
+    simSteps = simSteps.slice(0, -1);
+  }
+
+  function resetSimDraft() {
+    simConfirmReset = false;
+    simPreviewLevel = null;
+    simSteps = [];
+  }
+
+  function importCreepIntoSim(creepId: string) {
+    const pc = creeps.find((c) => c._id === creepId);
+    if (!pc) return;
+    const steps = powersToSteps(creepPowersMap(pc));
+    simSteps = steps;
+    simPreviewLevel = null;
+    if (!editingPresetId && (!simName.trim() || simName.startsWith('Preset #'))) {
+      simName = `${pc.name} Build`;
+    }
+    ui.showToast(t('pages.power.presetToastImported', { name: pc.name, lvl: steps.length }));
+  }
+
+  function saveSimPreset(applyToTool = false) {
+    const trimmed = simName.trim();
+    if (!trimmed) {
+      ui.showToast(t('pages.power.presetToastNeedName'), 'error');
+      return;
+    }
+    if (simSteps.length === 0) {
+      ui.showToast(t('pages.power.presetToastNeedLevels'), 'error');
+      return;
+    }
+    let saved: PowerCreepPreset | null = null;
+    if (editingPresetId) {
+      saved = pcPresets.updatePreset(editingPresetId, {
+        name: trimmed,
+        description: simDesc,
+        steps: [...simSteps],
+      });
+    }
+    if (!saved) {
+      saved = pcPresets.createPreset({
+        name: trimmed,
+        description: simDesc,
+        steps: [...simSteps],
+      });
+    }
+    ui.showToast(t('pages.power.presetToastSaved', { name: saved.name, lvl: saved.steps.length }));
+    if (applyToTool && presetReturnMode === 'tool' && toolCreep) {
+      selectedPresetId = saved.id;
+      if (!isNewCreep) pcPresets.bindCreep(toolCreep._id, saved.id);
+      mode = 'tool';
+    } else {
+      mode = 'presets';
+    }
+  }
+
+  function duplicatePresetItem(preset: PowerCreepPreset) {
+    const copy = pcPresets.duplicatePreset(preset.id, t('pages.power.presetCopySuffix'));
+    if (copy) ui.showToast(t('pages.power.presetToastDuplicated', { name: copy.name }));
+  }
+
+  function executeDeletePreset(preset: PowerCreepPreset) {
+    pcPresets.deletePreset(preset.id);
+    if (selectedPresetId === preset.id) selectedPresetId = '';
+    confirmDeletePresetId = null;
+    ui.showToast(t('pages.power.presetToastDeleted', { name: preset.name }));
+  }
+
+  function bindPresetFromList(pc: PowerCreep, presetId: string) {
+    bindPickerCreepId = null;
+    quickConfirmCreepId = null;
+    if (!presetId) {
+      pcPresets.bindCreep(pc._id, null);
+      ui.showToast(t('pages.power.presetToastUnbound', { creep: pc.name }));
+      return;
+    }
+    const preset = pcPresets.getPreset(presetId);
+    if (!preset) return;
+    pcPresets.bindCreep(pc._id, preset.id);
+    ui.showToast(t('pages.power.presetToastBound', { creep: pc.name, preset: preset.name }));
+  }
+
+  function requestQuickUpgrade(pc: PowerCreep, preset: PowerCreepPreset, steps: number[]) {
+    if (steps.length === 0) return;
+    confirmDeleteId = null;
+    confirmRenameId = null;
+    bindPickerCreepId = null;
+    quickConfirmCreepId = pc._id;
+    quickConfirmSteps = [...steps];
+    quickConfirmPresetName = preset.name;
+  }
+
+  async function executeQuickUpgrade(pc: PowerCreep) {
+    if (!session.api || quickUpgradingId || quickConfirmSteps.length === 0) return;
+    quickUpgradingId = pc._id;
+    try {
+      const next = creepPowersMap(pc);
+      for (const id of quickConfirmSteps) {
+        next[id] = (next[id] || 0) + 1;
+      }
+      const newLvl = Object.values(next).reduce((s, v) => s + v, 0);
+      await session.api.powerCreepsUpgrade(pc._id, next);
+      quickConfirmCreepId = null;
+      quickConfirmSteps = [];
+      ui.showToast(t('pages.power.toastUpgraded', { name: pc.name, lvl: newLvl }));
+      await loadAll(true);
+    } catch (e: any) {
+      ui.showToast(e?.message || t('pages.power.errOpFailed'), 'error');
+    } finally {
+      quickUpgradingId = null;
+    }
+  }
+
   function openCreateFlow() {
     createName = '';
     hoveredClass = null;
@@ -277,6 +545,7 @@
     for (const p of OPERATOR_POWERS) map[p.id] = 0;
     draftPowers = map;
     undoStack = [];
+    selectedPresetId = '';
     confirmSaveOpen = false;
     confirmResetOpen = false;
     toolError = '';
@@ -292,6 +561,7 @@
     }
     draftPowers = map;
     undoStack = [];
+    selectedPresetId = pcPresets.getBoundPresetId(pc._id);
     confirmSaveOpen = false;
     confirmResetOpen = false;
     toolError = '';
@@ -318,11 +588,17 @@
       if (isNewCreep) {
         const name = toolCreep.name;
         await session.api.powerCreepsCreate(name, 'operator');
-        if (Object.keys(payload).length > 0) {
+        const needLookup = Object.keys(payload).length > 0 || Boolean(selectedPresetId);
+        if (needLookup) {
           const listRes = await session.api.powerCreepsList();
           const created = (listRes?.list || []).find((c: any) => c.name === name);
           if (created?._id) {
-            await session.api.powerCreepsUpgrade(created._id, payload);
+            if (Object.keys(payload).length > 0) {
+              await session.api.powerCreepsUpgrade(created._id, payload);
+            }
+            if (selectedPresetId) {
+              pcPresets.bindCreep(created._id, selectedPresetId);
+            }
           }
         }
         ui.showToast(t('pages.power.toastCreated', { name, lvl: draftLevel }));
@@ -352,7 +628,7 @@
         session.api.powerCreepsList(),
         session.api.me().catch(() => null),
       ]);
-      if (meRes) session.user = meRes;
+      if (meRes) session.applyMe(meRes);
       const list: PowerCreep[] = Array.isArray(listRes?.list) ? listRes.list : [];
       list.sort((a, b) => (b.level || 0) - (a.level || 0) || a.name.localeCompare(b.name));
       creeps = list;
@@ -369,6 +645,8 @@
     renameValue = pc.name;
     confirmRenameId = null;
     confirmDeleteId = null;
+    quickConfirmCreepId = null;
+    bindPickerCreepId = null;
   }
 
   function requestConfirmRename(pc: PowerCreep, e?: Event) {
@@ -527,28 +805,42 @@
   </span>
 {/snippet}
 
-<!-- Official app-power circular tile with 5-segment crimson ring & app-power-info hover card -->
-{#snippet powerTileInner(p: PowerMeta, lvl: number, readonly: boolean, available: boolean, compact: boolean, showTip: boolean)}
+<!-- Official app-power circular tile with 5-segment crimson ring, preset target arcs & app-power-info hover card -->
+{#snippet powerTileInner(
+  p: PowerMeta,
+  lvl: number,
+  readonly: boolean,
+  available: boolean,
+  compact: boolean,
+  showTip: boolean,
+  targetLvl = 0,
+  isNextStep = false,
+  creepTotalLvl = 0,
+)}
   {@const reqLvl = nextRequiredLevel(p, lvl)}
   {@const desc = powerDescriptionParts(p)}
-  <div class="pwr-icon-box">
+  {@const lockedByLevel = creepTotalLvl < reqLvl}
+  <div class="pwr-icon-box" class:next-glow={isNextStep && !compact}>
+    {#if isNextStep && !compact}
+      <span class="pwr-next-tag">{t('pages.power.presetNextBadge')}</span>
+    {/if}
     {#if !readonly && !available && lvl < 5}
       <img class="pwr-lock" src="/powers/lock.svg" alt={t('pages.power.locked')} />
     {/if}
     <img class="pwr-img" src={p.icon} alt={powerConstShort(p)} />
-    <!-- Exact official 5-segment crimson progress arc SVG -->
+    <!-- Exact official 5-segment crimson progress arc SVG + translucent cyan preset target arcs -->
     <svg class="pwr-ring" xmlns="http://www.w3.org/2000/svg" viewBox="-1 -1 51 51" aria-hidden="true">
-      <path class:lit={lvl >= 1} d="M27.28.5a24,24,0,0,1,19,13.83" />
-      <path class:lit={lvl >= 2} d="M48,19.57A24,24,0,0,1,40.79,42" />
-      <path class:lit={lvl >= 3} d="M36.34,45.22a24,24,0,0,1-23.67,0" />
-      <path class:lit={lvl >= 4} d="M8.27,42A24,24,0,0,1,.94,19.75" />
-      <path class:lit={lvl >= 5} d="M2.68,14.33A24,24,0,0,1,21.72.5" />
+      <path class:lit={lvl >= 1} class:preset-target={lvl < 1 && targetLvl >= 1} d="M27.28.5a24,24,0,0,1,19,13.83" />
+      <path class:lit={lvl >= 2} class:preset-target={lvl < 2 && targetLvl >= 2} d="M48,19.57A24,24,0,0,1,40.79,42" />
+      <path class:lit={lvl >= 3} class:preset-target={lvl < 3 && targetLvl >= 3} d="M36.34,45.22a24,24,0,0,1-23.67,0" />
+      <path class:lit={lvl >= 4} class:preset-target={lvl < 4 && targetLvl >= 4} d="M8.27,42A24,24,0,0,1,.94,19.75" />
+      <path class:lit={lvl >= 5} class:preset-target={lvl < 5 && targetLvl >= 5} d="M2.68,14.33A24,24,0,0,1,21.72.5" />
     </svg>
 
     {#if !readonly && lvl < 5}
       {#if available}
         <div class="pwr-plus" aria-hidden="true">+</div>
-      {:else}
+      {:else if lockedByLevel}
         <div class="pwr-req">
           <div class="req-num">{reqLvl}</div>
           <div class="req-lbl">{t('pages.power.requiredLevel')}</div>
@@ -561,7 +853,21 @@
 
   {#if !compact}
     <div class="pwr-name">{powerConstShort(p)}</div>
-    <div class="pwr-lvl">{lvl > 0 ? t('pages.power.lvlLower', { lvl }) : ''}</div>
+    <div class="pwr-lvl">
+      {#if targetLvl > 0}
+        {#if lvl === 0}
+          <span class="lvl-target">{t('pages.power.presetTargetShort', { lvl: targetLvl })}</span>
+        {:else if lvl < targetLvl}
+          {t('pages.power.lvlLower', { lvl })} <span class="lvl-arrow">→ {targetLvl}</span>
+        {:else if lvl === targetLvl}
+          {t('pages.power.lvlLower', { lvl })} <span class="lvl-done">✓</span>
+        {:else}
+          {t('pages.power.lvlLower', { lvl })} <span class="lvl-over">({t('pages.power.presetDivergentShort', { lvl: targetLvl })})</span>
+        {/if}
+      {:else if lvl > 0}
+        {t('pages.power.lvlLower', { lvl })}
+      {/if}
+    </div>
   {/if}
 
   <!-- Exact official app-power-info hover popover -->
@@ -570,6 +876,9 @@
       <div class="pi-head">
         <span class="pi-name">{powerConstShort(p)}</span>
         <span class="pi-lvl">{t('pages.power.lvlLower', { lvl })}</span>
+        {#if targetLvl > 0}
+          <span class="pi-target">{t('pages.power.presetTargetShort', { lvl: targetLvl })}</span>
+        {/if}
         {#if !readonly && !available && lvl < 5}
           <img class="pi-lock" src="/powers/lock.svg" alt="" />
         {/if}
@@ -596,33 +905,53 @@
   {/if}
 {/snippet}
 
-{#snippet powerTile(p: PowerMeta, lvl: number, readonly: boolean, available: boolean, keyId: string, compact: boolean)}
+{#snippet powerTile(
+  p: PowerMeta,
+  lvl: number,
+  readonly: boolean,
+  available: boolean,
+  keyId: string,
+  compact: boolean,
+  targetLvl = 0,
+  isNextStep = false,
+  onSelect: ((p: PowerMeta) => void) | null = null,
+  onDecrement: ((p: PowerMeta) => void) | null = null,
+  creepTotalLvl = 0,
+)}
   {@const showTip = hoveredPowerKey === keyId}
   {#if readonly}
     <div
       class="app-power readonly"
       class:selected={lvl > 0}
+      class:has-target={targetLvl > 0}
       class:maxed={lvl >= 5}
       class:compact
       role="presentation"
       onmouseenter={() => (hoveredPowerKey = keyId)}
       onmouseleave={() => hoveredPowerKey === keyId && (hoveredPowerKey = null)}
     >
-      {@render powerTileInner(p, lvl, true, false, compact, showTip)}
+      {@render powerTileInner(p, lvl, true, false, compact, showTip, targetLvl, isNextStep, creepTotalLvl)}
     </div>
   {:else}
     <button
       type="button"
       class="app-power interactive"
       class:selected={lvl > 0}
+      class:has-target={targetLvl > 0}
       class:available={available}
       class:maxed={lvl >= 5}
       class:compact
       onmouseenter={() => (hoveredPowerKey = keyId)}
       onmouseleave={() => hoveredPowerKey === keyId && (hoveredPowerKey = null)}
-      onclick={() => clickPowerInTool(p)}
+      onclick={() => (onSelect ? onSelect(p) : clickPowerInTool(p))}
+      oncontextmenu={(e) => {
+        if (onDecrement) {
+          e.preventDefault();
+          onDecrement(p);
+        }
+      }}
     >
-      {@render powerTileInner(p, lvl, false, available, compact, showTip)}
+      {@render powerTileInner(p, lvl, false, available, compact, showTip, targetLvl, isNextStep, creepTotalLvl)}
     </button>
   {/if}
 {/snippet}
@@ -803,12 +1132,152 @@
           </div>
         {/if}
 
+        <!-- Skill Preset Assistant Bar inside Upgrade / Create Tool -->
+        <div class="preset-bar">
+          <div class="pb-row">
+            <div class="pb-left">
+              <span class="pb-label">{t('pages.power.presetSelectLabel')}</span>
+              <select
+                class="preset-select"
+                value={selectedPresetId}
+                onchange={(e) => selectToolPreset((e.currentTarget as HTMLSelectElement).value)}
+              >
+                <option value="">{t('pages.power.presetNone')}</option>
+                {#each pcPresets.presets as pr (pr.id)}
+                  <option value={pr.id}>{pr.name} ({t('pages.power.lvlShort', { lvl: pr.steps.length })})</option>
+                {/each}
+              </select>
+
+              <button
+                type="button"
+                class="pb-chip-btn"
+                onclick={() => openPresetEditor(null, 'tool')}
+              >
+                {t('pages.power.presetNew')}
+              </button>
+
+              {#if activeToolPreset}
+                <button
+                  type="button"
+                  class="pb-chip-btn ghost"
+                  onclick={() => openPresetEditor(activeToolPreset, 'tool')}
+                >
+                  {t('pages.edit')}
+                </button>
+              {/if}
+
+              <button
+                type="button"
+                class="pb-chip-btn ghost"
+                onclick={() => openPresetsHub('tool')}
+              >
+                {t('pages.power.presetsBtn', { count: pcPresets.presets.length })}
+              </button>
+
+              {#if draftLevel > 0}
+                <button
+                  type="button"
+                  class="pb-chip-btn ghost"
+                  onclick={saveCurrentToolAsPreset}
+                >
+                  {t('pages.power.presetSaveCurrent')}
+                </button>
+              {/if}
+            </div>
+
+            {#if activeToolPreset && toolPresetPlan}
+              <div class="pb-right">
+                {#if toolPresetPlan.isComplete}
+                  <span class="pb-status done">✓ {t('pages.power.presetDone')}</span>
+                {:else}
+                  <span class="pb-status">
+                    {t('pages.power.presetProgress', {
+                      matched: toolPresetPlan.matchedLevels,
+                      total: toolPresetPlan.presetLevel,
+                    })}
+                  </span>
+
+                  <button
+                    type="button"
+                    class="pb-act-btn"
+                    disabled={toolPresetPlan.availableSteps.length === 0 || savingTool}
+                    title={toolNextPowerMeta
+                      ? t('pages.power.presetStepOneTip', {
+                          power: powerConstShort(toolNextPowerMeta),
+                          lvl: (draftPowers[toolNextPowerMeta.id] || 0) + 1,
+                        })
+                      : t('pages.power.presetNoFreeGpl')}
+                    onclick={() => applyPresetStepsInTool(1)}
+                  >
+                    {t('pages.power.presetStepOne')}
+                  </button>
+
+                  {#if toolPresetPlan.availableSteps.length > 1}
+                    <button
+                      type="button"
+                      class="pb-act-btn primary"
+                      disabled={savingTool}
+                      title={t('pages.power.presetApplyAllTip', { count: toolPresetPlan.availableSteps.length })}
+                      onclick={() => applyPresetStepsInTool(toolPresetPlan.availableSteps.length)}
+                    >
+                      {t('pages.power.presetApplyAll', { count: toolPresetPlan.availableSteps.length })}
+                    </button>
+                  {/if}
+                {/if}
+              </div>
+            {/if}
+          </div>
+
+          {#if activeToolPreset && toolPresetPlan && (!toolPresetPlan.isComplete || toolPresetPlan.excessLevels > 0)}
+            <div class="pb-roadmap">
+              {#if toolPresetPlan.fullRemainingSteps.length > 0}
+                {@const previewSteps = (() => {
+                  const cnt: Record<number, number> = { ...draftPowers };
+                  return toolPresetPlan.fullRemainingSteps.slice(0, 8).map((id, idx) => {
+                    cnt[id] = (cnt[id] || 0) + 1;
+                    return {
+                      id,
+                      meta: POWER_MAP.get(id)!,
+                      lvl: cnt[id],
+                      ready: idx < toolPresetPlan.availableSteps.length,
+                    };
+                  });
+                })()}
+                <span class="pbr-lbl">{t('pages.power.presetNextLabel')}</span>
+                <div class="pbr-chips">
+                  {#each previewSteps as step, idx (`${step.id}-${step.lvl}-${idx}`)}
+                    <span class="pbr-chip" class:ready={step.ready}>
+                      <img src={step.meta.icon} alt="" />
+                      <span>{powerConstShort(step.meta)}</span>
+                      <b>{step.lvl}</b>
+                    </span>
+                  {/each}
+                  {#if toolPresetPlan.fullRemainingSteps.length > 8}
+                    <span class="pbr-more">+{toolPresetPlan.fullRemainingSteps.length - 8}</span>
+                  {/if}
+                </div>
+              {/if}
+
+              {#if toolPresetPlan.excessLevels > 0}
+                <div class="pbr-warn">
+                  ⚠ {t('pages.power.presetDivergentWarn', { excess: toolPresetPlan.excessLevels })}
+                  {#if toolPresetPlan.cappedByMaxLevel}
+                    · {t('pages.power.presetCappedWarn')}
+                  {/if}
+                </div>
+              {/if}
+            </div>
+          {/if}
+        </div>
+
         <!-- Official centered wrap grid of all 19 circular Operator Powers -->
         <div class="tool-powers-grid" class:blurred={confirmSaveOpen}>
           {#each OPERATOR_POWERS as p (p.id)}
             {@const curLvl = draftPowers[p.id] || 0}
             {@const avail = isPowerAvailableInTool(p)}
-            {@render powerTile(p, curLvl, false, avail, `tool:${p.id}`, false)}
+            {@const tgtLvl = activeToolPreset ? (activeToolPreset.powers[p.id] || 0) : 0}
+            {@const isNext = Boolean(toolPresetPlan && toolPresetPlan.nextStepId === p.id && avail)}
+            {@render powerTile(p, curLvl, false, avail, `tool:${p.id}`, false, tgtLvl, isNext, null, null, draftLevel)}
           {/each}
         </div>
 
@@ -839,6 +1308,354 @@
           </div>
         {/if}
       </section>
+    {:else if mode === 'presets'}
+      <!-- Power Creep Skill Presets Hub -->
+      <section class="creeps-list-section">
+        <header class="power-header">
+          <button
+            type="button"
+            class="back-link"
+            onclick={() => (mode = presetReturnMode === 'tool' && toolCreep ? 'tool' : 'list')}
+          >
+            {presetReturnMode === 'tool' && toolCreep
+              ? t('pages.power.presetBackToTool', { name: toolCreep.name })
+              : t('pages.power.backToList')}
+          </button>
+          <h2>{t('pages.power.presetsTitle')}</h2>
+          <p class="presets-subtitle">{t('pages.power.presetsSubtitle')}</p>
+        </header>
+
+        <div class="level-tool-pill">
+          <div class="lt-left">
+            <span class="sim-pill-badge">{t('pages.power.presetSimBadge')}</span>
+            <span class="lt-sep"></span>
+            <p class="lt-gpl">
+              {t('pages.power.presetsBtn', { count: pcPresets.presets.length })}
+            </p>
+          </div>
+          <div class="lt-right">
+            <button
+              type="button"
+              class="btn-save"
+              onclick={() => openPresetEditor(null, presetReturnMode)}
+            >
+              {t('pages.power.presetNew')}
+            </button>
+          </div>
+        </div>
+
+        {#if pcPresets.presets.length === 0}
+          <div class="presets-empty">
+            <p>{t('pages.power.presetEmpty')}</p>
+            <button
+              type="button"
+              class="btn-create-hero"
+              onclick={() => openPresetEditor(null, presetReturnMode)}
+            >
+              {t('pages.power.presetNew')}
+            </button>
+          </div>
+        {:else}
+          <div class="creeps-stack">
+            {#each pcPresets.presets as pr (pr.id)}
+              {@const prLvl = pr.steps.length}
+              {@const learned = presetLearnedPowers(pr)}
+              {@const boundCount = pcPresets.boundCreepsFor(pr.id, creepIdSet)}
+              <article class="creep-row-card">
+                {#if confirmDeletePresetId === pr.id}
+                  <div class="card-confirm">
+                    <div class="cc-text">
+                      <b>{t('pages.power.presetConfirmDelete', { name: pr.name })}</b>
+                    </div>
+                    <div class="ic-btns">
+                      <button type="button" class="btn-primary-sm" onclick={() => executeDeletePreset(pr)}>
+                        {t('pages.yes')}
+                      </button>
+                      <button type="button" class="btn-ghost-sm" onclick={() => (confirmDeletePresetId = null)}>
+                        {t('pages.no')}
+                      </button>
+                    </div>
+                  </div>
+                {/if}
+
+                <div class="creep-top">
+                  <div class="ct-left">
+                    <div class="ct-icon">{@render operatorSvg(prLvl, false)}</div>
+                    <div class="preset-title-col">
+                      <div class="preset-title-row">
+                        <h6 class="ct-name">{pr.name}</h6>
+                        <span class="ct-level">{t('pages.power.lvlShort', { lvl: prLvl })}</span>
+                        <span class="preset-gpl-tag">{t('pages.power.presetReqGpl', { gpl: prLvl + 1 })}</span>
+                        {#if boundCount > 0}
+                          <span class="preset-bound-tag">{t('pages.power.presetBoundCount', { count: boundCount })}</span>
+                        {/if}
+                      </div>
+                      {#if pr.description}
+                        <div class="preset-desc">{pr.description}</div>
+                      {/if}
+                    </div>
+                  </div>
+
+                  <div class="ct-right">
+                    <span class="creep-char" title={t('pages.power.maxHits')}>♥ {fmtNum((prLvl + 1) * 1000)}</span>
+                    <span class="creep-char" title={t('pages.power.carryCapacity')}>⬡ {fmtNum((prLvl + 1) * 100)}</span>
+                    <div class="ct-actions">
+                      {#if presetReturnMode === 'tool' && toolCreep}
+                        <button
+                          type="button"
+                          class="btn-quick-pill"
+                          onclick={() => {
+                            selectToolPreset(pr.id);
+                            mode = 'tool';
+                          }}
+                        >
+                          {t('pages.power.presetSaveAndApply')}
+                        </button>
+                      {/if}
+                      <button
+                        type="button"
+                        class="btn-upgrade-pill wide"
+                        onclick={() => openPresetEditor(pr, presetReturnMode)}
+                      >
+                        {t('pages.power.presetSimulateEdit')}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn-ghost-pill"
+                        onclick={() => duplicatePresetItem(pr)}
+                      >
+                        {t('pages.power.presetDuplicate')}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn-delete-pill"
+                        onclick={() => (confirmDeletePresetId = pr.id)}
+                      >
+                        {t('pages.delete')}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {#if learned.length > 0}
+                  <div class="creep-powers-row">
+                    {#each learned as item (item.meta.id)}
+                      {@render powerTile(item.meta, item.level, true, false, `preset:${pr.id}:${item.meta.id}`, false)}
+                    {/each}
+                  </div>
+                {/if}
+              </article>
+            {/each}
+          </div>
+        {/if}
+      </section>
+    {:else if mode === 'preset-editor'}
+      <!-- Unlimited-GPL Preset Simulator -->
+      <section class="creep-tool-section">
+        <header class="power-header">
+          <div class="header-back-row">
+            <button type="button" class="back-link" onclick={() => (mode = 'presets')}>
+              {t('pages.power.presetBackToPresets')}
+            </button>
+            {#if presetReturnMode === 'tool' && toolCreep}
+              <span class="back-dot">·</span>
+              <button type="button" class="back-link" onclick={() => (mode = 'tool')}>
+                {t('pages.power.presetBackToTool', { name: toolCreep.name })}
+              </button>
+            {/if}
+          </div>
+          <h2>{editingPresetId ? t('pages.power.presetEditTitle') : t('pages.power.presetCreateTitle')}</h2>
+        </header>
+
+        <!-- Simulator Floating Pill Toolbar (No GPL Limit) -->
+        <div class="level-tool-pill">
+          <div class="lt-left">
+            <div class="lt-actions-left">
+              <button
+                type="button"
+                class="ico-undo"
+                title={t('pages.power.undoTip')}
+                disabled={simSteps.length === 0}
+                onclick={undoSimStep}
+              >
+                ↶
+              </button>
+              <button
+                type="button"
+                class="text-link"
+                disabled={simSteps.length === 0}
+                onclick={() => (simConfirmReset = true)}
+              >
+                {t('pages.power.reset')}
+              </button>
+            </div>
+            <span class="lt-sep"></span>
+            <span class="sim-pill-badge">{t('pages.power.presetSimBadge')}</span>
+            <span class="lt-sep"></span>
+            <p class="lt-gpl">
+              {t('pages.power.presetSimLevel')}
+              <b>{simActiveLevel}</b>/<span>25</span>
+              <span class="sim-req-gpl">({t('pages.power.presetReqGpl', { gpl: simTotalLevel + 1 })})</span>
+            </p>
+          </div>
+
+          <div class="lt-right">
+            {#if creeps.length > 0}
+              <select
+                class="preset-select compact"
+                value=""
+                onchange={(e) => {
+                  const val = (e.currentTarget as HTMLSelectElement).value;
+                  if (val) importCreepIntoSim(val);
+                  (e.currentTarget as HTMLSelectElement).value = '';
+                }}
+              >
+                <option value="">{t('pages.power.presetImportFromPc')}</option>
+                {#each creeps as pc (pc._id)}
+                  <option value={pc._id}>{pc.name} ({t('pages.power.lvlShort', { lvl: creepLevel(pc) })})</option>
+                {/each}
+              </select>
+            {/if}
+
+            <button
+              type="button"
+              class="btn-save"
+              disabled={simSteps.length === 0}
+              onclick={() => saveSimPreset(false)}
+            >
+              {t('pages.power.presetSave')}
+            </button>
+
+            {#if presetReturnMode === 'tool' && toolCreep}
+              <button
+                type="button"
+                class="btn-save accent"
+                disabled={simSteps.length === 0}
+                onclick={() => saveSimPreset(true)}
+              >
+                {t('pages.power.presetSaveAndApply')}
+              </button>
+            {/if}
+          </div>
+        </div>
+
+        <!-- Preset Name / Notes + Live Stats Bar -->
+        <div class="tool-creep-bar sim-meta-bar">
+          <div class="tc-left sim-inputs">
+            <div class="tc-icon-lg">{@render operatorSvg(simActiveLevel, false)}</div>
+            <div class="sim-name-stack">
+              <div class="sim-name-row">
+                <input
+                  type="text"
+                  class="sim-name-input"
+                  maxlength="50"
+                  placeholder={t('pages.power.presetNamePlaceholder')}
+                  bind:value={simName}
+                />
+                <span class="ct-level">{t('pages.power.lvlShort', { lvl: simActiveLevel })}</span>
+                <span class="tc-class">{t('pages.power.classOperator')}</span>
+              </div>
+              <input
+                type="text"
+                class="sim-desc-input"
+                maxlength="120"
+                placeholder={t('pages.power.presetDescPlaceholder')}
+                bind:value={simDesc}
+              />
+            </div>
+          </div>
+          <div class="tc-right">
+            <span class="creep-char" title={t('pages.power.maxHits')}>♥ {fmtNum((simActiveLevel + 1) * 1000)}</span>
+            <span class="creep-char" title={t('pages.power.carryCapacity')}>⬡ {fmtNum((simActiveLevel + 1) * 100)}</span>
+          </div>
+        </div>
+
+        {#if simConfirmReset}
+          <div class="inline-confirm">
+            <span>{t('pages.power.confirmReset')}</span>
+            <div class="ic-btns">
+              <button type="button" class="btn-primary-sm" onclick={resetSimDraft}>{t('pages.yes')}</button>
+              <button type="button" class="btn-ghost-sm" onclick={() => (simConfirmReset = false)}>{t('pages.no')}</button>
+            </div>
+          </div>
+        {/if}
+
+        <!-- Interactive Level Scrubber & Recorded Upgrade Sequence Strip -->
+        <div class="sim-timeline-box">
+          <div class="sim-tl-head">
+            <span class="sim-tl-title">{t('pages.power.presetOrderTitle', { count: simTotalLevel })}</span>
+            {#if simTotalLevel > 0}
+              <div class="sim-scrubber">
+                <span class="sim-scrub-lbl">{t('pages.power.presetPreviewAt', { lvl: simActiveLevel, total: simTotalLevel })}</span>
+                <input
+                  type="range"
+                  min="0"
+                  max={simTotalLevel}
+                  value={simActiveLevel}
+                  oninput={(e) => {
+                    const v = Number((e.currentTarget as HTMLInputElement).value);
+                    simPreviewLevel = v >= simTotalLevel ? null : v;
+                  }}
+                />
+              </div>
+            {/if}
+          </div>
+
+          {#if simIsPreviewing}
+            <div class="sim-preview-banner">
+              <span>{t('pages.power.presetPreviewBanner', { lvl: simActiveLevel, total: simTotalLevel })}</span>
+              <button type="button" class="pb-act-btn primary" onclick={() => (simPreviewLevel = null)}>
+                {t('pages.power.presetResumeEdit')}
+              </button>
+            </div>
+          {/if}
+
+          {#if simStepEntries.length === 0}
+            <div class="sim-order-empty">{t('pages.power.presetOrderEmpty')}</div>
+          {:else}
+            <div class="sim-steps-strip">
+              {#each simStepEntries as entry (entry.stepIndex)}
+                <button
+                  type="button"
+                  class="sim-step-chip"
+                  class:active={entry.stepIndex <= simActiveLevel}
+                  class:current={entry.stepIndex === simActiveLevel && simIsPreviewing}
+                  title={`Lv.${entry.stepIndex}: ${powerConstShort(entry.meta)} Lv.${entry.level}`}
+                  onclick={() => (simPreviewLevel = entry.stepIndex >= simTotalLevel ? null : entry.stepIndex)}
+                >
+                  <span class="sc-num">{entry.stepIndex}</span>
+                  <img src={entry.meta.icon} alt="" />
+                  <span class="sc-lvl">{entry.level}</span>
+                </button>
+              {/each}
+            </div>
+          {/if}
+
+          <div class="sim-hint-line">{t('pages.power.presetSimHint')}</div>
+        </div>
+
+        <!-- Official 19-Power Circular Grid in Unlimited-GPL Simulation Mode -->
+        <div class="tool-powers-grid">
+          {#each OPERATOR_POWERS as p (p.id)}
+            {@const curLvl = simShownPowers[p.id] || 0}
+            {@const avail = !simIsPreviewing && isPowerAvailableInSim(simFullPowers, p.id)}
+            {@const tgtLvl = simIsPreviewing ? (simFullPowers[p.id] || 0) : 0}
+            {@render powerTile(
+              p,
+              curLvl,
+              simIsPreviewing,
+              avail,
+              `sim:${p.id}`,
+              false,
+              tgtLvl,
+              false,
+              clickPowerInSim,
+              rightClickPowerInSim,
+              simActiveLevel,
+            )}
+          {/each}
+        </div>
+      </section>
     {:else if creeps.length === 0}
       <!-- Official Empty State (--nocreeps with 3 rotated silhouettes & gradient button) -->
       <section class="nocreeps-section">
@@ -856,6 +1673,9 @@
         </p>
         <div class="nocreeps-cta">
           <button type="button" class="btn-create-hero" onclick={openCreateFlow}>{t('pages.power.createCreep')}</button>
+          <button type="button" class="btn-sim-hero" onclick={() => openPresetsHub('list')}>
+            {t('pages.power.presetsOpenSim')}
+          </button>
         </div>
       </section>
     {:else}
@@ -915,6 +1735,14 @@
               {expanded ? t('pages.power.collapse') : t('pages.power.expand')}
             </button>
             <span class="lt-sep"></span>
+            <button
+              type="button"
+              class="toggle-exp-btn preset-hub-btn"
+              onclick={() => openPresetsHub('list')}
+            >
+              {t('pages.power.presetsBtn', { count: pcPresets.presets.length })}
+            </button>
+            <span class="lt-sep"></span>
             <button type="button" class="text-link primary-link" onclick={openCreateFlow}>
               {t('pages.power.createNewCreep')}
             </button>
@@ -931,7 +1759,12 @@
             {@const maxStore = pc.storeCapacity ?? (lvl + 1) * 100}
             {@const isDeleteConfirm = confirmDeleteId === pc._id}
             {@const isRenameConfirm = confirmRenameId === pc._id}
+            {@const isQuickConfirm = quickConfirmCreepId === pc._id}
             {@const isScheduledDelete = Boolean(pc.deleteTime && pc.deleteTime > now)}
+            {@const boundPreset = pcPresets.getBoundPreset(pc._id)}
+            {@const pcPowers = creepPowersMap(pc)}
+            {@const boundPlan = boundPreset ? computePresetPlan(pcPowers, boundPreset, freeLevels) : null}
+            {@const boundNextMeta = boundPlan?.nextStepId ? (POWER_MAP.get(boundPlan.nextStepId) ?? null) : null}
             <article class="creep-row-card" class:collapsed={!expanded} class:no-powers={learned.length === 0}>
               <!-- Official inline confirmation overlays -->
               {#if isDeleteConfirm}
@@ -966,6 +1799,48 @@
                       {renamingBusy ? '…' : t('pages.yes')}
                     </button>
                     <button type="button" class="btn-ghost-sm" onclick={() => (confirmRenameId = null)}>{t('pages.no')}</button>
+                  </div>
+                </div>
+              {:else if isQuickConfirm}
+                {@const summary = summarizeUpgradeSteps(pcPowers, quickConfirmSteps)}
+                <div class="card-confirm quick-up-confirm">
+                  <div class="cc-text">
+                    <b>
+                      {t('pages.power.presetConfirmQuickTitle', {
+                        name: pc.name,
+                        preset: quickConfirmPresetName,
+                        count: quickConfirmSteps.length,
+                      })}
+                    </b>
+                    <span class="qc-summary">
+                      {#each summary as item, idx (item.powerId)}
+                        {@const meta = POWER_MAP.get(item.powerId)}
+                        {#if meta}
+                          {#if idx > 0} · {/if}
+                          {powerConstShort(meta)} {item.from}→{item.to}
+                        {/if}
+                      {/each}
+                    </span>
+                  </div>
+                  <div class="ic-btns">
+                    <button
+                      type="button"
+                      class="btn-primary-sm"
+                      disabled={quickUpgradingId === pc._id}
+                      onclick={() => executeQuickUpgrade(pc)}
+                    >
+                      {quickUpgradingId === pc._id
+                        ? '…'
+                        : t('pages.power.presetConfirmQuickBtn', { count: quickConfirmSteps.length })}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn-ghost-sm"
+                      disabled={quickUpgradingId === pc._id}
+                      onclick={() => (quickConfirmCreepId = null)}
+                    >
+                      {t('pages.cancel')}
+                    </button>
                   </div>
                 </div>
               {:else if isScheduledDelete}
@@ -1034,6 +1909,15 @@
                   <span class="creep-char" title={t('pages.power.carry')}>⬡ {fmtNum(maxStore)}</span>
 
                   <div class="ct-actions">
+                    {#if !boundPreset && !isScheduledDelete}
+                      <button
+                        type="button"
+                        class="btn-ghost-pill"
+                        onclick={() => (bindPickerCreepId = bindPickerCreepId === pc._id ? null : pc._id)}
+                      >
+                        {t('pages.power.presetBindBtn')}
+                      </button>
+                    {/if}
                     <button type="button" class="btn-upgrade-pill" onclick={() => openUpgradeTool(pc)}>
                       {t('pages.power.upgrade')}
                     </button>
@@ -1051,6 +1935,97 @@
                   </div>
                 </div>
               </div>
+
+              <!-- Bound Preset Progress & Quick-Upgrade Strip (or Inline Bind Picker) -->
+              {#if boundPreset && boundPlan}
+                <div class="creep-preset-strip">
+                  <div class="cps-left">
+                    <span class="cps-tag">{boundPreset.name}</span>
+                    {#if boundPlan.isComplete}
+                      <span class="cps-done">✓ {t('pages.power.presetDone')}</span>
+                    {:else}
+                      <span class="cps-prog">
+                        {t('pages.power.presetProgress', {
+                          matched: boundPlan.matchedLevels,
+                          total: boundPlan.presetLevel,
+                        })}
+                      </span>
+                      {#if boundNextMeta}
+                        <span class="cps-next">
+                          {t('pages.power.presetNextLabel')}
+                          <img src={boundNextMeta.icon} alt="" />
+                          <b>{powerConstShort(boundNextMeta)} {t('pages.power.lvlShort', { lvl: (pcPowers[boundNextMeta.id] || 0) + 1 })}</b>
+                        </span>
+                      {/if}
+                    {/if}
+                    {#if boundPlan.excessLevels > 0}
+                      <span class="cps-warn" title={t('pages.power.presetDivergentWarn', { excess: boundPlan.excessLevels })}>
+                        ⚠ +{boundPlan.excessLevels}
+                      </span>
+                    {/if}
+                  </div>
+
+                  <div class="cps-right">
+                    {#if !boundPlan.isComplete && !isScheduledDelete}
+                      {#if boundPlan.availableSteps.length > 0}
+                        <button
+                          type="button"
+                          class="btn-quick-pill"
+                          onclick={() => requestQuickUpgrade(pc, boundPreset, boundPlan.availableSteps.slice(0, 1))}
+                        >
+                          {t('pages.power.presetQuickOne')}
+                        </button>
+                        {#if boundPlan.availableSteps.length > 1}
+                          <button
+                            type="button"
+                            class="btn-quick-pill primary"
+                            onclick={() => requestQuickUpgrade(pc, boundPreset, boundPlan.availableSteps)}
+                          >
+                            {t('pages.power.presetQuickUp', { count: boundPlan.availableSteps.length })}
+                          </button>
+                        {/if}
+                      {:else if freeLevels === 0}
+                        <span class="cps-muted">{t('pages.power.presetNoFreeGpl')}</span>
+                      {/if}
+                    {/if}
+
+                    <select
+                      class="preset-select mini"
+                      value={boundPreset.id}
+                      onchange={(e) => bindPresetFromList(pc, (e.currentTarget as HTMLSelectElement).value)}
+                    >
+                      <option value="">{t('pages.power.presetUnbind')}</option>
+                      {#each pcPresets.presets as pr (pr.id)}
+                        <option value={pr.id}>{pr.name} ({t('pages.power.lvlShort', { lvl: pr.steps.length })})</option>
+                      {/each}
+                    </select>
+                  </div>
+                </div>
+              {:else if bindPickerCreepId === pc._id}
+                <div class="creep-preset-strip picker">
+                  <div class="cps-left">
+                    <span class="pb-label">{t('pages.power.presetSelectLabel')}</span>
+                    <select
+                      class="preset-select compact"
+                      value=""
+                      onchange={(e) => bindPresetFromList(pc, (e.currentTarget as HTMLSelectElement).value)}
+                    >
+                      <option value="">{t('pages.power.presetNone')}</option>
+                      {#each pcPresets.presets as pr (pr.id)}
+                        <option value={pr.id}>{pr.name} ({t('pages.power.lvlShort', { lvl: pr.steps.length })})</option>
+                      {/each}
+                    </select>
+                  </div>
+                  <div class="cps-right">
+                    <button type="button" class="pb-chip-btn" onclick={() => openPresetEditor(null, 'list')}>
+                      {t('pages.power.presetNew')}
+                    </button>
+                    <button type="button" class="text-link" onclick={() => (bindPickerCreepId = null)}>
+                      {t('pages.cancel')}
+                    </button>
+                  </div>
+                </div>
+              {/if}
 
               <!-- Bottom Row: Learned Powers Strip (._powers) -->
               {#if learned.length > 0}
@@ -2130,5 +3105,636 @@
     display: flex;
     justify-content: flex-end;
     gap: 10px;
+  }
+
+  /* ================= Power Creep Skill Presets & Simulator ================= */
+  .nocreeps-cta {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .btn-sim-hero {
+    height: 38px;
+    padding: 0 18px;
+    border-radius: 2px;
+    border: 1px solid rgba(92, 168, 255, 0.45);
+    background: rgba(89, 115, 255, 0.12);
+    color: #9ec5ff;
+    font-size: 13.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+  }
+  .btn-sim-hero:hover {
+    background: rgba(89, 115, 255, 0.24);
+    border-color: rgba(120, 185, 255, 0.8);
+    color: #fff;
+  }
+  .preset-hub-btn {
+    border-color: rgba(92, 168, 255, 0.35);
+    color: #9ec5ff;
+  }
+  .preset-hub-btn:hover {
+    border-color: rgba(92, 168, 255, 0.75);
+    background: rgba(89, 115, 255, 0.15);
+  }
+  .presets-subtitle {
+    margin: 8px auto 0;
+    max-width: 620px;
+    font-size: 12.5px;
+    color: rgba(200, 200, 200, 0.6);
+    line-height: 1.45;
+  }
+  .header-back-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .back-dot {
+    color: rgba(255, 255, 255, 0.28);
+  }
+  .sim-pill-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 10px;
+    background: rgba(77, 171, 247, 0.14);
+    border: 1px solid rgba(77, 171, 247, 0.42);
+    color: #82c8ff;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.4px;
+  }
+  .sim-req-gpl {
+    margin-left: 6px;
+    color: rgba(234, 237, 255, 0.45);
+    font-size: 11px;
+  }
+  .btn-save.accent {
+    background: linear-gradient(180deg, #3c9d72 0%, #2b7a57 100%);
+  }
+  .btn-save.accent:hover:not(:disabled) {
+    background: linear-gradient(180deg, #47b483 0%, #328e65 100%);
+    box-shadow: 0 0 14px rgba(71, 180, 131, 0.45);
+  }
+
+  /* Preset Assistant Bar inside Tool */
+  .preset-bar {
+    width: 100%;
+    margin: 0 0 14px;
+    padding: 10px 14px;
+    border-radius: 4px;
+    background: rgba(25, 28, 36, 0.92);
+    border: 1px solid rgba(92, 168, 255, 0.22);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .pb-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .pb-left,
+  .pb-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .pb-label {
+    font-size: 12px;
+    color: rgba(200, 210, 235, 0.72);
+    font-weight: 500;
+  }
+  .preset-select {
+    height: 26px;
+    max-width: 240px;
+    padding: 0 8px;
+    border-radius: 3px;
+    background: #14161c;
+    border: 1px solid rgba(174, 176, 190, 0.22);
+    color: #e4e7f2;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .preset-select:focus {
+    outline: none;
+    border-color: #5973ff;
+  }
+  .preset-select.compact {
+    height: 24px;
+    max-width: 185px;
+    font-size: 11.5px;
+  }
+  .preset-select.mini {
+    height: 22px;
+    max-width: 145px;
+    font-size: 11px;
+    color: rgba(220, 224, 240, 0.78);
+  }
+  .pb-chip-btn {
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 12px;
+    border: 1px solid rgba(92, 168, 255, 0.38);
+    background: rgba(89, 115, 255, 0.14);
+    color: #9ec5ff;
+    font-size: 11px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .pb-chip-btn:hover {
+    background: rgba(89, 115, 255, 0.26);
+    border-color: rgba(120, 185, 255, 0.75);
+    color: #fff;
+  }
+  .pb-chip-btn.ghost {
+    border-color: rgba(255, 255, 255, 0.14);
+    background: transparent;
+    color: rgba(220, 224, 240, 0.7);
+  }
+  .pb-chip-btn.ghost:hover {
+    border-color: rgba(255, 255, 255, 0.3);
+    background: rgba(255, 255, 255, 0.06);
+    color: #fff;
+  }
+  .pb-status {
+    padding: 2px 9px;
+    border-radius: 10px;
+    background: rgba(92, 168, 255, 0.14);
+    border: 1px solid rgba(92, 168, 255, 0.32);
+    color: #9ec5ff;
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .pb-status.done {
+    background: rgba(74, 194, 128, 0.14);
+    border-color: rgba(74, 194, 128, 0.42);
+    color: #7ee2a8;
+  }
+  .pb-act-btn {
+    height: 25px;
+    padding: 0 11px;
+    border-radius: 12px;
+    border: 1px solid rgba(92, 168, 255, 0.48);
+    background: rgba(89, 115, 255, 0.18);
+    color: #d6e4ff;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .pb-act-btn:hover:not(:disabled) {
+    background: rgba(89, 115, 255, 0.34);
+    color: #fff;
+  }
+  .pb-act-btn.primary {
+    border-color: transparent;
+    background: #5973ff;
+    color: #fff;
+  }
+  .pb-act-btn.primary:hover:not(:disabled) {
+    background: #6c82ff;
+    box-shadow: 0 0 12px rgba(89, 115, 255, 0.45);
+  }
+  .pb-act-btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+  .pb-roadmap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    font-size: 11px;
+  }
+  .pbr-lbl {
+    color: rgba(200, 206, 224, 0.55);
+    white-space: nowrap;
+  }
+  .pbr-chips {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .pbr-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: rgba(200, 206, 224, 0.58);
+  }
+  .pbr-chip.ready {
+    background: rgba(89, 115, 255, 0.16);
+    border-color: rgba(92, 168, 255, 0.45);
+    color: #d6e6ff;
+  }
+  .pbr-chip img {
+    width: 13px;
+    height: 13px;
+    object-fit: contain;
+  }
+  .pbr-chip b {
+    color: #82c8ff;
+    font-weight: 600;
+  }
+  .pbr-more {
+    color: rgba(200, 206, 224, 0.5);
+    padding: 0 4px;
+  }
+  .pbr-warn {
+    color: #f3c46b;
+    font-size: 11px;
+    margin-left: auto;
+  }
+
+  /* Power Tile Preset Target Overlay */
+  .app-power.has-target .pwr-ring {
+    opacity: 0.92;
+  }
+  .app-power.has-target:not(.selected) .pwr-img {
+    opacity: 0.78;
+    filter: grayscale(35%);
+  }
+  .pwr-ring path.preset-target {
+    stroke: #5ca8ff;
+    opacity: 0.88;
+  }
+  .pwr-icon-box.next-glow {
+    border-radius: 50%;
+    box-shadow: 0 0 0 2px rgba(92, 168, 255, 0.55), 0 0 16px rgba(89, 115, 255, 0.45);
+  }
+  .pwr-next-tag {
+    position: absolute;
+    top: -6px;
+    left: -10px;
+    z-index: 6;
+    padding: 1px 5px;
+    border-radius: 8px;
+    background: #5973ff;
+    color: #fff;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+    pointer-events: none;
+  }
+  .lvl-target,
+  .lvl-arrow {
+    color: #7cc0ff;
+    font-weight: 500;
+  }
+  .lvl-done {
+    color: #7ee2a8;
+    font-weight: 700;
+  }
+  .lvl-over {
+    color: #f3c46b;
+    font-size: 10.5px;
+  }
+  .pi-target {
+    margin-left: auto;
+    color: #7cc0ff;
+    font-size: 11px;
+    font-weight: 500;
+  }
+
+  /* Presets Hub Cards */
+  .presets-empty {
+    margin-top: 30px;
+    padding: 40px 24px;
+    border-radius: 4px;
+    background: rgba(29, 32, 39, 0.9);
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+  }
+  .presets-empty p {
+    margin: 0;
+    color: rgba(200, 200, 200, 0.72);
+    font-size: 13.5px;
+  }
+  .preset-title-col {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+  .preset-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .preset-desc {
+    font-size: 11.5px;
+    color: rgba(200, 205, 220, 0.55);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 480px;
+  }
+  .preset-gpl-tag {
+    font-size: 11px;
+    color: rgba(200, 205, 220, 0.58);
+  }
+  .preset-bound-tag {
+    padding: 1px 7px;
+    border-radius: 10px;
+    background: rgba(89, 115, 255, 0.16);
+    border: 1px solid rgba(92, 168, 255, 0.36);
+    color: #9ec5ff;
+    font-size: 10.5px;
+  }
+  .btn-upgrade-pill.wide {
+    width: auto;
+    padding: 0 11px;
+  }
+  .btn-ghost-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 22px;
+    padding: 0 10px;
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 11px;
+    color: rgba(220, 224, 240, 0.75);
+    font-size: 11px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .btn-ghost-pill:hover {
+    color: #fff;
+    border-color: rgba(255, 255, 255, 0.42);
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .btn-quick-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 22px;
+    padding: 0 10px;
+    border-radius: 11px;
+    border: 1px solid rgba(74, 194, 128, 0.45);
+    background: rgba(74, 194, 128, 0.14);
+    color: #8ee8b3;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .btn-quick-pill:hover {
+    background: rgba(74, 194, 128, 0.28);
+    color: #fff;
+  }
+  .btn-quick-pill.primary {
+    border-color: transparent;
+    background: #358e64;
+    color: #fff;
+  }
+  .btn-quick-pill.primary:hover {
+    background: #40a877;
+    box-shadow: 0 0 10px rgba(64, 168, 119, 0.4);
+  }
+
+  /* List Card Preset Progress Strip */
+  .creep-preset-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 6px 18px;
+    background: rgba(20, 23, 31, 0.75);
+    border-top: 1px solid rgba(92, 168, 255, 0.12);
+    font-size: 11.5px;
+  }
+  .cps-left,
+  .cps-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .cps-tag {
+    padding: 1px 8px;
+    border-radius: 9px;
+    background: rgba(89, 115, 255, 0.16);
+    border: 1px solid rgba(92, 168, 255, 0.36);
+    color: #a6cbff;
+    font-size: 11px;
+    font-weight: 500;
+  }
+  .cps-prog {
+    color: #d6deef;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+  }
+  .cps-done {
+    color: #7ee2a8;
+    font-weight: 600;
+  }
+  .cps-next {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: rgba(200, 208, 228, 0.65);
+  }
+  .cps-next img {
+    width: 14px;
+    height: 14px;
+    object-fit: contain;
+  }
+  .cps-next b {
+    color: #e6eeff;
+    font-weight: 500;
+  }
+  .cps-warn {
+    color: #f3c46b;
+    font-size: 11px;
+  }
+  .cps-muted {
+    color: rgba(200, 200, 200, 0.45);
+    font-size: 11px;
+  }
+  .card-confirm.quick-up-confirm {
+    border-color: rgba(74, 194, 128, 0.45);
+  }
+  .qc-summary {
+    color: #9ed9b6;
+  }
+
+  /* Simulator Metadata & Timeline */
+  .sim-meta-bar {
+    background: rgba(29, 32, 39, 0.72);
+    border-radius: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .sim-inputs {
+    flex: 1;
+    min-width: 0;
+  }
+  .sim-name-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1;
+    min-width: 0;
+  }
+  .sim-name-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .sim-name-input {
+    width: 240px;
+    max-width: 100%;
+    background: #14161c;
+    border: 1px solid rgba(174, 176, 190, 0.24);
+    border-radius: 3px;
+    padding: 4px 9px;
+    color: #fff;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .sim-name-input:focus,
+  .sim-desc-input:focus {
+    outline: none;
+    border-color: #5973ff;
+  }
+  .sim-desc-input {
+    width: 420px;
+    max-width: 100%;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    padding: 2px 2px 3px;
+    color: rgba(220, 224, 240, 0.8);
+    font-size: 12px;
+  }
+  .sim-desc-input::placeholder {
+    color: rgba(200, 205, 220, 0.32);
+  }
+  .sim-timeline-box {
+    width: 100%;
+    margin: 0 0 14px;
+    padding: 10px 14px;
+    border-radius: 4px;
+    background: rgba(25, 28, 36, 0.9);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .sim-tl-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .sim-tl-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #d6dcf0;
+  }
+  .sim-scrubber {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .sim-scrub-lbl {
+    font-size: 11.5px;
+    color: #82c8ff;
+    font-variant-numeric: tabular-nums;
+    min-width: 105px;
+    text-align: right;
+  }
+  .sim-scrubber input[type='range'] {
+    width: 160px;
+    accent-color: #5973ff;
+    cursor: pointer;
+  }
+  .sim-preview-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 10px;
+    border-radius: 3px;
+    background: rgba(77, 171, 247, 0.12);
+    border: 1px solid rgba(77, 171, 247, 0.35);
+    color: #b4dcff;
+    font-size: 12px;
+  }
+  .sim-order-empty {
+    font-size: 12px;
+    color: rgba(200, 205, 220, 0.45);
+    padding: 4px 0;
+  }
+  .sim-steps-strip {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .sim-step-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 6px;
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: rgba(200, 205, 220, 0.45);
+    font-size: 10.5px;
+    cursor: pointer;
+    transition: all 0.12s;
+  }
+  .sim-step-chip.active {
+    background: rgba(204, 61, 62, 0.16);
+    border-color: rgba(236, 58, 60, 0.38);
+    color: #f0d8d8;
+  }
+  .sim-step-chip.current {
+    border-color: #5ca8ff;
+    box-shadow: 0 0 8px rgba(92, 168, 255, 0.45);
+  }
+  .sim-step-chip:hover {
+    border-color: rgba(92, 168, 255, 0.7);
+    color: #fff;
+  }
+  .sim-step-chip img {
+    width: 14px;
+    height: 14px;
+    object-fit: contain;
+  }
+  .sc-num {
+    opacity: 0.55;
+    font-variant-numeric: tabular-nums;
+  }
+  .sc-lvl {
+    color: #ff9c9d;
+    font-weight: 700;
+  }
+  .sim-hint-line {
+    font-size: 11px;
+    color: rgba(200, 205, 220, 0.48);
   }
 </style>

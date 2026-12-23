@@ -745,6 +745,23 @@
     {/if}
     <button
       type="button"
+      class="pb-hide-btn"
+      class:active={planner.hideExisting}
+      onclick={() => planner.toggleHideExisting()}
+      title={planner.hideExisting ? t('world.plannerBar.hideExistingActiveTitle') : t('world.plannerBar.hideExistingTitle')}
+      aria-pressed={planner.hideExisting}
+    >
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
+        {#if planner.hideExisting}
+          <path d="M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46A11.804 11.804 0 001 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78l3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z" />
+        {:else}
+          <path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z" />
+        {/if}
+      </svg>
+      <span>{planner.hideExisting ? t('world.plannerBar.hideExistingOn') : t('world.plannerBar.hideExistingBtn')}</span>
+    </button>
+    <button
+      type="button"
       class="pb-edit-btn"
       onclick={() => (planner.editorOpen = true)}
       title={t('world.plannerBar.editTitle')}
@@ -1207,6 +1224,36 @@
     font-size: 11px;
     cursor: pointer;
     white-space: nowrap;
+  }
+  .pb-hide-btn {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 3px;
+    border: 1px solid rgba(236, 239, 255, 0.18);
+    background: rgba(255, 255, 255, 0.05);
+    color: rgba(228, 232, 247, 0.85);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+  }
+  .pb-hide-btn:hover {
+    background: rgba(106, 216, 255, 0.14);
+    border-color: rgba(106, 216, 255, 0.45);
+    color: #fff;
+  }
+  .pb-hide-btn.active {
+    background: rgba(240, 152, 55, 0.24);
+    border-color: rgba(255, 193, 94, 0.65);
+    color: #ffd89b;
+  }
+  .pb-hide-btn.active:hover {
+    background: rgba(240, 152, 55, 0.36);
+    color: #fff;
   }
   .pb-edit-btn {
     height: 24px;

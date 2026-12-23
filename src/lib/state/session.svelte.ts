@@ -6,7 +6,7 @@ import { ScreepsApi, ApiError, type RateLimitEvent } from '../api/api';
 import { ScreepsSocket, type SocketState } from '../api/socket';
 import { terrainRepo } from '../game/terrain';
 import { normalizeBadge, type BadgeData, type CustomBadgeShape } from '../game/badgeSvg';
-import { setLocalBadgeOverride, invalidateUserBadge } from '../world/badges';
+import { setLocalBadgeOverride, invalidateUserBadge, clearBadgeCache } from '../world/badges';
 import {
   type ServerConfig,
   type Settings,
@@ -76,6 +76,13 @@ class SessionState {
   reconnectSeq = $state(0);
   /** Incremented whenever the signed-in user updates their badge */
   badgeVersion = $state(0);
+  /**
+   * Authoritative badge hydrated from `GET /api/user/find` (or saved via `updateBadge`)
+   * on official servers. On `screeps.com`, `GET /api/auth/me` can return the legacy base
+   * color-block `users.badge` without applying an active Inventory Badge Decoration skin,
+   * whereas `/api/user/find` and `/api/user/badge-svg` return the real equipped skin.
+   */
+  resolvedOfficialBadge = $state<BadgeData | null>(null);
   /** Incremented whenever the user activates or deactivates a decoration/skin */
   decorationsVersion = $state(0);
   /** Owned official custom badge skins from `GET /api/user/decorations/inventory` */
@@ -394,16 +401,22 @@ class SessionState {
         throw new Error('No credentials');
       }
       const me = await api.me();
+      this.resolvedOfficialBadge = null;
       this.user = me;
       if (creds.initialBadge) {
         try {
           await this.updateBadge(creds.initialBadge);
         } catch (err) {
           console.warn('[session] failed to apply initial badge', err);
-          setLocalBadgeOverride(me?.username, me?.badge);
+          setLocalBadgeOverride(null, null);
         }
       } else {
-        setLocalBadgeOverride(me?.username, me?.badge);
+        // Never override world/room `/api/user/badge-svg` with raw `auth/me` badge on login:
+        // official servers apply active badge decoration skins inside `/api/user/badge-svg` & `/api/user/find`.
+        setLocalBadgeOverride(null, null);
+        if (this.isOfficial && me?.username) {
+          await this.syncOfficialBadge(false);
+        }
       }
       this.activeCreds = { token: creds.token, email: creds.email, password: creds.password };
       this.authExpired = false;
@@ -626,7 +639,7 @@ class SessionState {
       this.fetchTickRate();
       api.time(this.shard ?? undefined).then((r) => r?.time && this.setGameTime(r.time)).catch(() => {});
       api.me().then((me) => {
-        if (this.api === api && me) this.user = me;
+        if (this.api === api && me) this.applyMe(me);
       }).catch(() => {});
       api.messagesUnreadCount().then((r) => {
         if (this.api === api) this.unreadMessages = r.count || 0;
@@ -764,7 +777,8 @@ class SessionState {
     this.timers.push(setInterval(pollMsgs, 120000));
     const pollMe = async () => {
       try {
-        this.user = await api.me();
+        const me = await api.me();
+        if (this.api === api && me) this.applyMe(me);
       } catch {
         /* ignore */
       }
@@ -822,11 +836,58 @@ class SessionState {
     }
   }
 
+  /**
+   * Applies a fresh `GET /api/auth/me` payload to `this.user` while preserving the
+   * official server's active decorated badge (since `auth/me` omits badge decoration skins).
+   */
+  applyMe(me: any) {
+    if (!me) return;
+    if (this.isOfficial && this.resolvedOfficialBadge) {
+      this.user = { ...me, badge: this.resolvedOfficialBadge };
+    } else {
+      this.user = me;
+    }
+  }
+
+  /**
+   * Fetches the authoritative badge (with any equipped official Badge Decoration skin applied)
+   * from `GET /api/user/find?username=...`.
+   */
+  async syncOfficialBadge(bumpVersion = false): Promise<BadgeData | null> {
+    const api = this.api;
+    const uname = this.user?.username;
+    if (!api || !this.isOfficial || !uname) return null;
+    try {
+      const res = await api.userFind({ username: uname });
+      if (this.api !== api) return null;
+      const foundBadge = res?.user?.badge;
+      if (foundBadge && typeof foundBadge === 'object') {
+        const clean = normalizeBadge(foundBadge);
+        this.resolvedOfficialBadge = clean;
+        if (this.user) {
+          this.user = { ...this.user, badge: clean };
+        }
+        setLocalBadgeOverride(null, null);
+        if (bumpVersion) {
+          invalidateUserBadge(uname);
+          this.badgeVersion++;
+        }
+        return clean;
+      }
+    } catch {
+      /* ignore transient errors; UI will fall back to /api/user/badge-svg */
+    }
+    return this.resolvedOfficialBadge;
+  }
+
   /** Saves a new badge via `POST /api/user/badge` and refreshes local caches immediately. */
   async updateBadge(badge: BadgeData): Promise<BadgeData> {
     if (!this.api) throw new Error('Not connected');
     const clean = normalizeBadge(badge);
     await this.api.setBadge(clean);
+    if (this.isOfficial) {
+      this.resolvedOfficialBadge = clean;
+    }
     if (this.user) {
       this.user = { ...this.user, badge: clean };
     }
@@ -878,6 +939,7 @@ class SessionState {
     this.decorationsVersion++;
     if (this.isOfficial) {
       void this.loadBadgeDecorations();
+      void this.syncOfficialBadge(true);
     }
   }
 
@@ -890,7 +952,9 @@ class SessionState {
     this.rateLimitHeaderEndpoints.clear();
     this.lastRateLimitConsoleAt = {};
     this.authTokenUsed = '';
+    this.resolvedOfficialBadge = null;
     setLocalBadgeOverride(null, null);
+    clearBadgeCache();
     this.activeCreds = null;
     this.reauthPromise = null;
     this.livenessCheckInFlight = false;

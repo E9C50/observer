@@ -305,7 +305,7 @@ function loadStrategies(): PlannerStrategy[] {
   return defaultStrategies();
 }
 
-function loadUiPrefs(): { activeId?: string; opacity?: number; rclFilter?: number } {
+function loadUiPrefs(): { activeId?: string; opacity?: number; rclFilter?: number; hideExisting?: boolean } {
   try {
     const raw = localStorage.getItem(UI_KEY);
     if (raw) return JSON.parse(raw) || {};
@@ -322,6 +322,8 @@ class PlannerState {
   editorOpen = $state<boolean>(false);
   opacity = $state<number>(0.62);
   rclFilter = $state<number>(8);
+  /** Hide existing structures and units in the currently previewed center room. */
+  hideExisting = $state<boolean>(false);
   running = $state<boolean>(false);
   lastResult = $state<PlannerRunResult | null>(null);
   /** Bumped on any strategy code/selection/filter change to trigger live re-evaluation. */
@@ -339,6 +341,9 @@ class PlannerState {
     }
     if (typeof prefs.rclFilter === 'number' && prefs.rclFilter >= 1 && prefs.rclFilter <= 8) {
       this.rclFilter = Math.round(prefs.rclFilter);
+    }
+    if (typeof prefs.hideExisting === 'boolean') {
+      this.hideExisting = prefs.hideExisting;
     }
   }
 
@@ -362,6 +367,7 @@ class PlannerState {
           activeId: this.activeId,
           opacity: this.opacity,
           rclFilter: this.rclFilter,
+          hideExisting: this.hideExisting,
         }),
       );
     } catch {
@@ -393,6 +399,15 @@ class PlannerState {
   setRclFilter(rcl: number) {
     this.rclFilter = Math.max(1, Math.min(8, Math.round(rcl)));
     this.persistUi();
+  }
+
+  setHideExisting(on: boolean) {
+    this.hideExisting = Boolean(on);
+    this.persistUi();
+  }
+
+  toggleHideExisting() {
+    this.setHideExisting(!this.hideExisting);
   }
 
   createStrategy(name?: string, code?: string): PlannerStrategy {

@@ -9,18 +9,18 @@ export { resourceSortRank };
 
 /** Proxied URL (or instant local SVG data URL for current user) for a player's badge SVG. */
 export function badgeUrl(username: string | undefined | null, border = true): string {
-  void session.badgeVersion;
+  const v = session.badgeVersion;
   if (!username || !session.server?.url) return '';
-  if (
-    session.user?.username &&
-    session.user?.badge &&
-    username.trim().toLowerCase() === String(session.user.username).trim().toLowerCase()
-  ) {
+  const isSelf =
+    Boolean(session.user?.username) &&
+    username.trim().toLowerCase() === String(session.user.username).trim().toLowerCase();
+  if (isSelf && session.user?.badge && (!session.isOfficial || session.resolvedOfficialBadge)) {
     return badgeToDataUrl(normalizeBadge(session.user.badge), border);
   }
   const base = session.server.url.endsWith('/') ? session.server.url : session.server.url + '/';
   const b = border ? '&border=1' : '';
-  return proxify(`${base}api/user/badge-svg?username=${encodeURIComponent(username)}${b}`);
+  const bust = isSelf && v > 0 ? `&_v=${v}` : '';
+  return proxify(`${base}api/user/badge-svg?username=${encodeURIComponent(username)}${b}${bust}`);
 }
 
 /** Navigate from any full-screen page directly to a room in the unified world view. */

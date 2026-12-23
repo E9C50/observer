@@ -92,16 +92,16 @@ export function objectSortPriority(type: string): number {
 }
 
 export function badgeUrl(username: string | null | undefined): string {
-  void session.badgeVersion;
+  const v = session.badgeVersion;
   if (!username || !session.server?.url) return '';
-  if (
-    session.user?.username &&
-    session.user?.badge &&
-    username.trim().toLowerCase() === String(session.user.username).trim().toLowerCase()
-  ) {
+  const isSelf =
+    Boolean(session.user?.username) &&
+    username.trim().toLowerCase() === String(session.user.username).trim().toLowerCase();
+  if (isSelf && session.user?.badge && (!session.isOfficial || session.resolvedOfficialBadge)) {
     return badgeToDataUrl(normalizeBadge(session.user.badge), true);
   }
-  return proxify(`${session.server.url}api/user/badge-svg?username=${encodeURIComponent(username)}`);
+  const bust = isSelf && v > 0 ? `&_v=${v}` : '';
+  return proxify(`${session.server.url}api/user/badge-svg?username=${encodeURIComponent(username)}${bust}`);
 }
 
 export function resolveUsername(state: RoomState | null | undefined, userId: string | null | undefined): string {

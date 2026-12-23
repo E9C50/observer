@@ -6,10 +6,13 @@
   import { t, LOCALE_OPTIONS, i18n, setLocale } from '../lib/i18n/index.svelte';
 
   let badgeUrl = $derived.by(() => {
-    void session.badgeVersion;
-    if (session.user?.badge) return badgeToDataUrl(normalizeBadge(session.user.badge), true);
+    const v = session.badgeVersion;
+    if (session.user?.badge && (!session.isOfficial || session.resolvedOfficialBadge)) {
+      return badgeToDataUrl(normalizeBadge(session.user.badge), true);
+    }
     if (session.server && session.user?.username) {
-      return proxify(`${session.server.url}api/user/badge-svg?username=${encodeURIComponent(session.user.username)}&border=1`);
+      const bust = v > 0 ? `&_v=${v}` : '';
+      return proxify(`${session.server.url}api/user/badge-svg?username=${encodeURIComponent(session.user.username)}&border=1${bust}`);
     }
     return '';
   });

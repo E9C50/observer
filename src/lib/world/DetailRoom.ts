@@ -17,6 +17,17 @@ import { RoomVisualLayer, type VisualViewport } from './RoomVisuals';
 
 export type DetailStatus = 'loading' | 'live' | 'throttled' | 'error' | 'empty';
 
+/** Permanent natural room features kept visible while "Hide existing structures & units" is active in Layout Preview. */
+const PLANNER_NATURAL_OBJECT_TYPES = new Set([
+  'source',
+  'mineral',
+  'deposit',
+  'controller',
+  'portal',
+  'terminalNode',
+  'keeperLair',
+]);
+
 export class DetailRoom {
   state: RoomState;
   world: any = null;
@@ -38,6 +49,8 @@ export class DetailRoom {
   private decorations: any[] = [];
   private seenUsers = new Set<string>();
   private historyOverride = false;
+  /** When true (during Room Auto-Layout Preview), hides all existing structures and units, keeping only terrain & natural features. */
+  private hideExistingObjects = false;
   /** true once initial spawn queue finishes and room has been revealed for fade-in */
   hasRevealed = false;
   /** timestamp when start() began, used for progressive center-out expansion fallback */
@@ -258,7 +271,7 @@ export class DetailRoom {
     try {
       this.world.applyState(
         {
-          objects: histState.rendererObjects(),
+          objects: this.filterObjectsForRender(histState.rendererObjects()),
           users: histState.users,
           gameTime: histState.gameTime,
         },
@@ -332,7 +345,7 @@ export class DetailRoom {
     const base = this.measuredInterval || session.wsUpdateInterval || session.tickRate || 1;
     const tickDuration = Math.min(Math.max(base, 0.08), 3);
     const effectiveTick = immediate ? Math.min(Math.max(session.wsUpdateInterval || base, 0.08), 1) : tickDuration;
-    const objects = this.state.rendererObjects();
+    const objects = this.filterObjectsForRender(this.state.rendererObjects());
     try {
       this.world.applyState(
         {
@@ -346,6 +359,33 @@ export class DetailRoom {
       );
     } catch (e) {
       console.error('[detail] applyState failed', this.name, e);
+    }
+  }
+
+  private filterObjectsForRender(objects: any[]): any[] {
+    if (!this.hideExistingObjects) return objects;
+    return objects.filter((o) => o && PLANNER_NATURAL_OBJECT_TYPES.has(o.type));
+  }
+
+  setHideExistingObjects(hide: boolean) {
+    if (this.hideExistingObjects === hide) return;
+    this.hideExistingObjects = hide;
+    if (this.world && !this.destroyed && !this.historyOverride) {
+      this.scheduleApply(true);
+    }
+  }
+
+  /** Refreshes player badge textures on already-spawned room objects (spawns, creeps, controllers). */
+  refreshBadges(badgeUrl: string) {
+    if (!this.world || this.destroyed) return;
+    this.world.options.BADGE_URL = badgeUrl;
+    if (!this.historyOverride && this.state.initialized) {
+      try {
+        this.world.applyState({ objects: [], users: {}, gameTime: this.state.gameTime }, 0, true);
+      } catch {
+        /* ignore */
+      }
+      this.scheduleApply(true);
     }
   }
 

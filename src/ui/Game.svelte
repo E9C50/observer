@@ -104,6 +104,13 @@
     }
   });
 
+  // Hide or restore existing structures & units in the currently previewed center room
+  $effect(() => {
+    const world = ui.world;
+    const hideRoom = planner.previewEnabled && planner.hideExisting && ui.cameraRoom ? ui.cameraRoom : null;
+    world?.setLayoutHideRoom(hideRoom);
+  });
+
   // Clear cached room objects when switching server/shard
   $effect(() => {
     void session.connectionSeq;
