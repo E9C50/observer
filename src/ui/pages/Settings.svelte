@@ -316,7 +316,7 @@
                   aria-pressed={i18n.locale === opt.value}
                   onclick={() => setLocale(opt.value)}
                 >
-                  {opt.label}
+                  <span class="lang-txt" class:cjk={opt.value !== 'en'}>{opt.label}</span>
                 </button>
               {/each}
             </div>
@@ -966,15 +966,27 @@
     overflow: hidden;
   }
   .lang-btn {
-    padding: 6px 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 30px;
+    padding: 0 14px;
     border: none;
     border-right: 1px solid #3c3c3c;
     background: #2b2b2b;
     color: #bbb;
     font-size: 12.5px;
     font-weight: 500;
+    line-height: 1;
     cursor: pointer;
     transition: background 0.14s, color 0.14s;
+  }
+  .lang-txt {
+    display: inline-block;
+    line-height: 1;
+  }
+  .lang-txt.cjk {
+    transform: translateY(-1px);
   }
   .lang-btn:last-child {
     border-right: none;
@@ -1265,18 +1277,66 @@
     opacity: 0.3;
     cursor: not-allowed;
   }
+  :global(html.is-mobile) .page-scroll {
+    padding-bottom: calc(var(--sab) + 20px);
+  }
+  :global(html.is-mobile) .account-body {
+    margin: 8px auto 0;
+    padding: 0 8px;
+    gap: 10px;
+  }
+  :global(html.is-mobile) .account-block {
+    padding: 10px 12px 4px;
+    border-radius: 8px;
+  }
+  :global(html.is-mobile) .account-block h2 {
+    font-size: 15px;
+    margin-bottom: 4px;
+  }
+  :global(html.is-mobile) .account-option {
+    padding: 9px 0;
+    gap: 8px;
+    font-size: 12.5px;
+    flex-wrap: wrap;
+  }
+  :global(html.is-mobile) .srv-info {
+    flex: 1 1 100%;
+  }
+  :global(html.is-mobile) .srv-url {
+    word-break: break-all;
+  }
+  :global(html.is-mobile) .inline-btns {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
   :global(html.is-mobile) .cbtn-row {
     flex-wrap: wrap;
+    gap: 5px;
+  }
+  :global(html.is-mobile) .cbtn-label {
+    flex: 1 1 90px;
+    width: auto;
+  }
+  :global(html.is-mobile) .cbtn-cmd {
+    flex: 1 1 100%;
+    min-width: 0;
   }
   :global(html.is-mobile) .lang-row {
     flex-wrap: wrap;
   }
+  :global(html.is-mobile) .lang-btn {
+    min-height: 28px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
   :global(html.is-mobile) .opt-top {
     flex-direction: column;
     align-items: flex-start;
+    gap: 6px;
   }
   :global(html.is-mobile) .opt-val {
     width: 100%;
     justify-content: flex-start;
+    gap: 8px;
   }
 </style>

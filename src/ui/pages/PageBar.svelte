@@ -140,20 +140,25 @@
     flex-shrink: 0;
   }
   :global(html.is-mobile) .jumbotron-shell {
-    margin: 10px auto 0 auto;
-    padding: 0 12px;
+    margin: 8px auto 0 auto;
+    padding: 0 8px;
   }
   :global(html.is-mobile) .header-jumbotron {
-    padding: 14px 16px;
-    gap: 10px;
+    padding: 10px 12px;
+    gap: 8px;
+    border-radius: 8px;
   }
   :global(html.is-mobile) .fab-back {
     display: none;
   }
   :global(html.is-mobile) h1 {
-    font-size: 20px;
+    font-size: 18px;
   }
   :global(html.is-mobile) .subtitle {
-    font-size: 12px;
+    margin-top: 2px;
+    font-size: 11.5px;
+  }
+  :global(html.is-mobile) .jumbo-actions {
+    gap: 6px;
   }
 </style>

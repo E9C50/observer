@@ -1,7 +1,7 @@
 {
   "name": "screeps-observer",
   "private": true,
-  "version": "0.0.16",
+  "version": "0.0.17",
   "type": "module",
   "description": "Screeps Observer — Cross-platform Screeps desktop client with a unified world/room WebGL view (Tauri + Svelte + PixiJS)",
   "repository": {

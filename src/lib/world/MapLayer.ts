@@ -93,7 +93,7 @@ function ensureFont() {
   BitmapFont.from(
     FONT_NAME,
     { fontFamily: 'Roboto, Arial, sans-serif', fontSize: 40, fill: '#ffffff', fontWeight: '500' },
-    { chars: [['A', 'Z'], ['0', '9'], ' .,:-/()#'], resolution: 1, padding: 2 },
+    { chars: [['A', 'Z'], ['0', '9'], ' .,:-/()#'], resolution: 2, padding: 2 },
   );
 }
 

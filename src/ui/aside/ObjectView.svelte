@@ -42,6 +42,7 @@
     objectSortPriority,
     resolveUsername,
     ticksLeft,
+    type StoreInfo,
   } from './helpers';
 
   const DESTRUCTIBLE_STRUCTURE_TYPES = new Set([
@@ -76,15 +77,15 @@
     'observer',
     'extractor',
   ]);
-  const DIR_ARROWS: Record<number, string> = {
-    1: '⬆',
-    2: '↗',
-    3: '➡',
-    4: '↘',
-    5: '⬇',
-    6: '↙',
-    7: '⬅',
-    8: '↖',
+  const DIR_ANGLES: Record<number, number> = {
+    1: 0,
+    2: 45,
+    3: 90,
+    4: 135,
+    5: 180,
+    6: -135,
+    7: -90,
+    8: -45,
   };
 
   const OBJ_TYPE_KEYS: Record<string, AsideKey> = {
@@ -196,6 +197,12 @@
 
   function isDebrisType(type: string): boolean {
     return type === 'tombstone' || type === 'ruin';
+  }
+
+  function hasStorePanel(store: StoreInfo, showEmpty = false): boolean {
+    if (!store.hasData && !showEmpty) return false;
+    const hasPerResourceCap = store.entries.some((e) => e.capacity !== undefined && e.capacity > 0);
+    return !(hasPerResourceCap && store.entries.length <= 2);
   }
 
   function itemBadge(obj: RoomObject): string {
@@ -409,7 +416,7 @@
     defaultOpen={startOpen}
     persist={false}
   >
-    <div class="object-properties">
+    <div class="object-properties" class:mobile={ui.isMobile}>
       <!-- Official .object-properties-id full-bleed strip -->
       <div class="object-properties-id">
         <span class="id-text selectable" title={obj._id}>{t('aside.id')}: {obj._id}</span>
@@ -431,115 +438,138 @@
       {#if obj.type === 'creep' || obj.type === 'powerCreep'}
         {@const ttl = obj.ticksToLive !== undefined ? obj.ticksToLive : ticksLeft(obj.ageTime, gameTime)}
         {@const saying = creepSay(obj)}
-        {#if obj.user}
-          <OwnerRow username={resolveUsername(state, obj.user)} userId={obj.user} />
-        {/if}
-        {#if obj.name}
-          <div class="prop-line"><span class="label">{t('aside.name')}:</span><span class="selectable">{obj.name}</span></div>
-        {/if}
-        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
-        {#if obj.type === 'powerCreep'}
-          {#if obj.className}
-            <div class="prop-line"><span class="label">{t('aside.class')}:</span>{classNameLabel(obj.className)}</div>
-          {/if}
-          {#if typeof obj.level === 'number'}
-            <div class="prop-line"><span class="label">{t('aside.level')}:</span>{obj.level}</div>
-          {/if}
-        {/if}
-        {#if obj.spawning}
-          <div class="prop-line"><span class="label">{t('aside.status')}:</span><span class="amber">{t('aside.spawning')}</span></div>
-        {/if}
-        {#if typeof obj.hits === 'number'}
-          {@const hasMax = typeof obj.hitsMax === 'number'}
-          <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
-            <span class="label">{t('aside.hits')}:</span>
-            <span class:damaged={hasMax && obj.hitsMax > 0 && obj.hits < obj.hitsMax * 0.3}>
-              {fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
-            </span>
-          </div>
-        {/if}
-        {#if obj.type === 'creep'}
-          <div class="prop-line">
-            <span class="label">{t('aside.fatigue')}:</span>
-            <span class:warn={(obj.fatigue ?? 0) > 0}>{fmtNum(obj.fatigue ?? 0)}</span>
-          </div>
-        {/if}
-        {#if ttl !== null}
-          <div class="prop-line">
-            <span class="label">{t('aside.timeToLive')}:</span>
-            <span class:damaged={ttl < 50}>{fmtNum(ttl)}</span>
-          </div>
-        {/if}
-        {#if saying}
-          <div class="say-box selectable">&ldquo;{saying}&rdquo;</div>
-        {/if}
-        <StoreView {store} title={t('aside.carry')} showEmpty={!!obj.storeCapacity} />
-        {#if obj.type === 'creep'}
-          <CreepBody body={obj.body} title={t('aside.body')} />
-        {/if}
-        {#if obj.type === 'powerCreep' && obj.powers && typeof obj.powers === 'object'}
-          {@const powerEntries = Object.entries(obj.powers as Record<string, any>)
-            .filter(([, pval]) => (Number(pval?.level) || 0) > 0)
-            .sort((a, b) => (Number(b[1]?.level) || 0) - (Number(a[1]?.level) || 0) || Number(a[0]) - Number(b[0]))}
-          {#if powerEntries.length > 0}
-            <div class="body pc-powers-block">
-              <div class="body-header">
-                <span class="label">{t('aside.powers')}</span>
-                <span class="pull-right">{powerEntries.length}</span>
+        {@const powerEntries =
+          obj.type === 'powerCreep' && obj.powers && typeof obj.powers === 'object'
+            ? Object.entries(obj.powers as Record<string, any>)
+                .filter(([, pval]) => (Number(pval?.level) || 0) > 0)
+                .sort((a, b) => (Number(b[1]?.level) || 0) - (Number(a[1]?.level) || 0) || Number(a[0]) - Number(b[0]))
+            : []}
+        {@const hasRightCol = obj.type === 'creep' || powerEntries.length > 0}
+        <div class={hasRightCol ? (obj.type === 'creep' ? 'mob-split creep-split' : 'mob-split') : 'mob-kv-grid'}>
+          <div class={hasRightCol ? 'mob-main' : 'mob-contents'}>
+            {#if obj.user}
+              <OwnerRow username={resolveUsername(state, obj.user)} userId={obj.user} />
+            {/if}
+            {#if obj.name}
+              <div class="prop-line"><span class="label">{t('aside.name')}:</span><span class="selectable">{obj.name}</span></div>
+            {/if}
+            <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
+            {#if obj.type === 'powerCreep'}
+              {#if obj.className}
+                <div class="prop-line"><span class="label">{t('aside.class')}:</span>{classNameLabel(obj.className)}</div>
+              {/if}
+              {#if typeof obj.level === 'number'}
+                <div class="prop-line"><span class="label">{t('aside.level')}:</span>{obj.level}</div>
+              {/if}
+            {/if}
+            {#if obj.spawning}
+              <div class="prop-line"><span class="label">{t('aside.status')}:</span><span class="amber">{t('aside.spawning')}</span></div>
+            {/if}
+            {#if typeof obj.hits === 'number'}
+              {@const hasMax = typeof obj.hitsMax === 'number'}
+              <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
+                <span class="label">{t('aside.hits')}:</span>
+                <span class:damaged={hasMax && obj.hitsMax > 0 && obj.hits < obj.hitsMax * 0.3}>
+                  {fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
+                </span>
               </div>
-              <div class="pc-powers-list">
-                {#each powerEntries as [pid, pval] (pid)}
-                  {@const meta = POWER_MAP.get(Number(pid))}
-                  {@const lvl = Math.max(1, Math.min(5, Number(pval?.level) || 1))}
-                  {@const cd = ticksLeft(pval?.cooldownTime, gameTime)}
-                  {@const effText = meta ? `${fmtPowerEffect(meta, lvl - 1)} ${meta.effectLabel}` : ''}
-                  <div
-                    class="pc-power-item"
-                    class:cooling={!!(cd && cd > 0)}
-                    title={meta
-                      ? t('aside.powerTooltip', {
-                          name: meta.name,
-                          level: lvl,
-                          desc: meta.desc,
-                          effect: effText,
-                          specs: powerSpecsLine(meta),
-                        })
-                      : t('aside.powerUnknownTooltip', { id: pid, level: lvl })}
-                  >
-                    <div class="pc-power-icon">
-                      {#if meta?.icon}
-                        <img src={meta.icon} alt="" />
-                      {:else}
-                        <svg viewBox="0 0 32 32" aria-hidden="true">
-                          <circle cx="16" cy="16" r="11.5" fill="none" stroke="#cc3d3e" stroke-width="1.4" stroke-dasharray="56 16" />
-                          <path d="M16 9l2.2 2.2 3-.6.6 3L24 16l-2.2 2.2-.6 3-3-.6L16 23l-2.2-2.2-3 .6-.6-3L8 16l2.2-2.2.6-3 3 .6z" fill="#cc3d3e" />
-                          <circle cx="16" cy="16" r="3.2" fill="#f4e383" />
-                        </svg>
-                      {/if}
-                    </div>
-                    <div class="pc-power-mid">
-                      <div class="pc-power-name">{meta?.name ?? `#${pid}`}</div>
-                      <div class="pc-power-pips">
-                        {#each [1, 2, 3, 4, 5] as n}
-                          <span class="pc-pip" class:on={n <= lvl}></span>
-                        {/each}
-                        <span class="pc-power-lv">Lv {lvl}</span>
-                      </div>
-                    </div>
-                    <div class="pc-power-cd">
-                      {#if cd && cd > 0}
-                        <span class="cd-val">{fmtNum(cd)}</span>
-                      {:else}
-                        <span class="cd-ready">{t('aside.ready')}</span>
-                      {/if}
-                    </div>
+            {/if}
+            {#if obj.type === 'creep'}
+              <div class="prop-line">
+                <span class="label">{t('aside.fatigue')}:</span>
+                <span class:warn={(obj.fatigue ?? 0) > 0}>{fmtNum(obj.fatigue ?? 0)}</span>
+              </div>
+            {/if}
+            {#if ttl !== null}
+              <div class="prop-line">
+                <span class="label">{t('aside.timeToLive')}:</span>
+                <span class:damaged={ttl < 50}>{fmtNum(ttl)}</span>
+              </div>
+            {/if}
+            {#if saying}
+              <div class="say-box mob-span-2 selectable">&ldquo;{saying}&rdquo;</div>
+            {/if}
+            {#if !ui.isMobile}
+              <StoreView {store} title={t('aside.carry')} showEmpty={!!obj.storeCapacity} />
+            {/if}
+          </div>
+
+          {#if hasRightCol}
+            <div class="mob-side">
+              {#if obj.type === 'creep'}
+                <CreepBody body={obj.body} showSummary={ui.isMobile} title={t('aside.body')} />
+              {/if}
+              {#if obj.type === 'powerCreep' && powerEntries.length > 0}
+                <div class="body pc-powers-block">
+                  <div class="body-header">
+                    <span class="label">{t('aside.powers')}</span>
+                    <span class="pull-right">{powerEntries.length}</span>
                   </div>
-                {/each}
-              </div>
+                  <div class="pc-powers-list">
+                    {#each powerEntries as [pid, pval] (pid)}
+                      {@const meta = POWER_MAP.get(Number(pid))}
+                      {@const lvl = Math.max(1, Math.min(5, Number(pval?.level) || 1))}
+                      {@const cd = ticksLeft(pval?.cooldownTime, gameTime)}
+                      {@const effText = meta ? `${fmtPowerEffect(meta, lvl - 1)} ${meta.effectLabel}` : ''}
+                      <div
+                        class="pc-power-item"
+                        class:cooling={!!(cd && cd > 0)}
+                        title={meta
+                          ? t('aside.powerTooltip', {
+                              name: meta.name,
+                              level: lvl,
+                              desc: meta.desc,
+                              effect: effText,
+                              specs: powerSpecsLine(meta),
+                            })
+                          : t('aside.powerUnknownTooltip', { id: pid, level: lvl })}
+                      >
+                        <div class="pc-power-icon">
+                          {#if meta?.icon}
+                            <img src={meta.icon} alt="" />
+                          {:else}
+                            <svg viewBox="0 0 32 32" aria-hidden="true">
+                              <circle cx="16" cy="16" r="11.5" fill="none" stroke="#cc3d3e" stroke-width="1.4" stroke-dasharray="56 16" />
+                              <path d="M16 9l2.2 2.2 3-.6.6 3L24 16l-2.2 2.2-.6 3-3-.6L16 23l-2.2-2.2-3 .6-.6-3L8 16l2.2-2.2.6-3 3 .6z" fill="#cc3d3e" />
+                              <circle cx="16" cy="16" r="3.2" fill="#f4e383" />
+                            </svg>
+                          {/if}
+                        </div>
+                        <div class="pc-power-mid">
+                          <div class="pc-power-name">{meta?.name ?? `#${pid}`}</div>
+                          <div class="pc-power-pips">
+                            {#each [1, 2, 3, 4, 5] as n}
+                              <span class="pc-pip" class:on={n <= lvl}></span>
+                            {/each}
+                            <span class="pc-power-lv">Lv {lvl}</span>
+                          </div>
+                        </div>
+                        <div class="pc-power-cd">
+                          {#if cd && cd > 0}
+                            <span class="cd-val">{fmtNum(cd)}</span>
+                          {:else}
+                            <span class="cd-ready">{t('aside.ready')}</span>
+                          {/if}
+                        </div>
+                      </div>
+                    {/each}
+                  </div>
+                </div>
+              {/if}
             </div>
           {/if}
+        </div>
+        {#if ui.isMobile && (store.hasData || obj.storeCapacity)}
+          <div class="mob-section-div">
+            <StoreView
+              {store}
+              title={t('aside.carry')}
+              showEmpty={!!obj.storeCapacity}
+              columns={store.entries.length > 1 ? 2 : 1}
+            />
+          </div>
         {/if}
-        {#if isOwn && !obj.spawning}
+        {#if isOwn && !obj.spawning && !ui.isMobile}
           <CreepMovePad
             id={obj._id}
             name={obj.name}
@@ -579,46 +609,62 @@
 
       <!-- SPAWN -->
       {:else if obj.type === 'spawn'}
-        {#if obj.user}
-          <OwnerRow username={resolveUsername(state, obj.user)} userId={obj.user} />
-        {/if}
-        {#if obj.name}
-          <div class="prop-line"><span class="label">{t('aside.name')}:</span><span class="selectable">{obj.name}</span></div>
-        {/if}
-        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
-        {#if obj.off}
-          <div class="prop-line warn">{t('aside.disabledRclTooLow')}</div>
-        {/if}
-        <StoreView {store} title={t('aside.energy')} />
-        {#if typeof obj.hits === 'number'}
-          {@const hasMax = typeof obj.hitsMax === 'number'}
-          <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
-            <span class="label">{t('aside.structureHits')}:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
-          </div>
-        {/if}
-        {#if obj.spawning}
-          {@const sp = obj.spawning}
-          {@const rem = sp.remainingTime !== undefined ? sp.remainingTime : ticksLeft(sp.spawnTime, gameTime)}
-          {@const need = sp.needTime ?? 0}
-          <div class="body">
-            <div class="body-header"><span class="label">{t('aside.spawning')}</span></div>
-            {#if rem !== null}
-              <div class="prop-line">
-                <span class="label">{t('aside.timeRemaining')}:</span>
-                {fmtNum(rem)}{#if need > 0} / {fmtNum(need)}{/if}
+        <div class={obj.spawning ? 'mob-split' : 'mob-kv-grid'}>
+          <div class={obj.spawning ? 'mob-main' : 'mob-contents'}>
+            {#if obj.user}
+              <OwnerRow username={resolveUsername(state, obj.user)} userId={obj.user} />
+            {/if}
+            {#if obj.name}
+              <div class="prop-line"><span class="label">{t('aside.name')}:</span><span class="selectable">{obj.name}</span></div>
+            {/if}
+            <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
+            {#if obj.off}
+              <div class="prop-line warn mob-span-2">{t('aside.disabledRclTooLow')}</div>
+            {/if}
+            <StoreView {store} title={t('aside.energy')} />
+            {#if typeof obj.hits === 'number'}
+              {@const hasMax = typeof obj.hitsMax === 'number'}
+              <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
+                <span class="label">{t('aside.structureHits')}:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
               </div>
             {/if}
-            {#if Array.isArray(sp.directions) && sp.directions.length > 0}
-              <div class="prop-line">
-                <span class="label">{t('aside.directions')}:</span>
-                {sp.directions.map((d: number) => DIR_ARROWS[d] || d).join(' ')}
-              </div>
-            {/if}
-            {#if sp.name}
-              <div class="prop-line"><span class="label">{t('aside.name')}:</span><span class="selectable">{sp.name}</span></div>
-            {/if}
           </div>
-        {/if}
+          {#if obj.spawning}
+            {@const sp = obj.spawning}
+            {@const rem = sp.remainingTime !== undefined ? sp.remainingTime : ticksLeft(sp.spawnTime, gameTime)}
+            {@const need = sp.needTime ?? 0}
+            <div class="mob-side">
+              <div class="body">
+                <div class="body-header"><span class="label">{t('aside.spawning')}</span></div>
+                {#if rem !== null}
+                  <div class="prop-line">
+                    <span class="label">{t('aside.timeRemaining')}:</span>
+                    {fmtNum(rem)}{#if need > 0} / {fmtNum(need)}{/if}
+                  </div>
+                {/if}
+                {#if Array.isArray(sp.directions) && sp.directions.length > 0}
+                  <div class="prop-line">
+                    <span class="label">{t('aside.directions')}:</span>
+                    <span class="dir-arrow-list">
+                      {#each sp.directions as d}
+                        {#if DIR_ANGLES[d] !== undefined}
+                          <svg class="dir-ico" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" style="transform:rotate({DIR_ANGLES[d]}deg)">
+                            <path d="M12 19V5m0 0l-5.5 5.5M12 5l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+                          </svg>
+                        {:else}
+                          <span>{d}</span>
+                        {/if}
+                      {/each}
+                    </span>
+                  </div>
+                {/if}
+                {#if sp.name}
+                  <div class="prop-line"><span class="label">{t('aside.name')}:</span><span class="selectable">{sp.name}</span></div>
+                {/if}
+              </div>
+            </div>
+          {/if}
+        </div>
         {#if isOwn && obj.name}
           <div class="actions">
             <button type="button" class="aside-btn primary" onclick={() => watchMemory('spawns.', obj.name)}>
@@ -639,49 +685,51 @@
         {@const resTicks = res?.user ? (res.ticksToEnd !== undefined ? res.ticksToEnd : ticksLeft(res.endTime, gameTime)) : null}
         {@const canSafeMode = isOwn && (obj.safeModeAvailable ?? 0) > 0 && !safeTicks && !(safeCd && safeCd > 0) && !(upgBlocked && upgBlocked > 0)}
 
-        {#if obj.user}
-          <OwnerRow username={resolveUsername(state, obj.user)} userId={obj.user} />
-        {:else}
-          <div class="prop-line"><span class="label">{t('aside.owner')}:</span>{t('aside.none')}</div>
-        {/if}
-        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
-        <div class="prop-line"><span class="label">{t('aside.level')}:</span>{level}</div>
-        {#if progressTotal}
-          <div class="prop-line">
-            <span class="label">{t('aside.progress')}:</span>
-            {fmtNum(obj.progress ?? 0)} / {fmtNum(progressTotal)}
-          </div>
-        {/if}
-        {#if res?.user}
-          <OwnerRow
-            label={t('aside.reserved')}
-            username={resolveUsername(state, res.user)}
-            userId={res.user}
-            suffix={resTicks !== null ? `(${fmtNum(resTicks)})` : ''}
-          />
-        {/if}
-        {#if downgradeTicks !== null}
-          <div class="prop-line" class:damaged={downgradeTicks < 1000}>
-            <span class="label">{t('aside.downgradeIn')}:</span>{fmtNum(downgradeTicks)}
-          </div>
-        {/if}
-        {#if upgBlocked && upgBlocked > 0}
-          <div class="prop-line damaged"><span class="label">{t('aside.upgradeBlocked')}:</span>{fmtNum(upgBlocked)}</div>
-        {/if}
-        <div class="prop-line"><span class="label">{t('aside.safeModesAvailable')}:</span>{obj.safeModeAvailable ?? 0}</div>
-        {#if safeCd && safeCd > 0}
-          <div class="prop-line"><span class="label">{t('aside.safeModeCooldown')}:</span>{fmtNum(safeCd)}</div>
-        {/if}
-        {#if safeTicks !== null}
-          <div class="prop-line safe"><span class="label">{t('aside.safeMode')}:</span>{fmtNum(safeTicks)}</div>
-        {/if}
-        <div class="prop-line">
-          <span class="label">{t('aside.powerEnabled')}:</span>
-          {#if obj.isPowerEnabled}
-            <span class="damaged">{t('aside.yes')}</span>
+        <div class="mob-kv-grid">
+          {#if obj.user}
+            <OwnerRow username={resolveUsername(state, obj.user)} userId={obj.user} />
           {:else}
-            <span>{t('aside.no')}</span>
+            <div class="prop-line"><span class="label">{t('aside.owner')}:</span>{t('aside.none')}</div>
           {/if}
+          <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
+          <div class="prop-line"><span class="label">{t('aside.level')}:</span>{level}</div>
+          {#if progressTotal}
+            <div class="prop-line">
+              <span class="label">{t('aside.progress')}:</span>
+              {fmtNum(obj.progress ?? 0)} / {fmtNum(progressTotal)}
+            </div>
+          {/if}
+          {#if res?.user}
+            <OwnerRow
+              label={t('aside.reserved')}
+              username={resolveUsername(state, res.user)}
+              userId={res.user}
+              suffix={resTicks !== null ? `(${fmtNum(resTicks)})` : ''}
+            />
+          {/if}
+          {#if downgradeTicks !== null}
+            <div class="prop-line" class:damaged={downgradeTicks < 1000}>
+              <span class="label">{t('aside.downgradeIn')}:</span>{fmtNum(downgradeTicks)}
+            </div>
+          {/if}
+          {#if upgBlocked && upgBlocked > 0}
+            <div class="prop-line damaged"><span class="label">{t('aside.upgradeBlocked')}:</span>{fmtNum(upgBlocked)}</div>
+          {/if}
+          <div class="prop-line"><span class="label">{t('aside.safeModesAvailable')}:</span>{obj.safeModeAvailable ?? 0}</div>
+          {#if safeCd && safeCd > 0}
+            <div class="prop-line"><span class="label">{t('aside.safeModeCooldown')}:</span>{fmtNum(safeCd)}</div>
+          {/if}
+          {#if safeTicks !== null}
+            <div class="prop-line safe"><span class="label">{t('aside.safeMode')}:</span>{fmtNum(safeTicks)}</div>
+          {/if}
+          <div class="prop-line">
+            <span class="label">{t('aside.powerEnabled')}:</span>
+            {#if obj.isPowerEnabled}
+              <span class="damaged">{t('aside.yes')}</span>
+            {:else}
+              <span>{t('aside.no')}</span>
+            {/if}
+          </div>
         </div>
         {#if obj.hardSign || obj.sign}
           <SignBox
@@ -709,34 +757,38 @@
       <!-- SOURCE -->
       {:else if obj.type === 'source'}
         {@const regen = ticksLeft(obj.nextRegenerationTime, gameTime)}
-        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
-        <div class="prop-line">
-          <span class="label">{t('aside.energy')}:</span>{fmtNum(obj.energy ?? 0)} / {fmtNum(obj.energyCapacity ?? 3000)}
+        <div class="mob-kv-grid">
+          <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
+          <div class="prop-line">
+            <span class="label">{t('aside.energy')}:</span>{fmtNum(obj.energy ?? 0)} / {fmtNum(obj.energyCapacity ?? 3000)}
+          </div>
+          {#if regen && regen > 0}
+            <div class="prop-line"><span class="label">{t('aside.regenerationIn')}:</span>{fmtNum(regen)}</div>
+          {/if}
         </div>
-        {#if regen && regen > 0}
-          <div class="prop-line"><span class="label">{t('aside.regenerationIn')}:</span>{fmtNum(regen)}</div>
-        {/if}
 
       <!-- MINERAL -->
       {:else if obj.type === 'mineral'}
         {@const regen = ticksLeft(obj.nextRegenerationTime, gameTime)}
         {@const densityText = obj.density ? densityLabel(obj.density) : ''}
-        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
-        <div class="prop-line">
-          <span class="label">{t('aside.mineral')}:</span>
-          <ResourceBadge resource={obj.mineralType} />
-          <span>{localizedResourceName(obj.mineralType)}</span>
-        </div>
-        {#if obj.density && densityText}
+        <div class="mob-kv-grid">
+          <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
           <div class="prop-line">
-            <span class="label">{t('aside.density')}:</span>
-            <span style="color:{DENSITY_COLORS[obj.density]}">{densityText}</span>
+            <span class="label">{t('aside.mineral')}:</span>
+            <ResourceBadge resource={obj.mineralType} />
+            <span>{localizedResourceName(obj.mineralType)}</span>
           </div>
-        {/if}
-        <div class="prop-line"><span class="label">{t('aside.amount')}:</span>{fmtNum(obj.mineralAmount ?? 0)}</div>
-        {#if regen && regen > 0}
-          <div class="prop-line"><span class="label">{t('aside.regenerationIn')}:</span>{fmtNum(regen)}</div>
-        {/if}
+          {#if obj.density && densityText}
+            <div class="prop-line">
+              <span class="label">{t('aside.density')}:</span>
+              <span style="color:{DENSITY_COLORS[obj.density]}">{densityText}</span>
+            </div>
+          {/if}
+          <div class="prop-line"><span class="label">{t('aside.amount')}:</span>{fmtNum(obj.mineralAmount ?? 0)}</div>
+          {#if regen && regen > 0}
+            <div class="prop-line"><span class="label">{t('aside.regenerationIn')}:</span>{fmtNum(regen)}</div>
+          {/if}
+        </div>
 
       <!-- DEPOSIT -->
       {:else if obj.type === 'deposit'}
@@ -744,37 +796,41 @@
         {@const decay = ticksLeft(obj.decayTime, gameTime)}
         {@const harvested = Number(obj.harvested ?? 0)}
         {@const lastCd = harvested > 0 ? Math.ceil(0.001 * Math.pow(harvested, 1.2)) : (typeof obj.lastCooldown === 'number' ? obj.lastCooldown : 0)}
-        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
-        <div class="prop-line">
-          <span class="label">{t('aside.deposit')}:</span>
-          <ResourceBadge resource={obj.depositType || ''} />
-          <span>{localizedResourceName(obj.depositType || '')}</span>
+        <div class="mob-kv-grid">
+          <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
+          <div class="prop-line">
+            <span class="label">{t('aside.deposit')}:</span>
+            <ResourceBadge resource={obj.depositType || ''} />
+            <span>{localizedResourceName(obj.depositType || '')}</span>
+          </div>
+          <div class="prop-line"><span class="label">{t('aside.harvested')}:</span>{fmtNum(harvested)}</div>
+          {#if lastCd > 0 || harvested > 0}
+            <div class="prop-line"><span class="label">{t('aside.lastCooldown')}:</span>{fmtNum(lastCd)}</div>
+          {/if}
+          {#if cd > 0}
+            <div class="prop-line"><span class="label">{t('aside.cooldown')}:</span><span class="warn">{fmtNum(cd)}</span></div>
+          {/if}
+          {#if decay !== null}
+            <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
+          {/if}
         </div>
-        <div class="prop-line"><span class="label">{t('aside.harvested')}:</span>{fmtNum(harvested)}</div>
-        {#if lastCd > 0 || harvested > 0}
-          <div class="prop-line"><span class="label">{t('aside.lastCooldown')}:</span>{fmtNum(lastCd)}</div>
-        {/if}
-        {#if cd > 0}
-          <div class="prop-line"><span class="label">{t('aside.cooldown')}:</span><span class="warn">{fmtNum(cd)}</span></div>
-        {/if}
-        {#if decay !== null}
-          <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
-        {/if}
 
       <!-- CONSTRUCTION SITE -->
       {:else if obj.type === 'constructionSite'}
-        {#if obj.user}
-          <OwnerRow username={resolveUsername(state, obj.user)} userId={obj.user} />
-        {/if}
-        <div class="prop-line">
-          <span class="label">{t('aside.structure')}:</span>{localizedStructureName(obj.structureType)}
-        </div>
-        {#if obj.name}
-          <div class="prop-line"><span class="label">{t('aside.name')}:</span><span class="selectable">{obj.name}</span></div>
-        {/if}
-        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
-        <div class="prop-line">
-          <span class="label">{t('aside.progress')}:</span>{fmtNum(obj.progress ?? 0)} / {fmtNum(obj.progressTotal ?? 0)}
+        <div class="mob-kv-grid">
+          {#if obj.user}
+            <OwnerRow username={resolveUsername(state, obj.user)} userId={obj.user} />
+          {/if}
+          <div class="prop-line">
+            <span class="label">{t('aside.structure')}:</span>{localizedStructureName(obj.structureType)}
+          </div>
+          {#if obj.name}
+            <div class="prop-line"><span class="label">{t('aside.name')}:</span><span class="selectable">{obj.name}</span></div>
+          {/if}
+          <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
+          <div class="prop-line">
+            <span class="label">{t('aside.progress')}:</span>{fmtNum(obj.progress ?? 0)} / {fmtNum(obj.progressTotal ?? 0)}
+          </div>
         </div>
         {#if isOwn}
           <div class="actions">
@@ -787,65 +843,68 @@
       <!-- ROAD / WALL / RAMPART -->
       {:else if obj.type === 'road' || obj.type === 'constructedWall' || obj.type === 'rampart'}
         {@const decay = ticksLeft(obj.nextDecayTime ?? obj.decayTime, gameTime)}
-        {#if obj.user}
-          <OwnerRow username={resolveUsername(state, obj.user)} userId={obj.user} />
-        {/if}
-        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
-        {#if typeof obj.hits === 'number'}
-          {@const hasMax = typeof obj.hitsMax === 'number'}
-          <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
-            <span class="label">{t('aside.structureHits')}:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
-          </div>
-        {:else if obj.type === 'constructedWall'}
-          <div class="prop-line"><span class="label">{t('aside.structureHits')}:</span>{t('aside.indestructible')}</div>
-        {/if}
-        {#if decay !== null}
-          <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
-        {/if}
-        {#if obj.type === 'rampart'}
-          {#if isOwn}
-            <label class="notify-check">
-              <input
-                type="checkbox"
-                checked={!!obj.isPublic}
-                onchange={(e) => setRampartPublic(room, obj._id, (e.currentTarget as HTMLInputElement).checked)}
-              />
-              <span>{t('aside.publicRampart')}</span>
-            </label>
-          {:else}
+        <div class="mob-kv-grid">
+          {#if obj.user}
+            <OwnerRow username={resolveUsername(state, obj.user)} userId={obj.user} />
+          {/if}
+          <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
+          {#if typeof obj.hits === 'number'}
+            {@const hasMax = typeof obj.hitsMax === 'number'}
+            <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
+              <span class="label">{t('aside.structureHits')}:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
+            </div>
+          {:else if obj.type === 'constructedWall'}
+            <div class="prop-line"><span class="label">{t('aside.structureHits')}:</span>{t('aside.indestructible')}</div>
+          {/if}
+          {#if decay !== null}
+            <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
+          {/if}
+          {#if obj.type === 'rampart' && !isOwn}
             <div class="prop-line"><span class="label">{t('aside.public')}:</span>{obj.isPublic ? t('aside.yes') : t('aside.no')}</div>
           {/if}
+        </div>
+        {#if obj.type === 'rampart' && isOwn}
+          <label class="notify-check">
+            <input
+              type="checkbox"
+              checked={!!obj.isPublic}
+              onchange={(e) => setRampartPublic(room, obj._id, (e.currentTarget as HTMLInputElement).checked)}
+            />
+            <span>{t('aside.publicRampart')}</span>
+          </label>
         {/if}
 
       <!-- FLAG -->
       {:else if obj.type === 'flag'}
         {@const isMovingThis = ui.mode === 'moveFlag' && ui.movingFlag?.name === obj.name}
-        <div class="prop-line"><span class="label">{t('aside.name')}:</span><span class="selectable">{obj.name}</span></div>
-        <div class="prop-line pos-line">
-          <span><span class="label">{t('aside.position')}:</span>{room} ({obj.x}, {obj.y})</span>
-          <button
-            type="button"
-            class="pos-edit-toggle"
-            title={t('aside.flag.enterCoords')}
-            onclick={() => openEditPos(obj._id, room, obj.x, obj.y)}
-          >
-            {editPosId === obj._id ? '×' : '✎'}
-          </button>
+        <div class="mob-kv-grid">
+          <div class="prop-line"><span class="label">{t('aside.name')}:</span><span class="selectable">{obj.name}</span></div>
+          <div class="prop-line pos-line">
+            <span><span class="label">{t('aside.position')}:</span>{room} ({obj.x}, {obj.y})</span>
+            <button
+              type="button"
+              class="pos-edit-toggle"
+              title={t('aside.flag.enterCoords')}
+              onclick={() => openEditPos(obj._id, room, obj.x, obj.y)}
+            >
+              {editPosId === obj._id ? '×' : '✎'}
+            </button>
+          </div>
+          {#if editPosId === obj._id}
+            <form
+              class="flag-pos-form mob-span-2"
+              onsubmit={(e) => {
+                e.preventDefault();
+                submitEditPos(obj);
+              }}
+            >
+              <input type="text" class="fp-room" bind:value={editRoom} placeholder={t('aside.room')} aria-label={t('aside.flag.targetRoom')} />
+              <input type="number" class="fp-xy" min="0" max="49" bind:value={editX} aria-label={t('aside.flag.targetX')} />
+              <input type="number" class="fp-xy" min="0" max="49" bind:value={editY} aria-label={t('aside.flag.targetY')} />
+              <button type="submit" class="fp-go">{t('aside.flag.go')}</button>
+            </form>
+          {/if}
         </div>
-        {#if editPosId === obj._id}
-          <form
-            class="flag-pos-form"
-            onsubmit={(e) => {
-              e.preventDefault();
-              submitEditPos(obj);
-            }}
-          >
-            <input type="text" class="fp-room" bind:value={editRoom} placeholder={t('aside.room')} aria-label={t('aside.flag.targetRoom')} />
-            <input type="number" class="fp-xy" min="0" max="49" bind:value={editX} aria-label={t('aside.flag.targetX')} />
-            <input type="number" class="fp-xy" min="0" max="49" bind:value={editY} aria-label={t('aside.flag.targetY')} />
-            <button type="submit" class="fp-go">{t('aside.flag.go')}</button>
-          </form>
-        {/if}
         <div class="flag-colors">
           <div class="flag-label">{t('aside.flag.primaryColor')}</div>
           <div class="swatches">
@@ -909,294 +968,344 @@
                 .filter(([, pv]) => (Number(pv?.level) || 0) > 0)
                 .sort((a, b) => (Number(b[1]?.level) || 0) - (Number(a[1]?.level) || 0) || Number(a[0]) - Number(b[0]))
             : []}
-        {#if ownerId}
-          <OwnerRow username={resolveUsername(state, ownerId)} userId={ownerId} />
-        {/if}
-        {#if isPcTomb}
-          {#if obj.powerCreepName}
-            <div class="prop-line"><span class="label">{t('aside.obj.powerCreep')}:</span><span class="selectable">{obj.powerCreepName}</span></div>
-          {/if}
-          {#if obj.powerCreepClassName}
-            <div class="prop-line"><span class="label">{t('aside.class')}:</span>{classNameLabel(obj.powerCreepClassName)}</div>
-          {/if}
-          {#if typeof obj.powerCreepLevel === 'number'}
-            <div class="prop-line"><span class="label">{t('aside.level')}:</span>{obj.powerCreepLevel}</div>
-          {/if}
-        {:else if obj.creepName}
-          <div class="prop-line"><span class="label">{t('aside.obj.creep')}:</span><span class="selectable">{obj.creepName}</span></div>
-        {/if}
-        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
-        {#if obj.deathTime}
-          <div class="prop-line"><span class="label">{t('aside.diedAt')}:</span>{t('aside.tickNum', { tick: fmtNum(obj.deathTime) })}</div>
-        {/if}
-        {#if typeof (obj.creepTicksToLive ?? obj.powerCreepTicksToLive) === 'number'}
-          <div class="prop-line">
-            <span class="label">{t('aside.ttlLeft')}:</span>{fmtNum(Math.max(0, obj.creepTicksToLive ?? obj.powerCreepTicksToLive))}
+        {@const tombHasRight = Boolean(obj.creepBody) || pcTombPowers.length > 0}
+        <div class={tombHasRight ? 'mob-split' : 'mob-kv-grid'}>
+          <div class={tombHasRight ? 'mob-main' : 'mob-contents'}>
+            {#if ownerId}
+              <OwnerRow username={resolveUsername(state, ownerId)} userId={ownerId} />
+            {/if}
+            {#if isPcTomb}
+              {#if obj.powerCreepName}
+                <div class="prop-line"><span class="label">{t('aside.obj.powerCreep')}:</span><span class="selectable">{obj.powerCreepName}</span></div>
+              {/if}
+              {#if obj.powerCreepClassName}
+                <div class="prop-line"><span class="label">{t('aside.class')}:</span>{classNameLabel(obj.powerCreepClassName)}</div>
+              {/if}
+              {#if typeof obj.powerCreepLevel === 'number'}
+                <div class="prop-line"><span class="label">{t('aside.level')}:</span>{obj.powerCreepLevel}</div>
+              {/if}
+            {:else if obj.creepName}
+              <div class="prop-line"><span class="label">{t('aside.obj.creep')}:</span><span class="selectable">{obj.creepName}</span></div>
+            {/if}
+            <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
+            {#if obj.deathTime}
+              <div class="prop-line"><span class="label">{t('aside.diedAt')}:</span>{t('aside.tickNum', { tick: fmtNum(obj.deathTime) })}</div>
+            {/if}
+            {#if typeof (obj.creepTicksToLive ?? obj.powerCreepTicksToLive) === 'number'}
+              <div class="prop-line">
+                <span class="label">{t('aside.ttlLeft')}:</span>{fmtNum(Math.max(0, obj.creepTicksToLive ?? obj.powerCreepTicksToLive))}
+              </div>
+            {/if}
+            {#if obj.creepSaying || obj.powerCreepSaying}
+              <div class="say-box mob-span-2 selectable">&ldquo;{obj.creepSaying || obj.powerCreepSaying}&rdquo;</div>
+            {/if}
+            {#if decay !== null}
+              <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
+            {/if}
           </div>
-        {/if}
-        {#if obj.creepSaying || obj.powerCreepSaying}
-          <div class="say-box selectable">&ldquo;{obj.creepSaying || obj.powerCreepSaying}&rdquo;</div>
-        {/if}
-        {#if decay !== null}
-          <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
-        {/if}
-        {#if obj.creepBody}
-          <CreepBody body={obj.creepBody} showSummary title={t('aside.creepBody')} />
-        {/if}
-        {#if pcTombPowers.length > 0}
-          <div class="body pc-powers-block">
-            <div class="body-header">
-              <span class="label">{t('aside.powers')}</span>
-              <span class="pull-right">{pcTombPowers.length}</span>
-            </div>
-            <div class="pc-powers-list">
-              {#each pcTombPowers as [pid, pval] (pid)}
-                {@const meta = POWER_MAP.get(Number(pid))}
-                {@const lvl = Math.max(1, Math.min(5, Number(pval?.level) || 1))}
-                <div class="pc-power-item">
-                  <div class="pc-power-icon">
-                    {#if meta?.icon}
-                      <img src={meta.icon} alt="" />
-                    {:else}
-                      <svg viewBox="0 0 32 32" aria-hidden="true">
-                        <circle cx="16" cy="16" r="11.5" fill="none" stroke="#cc3d3e" stroke-width="1.4" stroke-dasharray="56 16" />
-                        <path d="M16 9l2.2 2.2 3-.6.6 3L24 16l-2.2 2.2-.6 3-3-.6L16 23l-2.2-2.2-3 .6-.6-3L8 16l2.2-2.2.6-3 3 .6z" fill="#cc3d3e" />
-                        <circle cx="16" cy="16" r="3.2" fill="#f4e383" />
-                      </svg>
-                    {/if}
+          {#if tombHasRight}
+            <div class="mob-side">
+              {#if obj.creepBody}
+                <CreepBody body={obj.creepBody} showSummary title={t('aside.creepBody')} />
+              {/if}
+              {#if pcTombPowers.length > 0}
+                <div class="body pc-powers-block">
+                  <div class="body-header">
+                    <span class="label">{t('aside.powers')}</span>
+                    <span class="pull-right">{pcTombPowers.length}</span>
                   </div>
-                  <div class="pc-power-mid">
-                    <div class="pc-power-name">{meta?.name ?? `#${pid}`}</div>
-                    <div class="pc-power-pips">
-                      {#each [1, 2, 3, 4, 5] as n}
-                        <span class="pc-pip" class:on={n <= lvl}></span>
-                      {/each}
-                      <span class="pc-power-lv">Lv {lvl}</span>
-                    </div>
+                  <div class="pc-powers-list">
+                    {#each pcTombPowers as [pid, pval] (pid)}
+                      {@const meta = POWER_MAP.get(Number(pid))}
+                      {@const lvl = Math.max(1, Math.min(5, Number(pval?.level) || 1))}
+                      <div class="pc-power-item">
+                        <div class="pc-power-icon">
+                          {#if meta?.icon}
+                            <img src={meta.icon} alt="" />
+                          {:else}
+                            <svg viewBox="0 0 32 32" aria-hidden="true">
+                              <circle cx="16" cy="16" r="11.5" fill="none" stroke="#cc3d3e" stroke-width="1.4" stroke-dasharray="56 16" />
+                              <path d="M16 9l2.2 2.2 3-.6.6 3L24 16l-2.2 2.2-.6 3-3-.6L16 23l-2.2-2.2-3 .6-.6-3L8 16l2.2-2.2.6-3 3 .6z" fill="#cc3d3e" />
+                              <circle cx="16" cy="16" r="3.2" fill="#f4e383" />
+                            </svg>
+                          {/if}
+                        </div>
+                        <div class="pc-power-mid">
+                          <div class="pc-power-name">{meta?.name ?? `#${pid}`}</div>
+                          <div class="pc-power-pips">
+                            {#each [1, 2, 3, 4, 5] as n}
+                              <span class="pc-pip" class:on={n <= lvl}></span>
+                            {/each}
+                            <span class="pc-power-lv">Lv {lvl}</span>
+                          </div>
+                        </div>
+                      </div>
+                    {/each}
                   </div>
                 </div>
-              {/each}
+              {/if}
             </div>
-          </div>
-        {/if}
-        <StoreView {store} title={t('aside.store')} showEmpty />
+          {/if}
+        </div>
+        <div class="mob-section-div">
+          <StoreView {store} title={t('aside.store')} showEmpty columns={ui.isMobile && store.entries.length > 1 ? 2 : 1} />
+        </div>
 
       <!-- RUIN -->
       {:else if obj.type === 'ruin'}
         {@const decay = ticksLeft(obj.decayTime, gameTime)}
         {@const sType = obj.structure?.type}
         {@const sOwner = obj.structure?.user}
-        {#if sOwner}
-          <OwnerRow username={resolveUsername(state, sOwner)} userId={sOwner} />
-        {/if}
-        {#if sType}
-          <div class="prop-line"><span class="label">{t('aside.structure')}:</span>{localizedStructureName(sType)}</div>
-        {/if}
-        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
-        {#if obj.destroyTime}
-          <div class="prop-line"><span class="label">{t('aside.destroyed')}:</span>{t('aside.tickNum', { tick: fmtNum(obj.destroyTime) })}</div>
-        {/if}
-        {#if decay !== null}
-          <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
-        {/if}
-        <StoreView {store} title={t('aside.store')} showEmpty />
+        <div class="mob-kv-grid">
+          {#if sOwner}
+            <OwnerRow username={resolveUsername(state, sOwner)} userId={sOwner} />
+          {/if}
+          {#if sType}
+            <div class="prop-line"><span class="label">{t('aside.structure')}:</span>{localizedStructureName(sType)}</div>
+          {/if}
+          <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
+          {#if obj.destroyTime}
+            <div class="prop-line"><span class="label">{t('aside.destroyed')}:</span>{t('aside.tickNum', { tick: fmtNum(obj.destroyTime) })}</div>
+          {/if}
+          {#if decay !== null}
+            <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
+          {/if}
+        </div>
+        <div class="mob-section-div">
+          <StoreView {store} title={t('aside.store')} showEmpty columns={ui.isMobile && store.entries.length > 1 ? 2 : 1} />
+        </div>
 
       <!-- PORTAL -->
       {:else if obj.type === 'portal'}
         {@const dest = obj.destination}
         {@const decay = ticksLeft(obj.decayTime, gameTime)}
-        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
-        {#if dest}
-          {#if dest.shard}
-            <div class="prop-line"><span class="label">{t('aside.destShard')}:</span>{dest.shard}</div>
+        <div class="mob-kv-grid">
+          <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
+          {#if dest}
+            {#if dest.shard}
+              <div class="prop-line"><span class="label">{t('aside.destShard')}:</span>{dest.shard}</div>
+            {/if}
+            {#if dest.room}
+              <div class="prop-line">
+                <span class="label">{t('aside.destination')}:</span>
+                {#if !dest.shard || dest.shard === session.shard}
+                  <button type="button" class="link-btn" onclick={() => jumpToRoom(dest.room, dest.x, dest.y)}>
+                    {dest.room}
+                  </button>
+                {:else}
+                  <span>{dest.room}</span>
+                {/if}
+                {#if typeof dest.x === 'number' && typeof dest.y === 'number'}
+                  <span> ({dest.x}, {dest.y})</span>
+                {/if}
+              </div>
+            {/if}
           {/if}
-          {#if dest.room}
-            <div class="prop-line">
-              <span class="label">{t('aside.destination')}:</span>
-              {#if !dest.shard || dest.shard === session.shard}
-                <button type="button" class="link-btn" onclick={() => jumpToRoom(dest.room, dest.x, dest.y)}>
-                  {dest.room}
-                </button>
-              {:else}
-                <span>{dest.room}</span>
-              {/if}
-              {#if typeof dest.x === 'number' && typeof dest.y === 'number'}
-                <span> ({dest.x}, {dest.y})</span>
-              {/if}
-            </div>
+          {#if obj.unstableDate}
+            <div class="prop-line"><span class="label">{t('aside.unstable')}:</span><span class="warn">{fmtDate(obj.unstableDate)}</span></div>
           {/if}
-        {/if}
-        {#if obj.unstableDate}
-          <div class="prop-line"><span class="label">{t('aside.unstable')}:</span><span class="warn">{fmtDate(obj.unstableDate)}</span></div>
-        {/if}
-        {#if decay !== null}
-          <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
-        {/if}
+          {#if decay !== null}
+            <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
+          {/if}
+        </div>
 
       <!-- POWER BANK -->
       {:else if obj.type === 'powerBank'}
         {@const decay = ticksLeft(obj.decayTime, gameTime)}
         {@const powerAmt = Number(obj.store?.power ?? obj.power ?? 0)}
-        <div class="prop-line"><span class="label">{t('aside.owner')}:</span><span>{t('aside.obj.powerBank')}</span></div>
-        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
-        {#if typeof obj.hits === 'number'}
-          {@const hasMax = typeof obj.hitsMax === 'number'}
-          <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
-            <span class="label">{t('aside.structureHits')}:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
+        <div class="mob-kv-grid">
+          <div class="prop-line"><span class="label">{t('aside.owner')}:</span><span>{t('aside.obj.powerBank')}</span></div>
+          <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
+          {#if typeof obj.hits === 'number'}
+            {@const hasMax = typeof obj.hitsMax === 'number'}
+            <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
+              <span class="label">{t('aside.structureHits')}:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
+            </div>
+          {/if}
+          <div class="prop-line">
+            <span class="label">{t('aside.power')}:</span>
+            <ResourceBadge resource="power" />
+            {fmtNum(powerAmt)}
           </div>
-        {/if}
-        <div class="prop-line">
-          <span class="label">{t('aside.power')}:</span>
-          <ResourceBadge resource="power" />
-          {fmtNum(powerAmt)}
+          {#if decay !== null}
+            <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
+          {/if}
         </div>
-        {#if decay !== null}
-          <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
-        {/if}
 
       <!-- KEEPER LAIR -->
       {:else if obj.type === 'keeperLair'}
         {@const spawnIn = ticksLeft(obj.nextSpawnTime, gameTime)}
-        <OwnerRow username={resolveUsername(state, obj.user || '3')} userId={obj.user || '3'} />
-        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
-        {#if spawnIn !== null}
-          <div class="prop-line"><span class="label">{t('aside.nextSpawn')}:</span>{fmtNum(spawnIn)}</div>
-        {/if}
+        <div class="mob-kv-grid">
+          <OwnerRow username={resolveUsername(state, obj.user || '3')} userId={obj.user || '3'} />
+          <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
+          {#if spawnIn !== null}
+            <div class="prop-line"><span class="label">{t('aside.nextSpawn')}:</span>{fmtNum(spawnIn)}</div>
+          {/if}
+        </div>
 
       <!-- INVADER CORE -->
       {:else if obj.type === 'invaderCore'}
         {@const deployIn = ticksLeft(obj.deployTime, gameTime)}
         {@const decay = ticksLeft(obj.decayTime, gameTime)}
-        <OwnerRow username={resolveUsername(state, obj.user || '2')} userId={obj.user || '2'} />
-        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
-        {#if typeof obj.level === 'number'}
-          <div class="prop-line"><span class="label">{t('aside.level')}:</span>{obj.level}</div>
-        {/if}
-        {#if typeof obj.hits === 'number'}
-          {@const hasMax = typeof obj.hitsMax === 'number'}
-          <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
-            <span class="label">{t('aside.structureHits')}:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
+        {@const showInvSide = hasStorePanel(store)}
+        <div class={showInvSide ? 'mob-split' : 'mob-kv-grid'}>
+          <div class={showInvSide ? 'mob-main' : 'mob-contents'}>
+            <OwnerRow username={resolveUsername(state, obj.user || '2')} userId={obj.user || '2'} />
+            <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
+            {#if typeof obj.level === 'number'}
+              <div class="prop-line"><span class="label">{t('aside.level')}:</span>{obj.level}</div>
+            {/if}
+            {#if typeof obj.hits === 'number'}
+              {@const hasMax = typeof obj.hitsMax === 'number'}
+              <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
+                <span class="label">{t('aside.structureHits')}:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
+              </div>
+            {/if}
+            {#if deployIn && deployIn > 0}
+              <div class="prop-line"><span class="label">{t('aside.deploysIn')}:</span><span class="warn">{fmtNum(deployIn)}</span></div>
+            {/if}
+            {#if obj.spawning}
+              {@const rem = ticksLeft(obj.spawning.spawnTime, gameTime)}
+              <div class="prop-line">
+                <span class="label">{t('aside.spawning')}:</span>
+                <span class="amber">{obj.spawning.name || 'Invader'}{rem !== null ? ` (${rem})` : ''}</span>
+              </div>
+            {/if}
+            {#if decay !== null}
+              <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
+            {/if}
+            {#if !showInvSide}
+              <StoreView {store} title={t('aside.store')} />
+            {/if}
           </div>
-        {/if}
-        {#if deployIn && deployIn > 0}
-          <div class="prop-line"><span class="label">{t('aside.deploysIn')}:</span><span class="warn">{fmtNum(deployIn)}</span></div>
-        {/if}
-        {#if obj.spawning}
-          {@const rem = ticksLeft(obj.spawning.spawnTime, gameTime)}
-          <div class="prop-line">
-            <span class="label">{t('aside.spawning')}:</span>
-            <span class="amber">{obj.spawning.name || 'Invader'}{rem !== null ? ` (${rem})` : ''}</span>
-          </div>
-        {/if}
-        {#if decay !== null}
-          <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
-        {/if}
-        <StoreView {store} title={t('aside.store')} />
+          {#if showInvSide}
+            <div class="mob-side">
+              <StoreView {store} title={t('aside.store')} />
+            </div>
+          {/if}
+        </div>
 
       <!-- NUKE -->
       {:else if obj.type === 'nuke'}
         {@const landIn = ticksLeft(obj.landTime, gameTime)}
-        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
-        {#if obj.launchRoomName}
-          <div class="prop-line">
-            <span class="label">{t('aside.launchRoom')}:</span>
-            <button type="button" class="link-btn" onclick={() => jumpToRoom(obj.launchRoomName)}>
-              {obj.launchRoomName}
-            </button>
-          </div>
-        {/if}
-        {#if landIn !== null}
-          <div class="prop-line"><span class="label">{t('aside.landsIn')}:</span><span class="damaged">{fmtNum(landIn)}</span></div>
-        {/if}
+        <div class="mob-kv-grid">
+          <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
+          {#if obj.launchRoomName}
+            <div class="prop-line">
+              <span class="label">{t('aside.launchRoom')}:</span>
+              <button type="button" class="link-btn" onclick={() => jumpToRoom(obj.launchRoomName)}>
+                {obj.launchRoomName}
+              </button>
+            </div>
+          {/if}
+          {#if landIn !== null}
+            <div class="prop-line"><span class="label">{t('aside.landsIn')}:</span><span class="damaged">{fmtNum(landIn)}</span></div>
+          {/if}
+        </div>
 
       <!-- DROPPED RESOURCE -->
       {:else if obj.type === 'energy'}
         {@const resType = obj.resourceType || 'energy'}
         {@const amt = Number(obj[resType] ?? obj.amount ?? obj.energy ?? 0)}
-        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
-        <div class="prop-line">
-          <span class="label">{t('aside.resource')}:</span>
-          <ResourceBadge resource={resType} />
-          <span>{localizedResourceName(resType)}</span>
+        <div class="mob-kv-grid">
+          <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
+          <div class="prop-line">
+            <span class="label">{t('aside.resource')}:</span>
+            <ResourceBadge resource={resType} />
+            <span>{localizedResourceName(resType)}</span>
+          </div>
+          <div class="prop-line"><span class="label">{t('aside.amount')}:</span>{fmtNum(amt)}</div>
         </div>
-        <div class="prop-line"><span class="label">{t('aside.amount')}:</span>{fmtNum(amt)}</div>
 
       <!-- STANDARD STRUCTURES -->
       {:else}
         {@const cd = cooldownTicks(obj, gameTime)}
         {@const decay = ticksLeft(obj.nextDecayTime ?? obj.decayTime, gameTime)}
         {@const actions = formatActionLog(obj)}
-        {#if obj.user}
-          <OwnerRow username={resolveUsername(state, obj.user)} userId={obj.user} />
-        {/if}
-        {#if obj.name}
-          <div class="prop-line"><span class="label">{t('aside.name')}:</span><span class="selectable">{obj.name}</span></div>
-        {/if}
-        <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
-        {#if obj.off}
-          <div class="prop-line warn">{t('aside.disabledRclTooLow')}</div>
-        {/if}
-        {#if typeof obj.hits === 'number'}
-          {@const hasMax = typeof obj.hitsMax === 'number'}
-          <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
-            <span class="label">{t('aside.structureHits')}:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
+        {@const wantsStore = STORAGE_STRUCT_TYPES.has(obj.type) || store.hasData}
+        {@const showStoreBox = wantsStore && hasStorePanel(store)}
+        <div class="mob-kv-grid">
+          {#if obj.user}
+            <OwnerRow username={resolveUsername(state, obj.user)} userId={obj.user} />
+          {/if}
+          {#if obj.name}
+            <div class="prop-line"><span class="label">{t('aside.name')}:</span><span class="selectable">{obj.name}</span></div>
+          {/if}
+          <div class="prop-line"><span class="label">{t('aside.position')}:</span>{obj.x}, {obj.y}</div>
+          {#if obj.off}
+            <div class="prop-line warn mob-span-2">{t('aside.disabledRclTooLow')}</div>
+          {/if}
+          {#if typeof obj.hits === 'number'}
+            {@const hasMax = typeof obj.hitsMax === 'number'}
+            <div class="prop-line" title={hasMax ? `${fmtNum(obj.hits)} / ${fmtNum(obj.hitsMax)}` : fmtNum(obj.hits)}>
+              <span class="label">{t('aside.structureHits')}:</span>{fmtRound(obj.hits)}{#if hasMax} / {fmtRound(obj.hitsMax)}{/if}
+            </div>
+          {/if}
+          {#if obj.type === 'factory' && typeof obj.level === 'number'}
+            <div class="prop-line"><span class="label">{t('aside.level')}:</span>{obj.level}</div>
+          {/if}
+          {#if obj.type === 'lab' && obj.mineralType}
+            <div class="prop-line">
+              <span class="label">{t('aside.mineral')}:</span>
+              <ResourceBadge resource={obj.mineralType} />
+            </div>
+          {/if}
+          {#if obj.type === 'observer' && obj.observeRoom}
+            <div class="prop-line">
+              <span class="label">{t('aside.observing')}:</span>
+              <button type="button" class="link-btn" onclick={() => jumpToRoom(obj.observeRoom)}>
+                {obj.observeRoom}
+              </button>
+            </div>
+          {/if}
+          {#if obj.type === 'terminal' && obj.send}
+            <div class="prop-line mob-span-2">
+              <span class="label">{t('aside.sending')}:</span>
+              {fmtNum(obj.send.amount)} {obj.send.resourceType} → {obj.send.targetRoomName}
+            </div>
+          {/if}
+          {#if cd > 0}
+            <div class="prop-line"><span class="label">{t('aside.cooldown')}:</span><span class="warn">{fmtNum(cd)}</span></div>
+          {/if}
+          {#if decay !== null}
+            <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
+          {/if}
+          {#if wantsStore && !showStoreBox}
+            <StoreView {store} title={t('aside.store')} />
+          {/if}
+        </div>
+        {#if showStoreBox}
+          <div class="mob-section-div">
+            <StoreView {store} title={t('aside.store')} columns={ui.isMobile && store.entries.length > 1 ? 2 : 1} />
           </div>
-        {/if}
-        {#if obj.type === 'factory' && typeof obj.level === 'number'}
-          <div class="prop-line"><span class="label">{t('aside.level')}:</span>{obj.level}</div>
-        {/if}
-        {#if obj.type === 'lab' && obj.mineralType}
-          <div class="prop-line">
-            <span class="label">{t('aside.mineral')}:</span>
-            <ResourceBadge resource={obj.mineralType} />
-          </div>
-        {/if}
-        {#if obj.type === 'observer' && obj.observeRoom}
-          <div class="prop-line">
-            <span class="label">{t('aside.observing')}:</span>
-            <button type="button" class="link-btn" onclick={() => jumpToRoom(obj.observeRoom)}>
-              {obj.observeRoom}
-            </button>
-          </div>
-        {/if}
-        {#if obj.type === 'terminal' && obj.send}
-          <div class="prop-line">
-            <span class="label">{t('aside.sending')}:</span>
-            {fmtNum(obj.send.amount)} {obj.send.resourceType} → {obj.send.targetRoomName}
-          </div>
-        {/if}
-        {#if cd > 0}
-          <div class="prop-line"><span class="label">{t('aside.cooldown')}:</span><span class="warn">{fmtNum(cd)}</span></div>
-        {/if}
-        {#if decay !== null}
-          <div class="prop-line"><span class="label">{t('aside.decayIn')}:</span>{fmtNum(decay)}</div>
-        {/if}
-        {#if STORAGE_STRUCT_TYPES.has(obj.type) || store.hasData}
-          <StoreView {store} title={t('aside.store')} />
         {/if}
         {#if actions.length > 0}
-          <div class="body">
-            <div class="body-header"><span class="label">{t('aside.action')}</span></div>
-            {#each actions as act}
-              <div class="sub-line">{act}</div>
-            {/each}
+          <div class="mob-section-div">
+            <div class="body">
+              <div class="body-header"><span class="label">{t('aside.action')}</span></div>
+              {#each actions as act}
+                <div class="sub-line">{act}</div>
+              {/each}
+            </div>
           </div>
         {/if}
       {/if}
 
       <!-- Active Power / Special Effects -->
       {#if effects.length > 0}
-        <div class="body">
-          <div class="body-header"><span class="label">{t('aside.effects')}</span><span class="pull-right">{effects.length}</span></div>
-          {#each effects as eff}
-            {@const left = ticksLeft(eff.endTime, gameTime)}
-            <div class="sub-row">
-              <span>{powerOrEffectName(eff.id)}{#if eff.level !== undefined} Lv {eff.level}{/if}</span>
-              {#if left !== null}
-                <span class="amber">{fmtNum(left)}</span>
-              {/if}
-            </div>
-          {/each}
+        <div class="mob-section-div">
+          <div class="body">
+            <div class="body-header"><span class="label">{t('aside.effects')}</span><span class="pull-right">{effects.length}</span></div>
+            {#each effects as eff}
+              {@const left = ticksLeft(eff.endTime, gameTime)}
+              <div class="sub-row">
+                <span>{powerOrEffectName(eff.id)}{#if eff.level !== undefined} Lv {eff.level}{/if}</span>
+                {#if left !== null}
+                  <span class="amber">{fmtNum(left)}</span>
+                {/if}
+              </div>
+            {/each}
+          </div>
         </div>
       {/if}
 
@@ -1298,6 +1407,16 @@
   .prop-line {
     line-height: 1.55;
     word-break: break-word;
+  }
+  .dir-arrow-list {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    vertical-align: middle;
+  }
+  .dir-ico {
+    display: inline-block;
+    color: #cfd6ea;
   }
   .say-box {
     background: #242424;
@@ -1624,5 +1743,211 @@
   }
   .link-btn:hover {
     text-decoration: underline;
+  }
+
+  /* Layout helpers: invisible on desktop so 210px aside stays 100% unchanged */
+  .mob-split,
+  .mob-main,
+  .mob-side,
+  .mob-kv-grid,
+  .mob-contents,
+  .mob-span-2,
+  .mob-section-div {
+    display: contents;
+  }
+
+  /* Mobile clean, flat, square-balanced inspector layout (no nested dark inner cards) */
+  .object-properties.mobile {
+    font-size: 12px;
+  }
+  .object-properties.mobile .object-properties-id {
+    margin: -8px -10px 8px -10px;
+    padding: 4px 8px 4px 10px;
+    background-color: rgba(0, 0, 0, 0.18);
+    color: #7c8399;
+    font-size: 10.5px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .object-properties.mobile .mob-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+    gap: 6px 10px;
+    align-items: start;
+  }
+  /* Creep Body: right column sized tightly for strictly 10 dots per row (50 parts = 5×10),
+     giving maximum remaining width to left-column properties */
+  .object-properties.mobile .mob-split.creep-split {
+    grid-template-columns: minmax(0, 1fr) 138px;
+    gap: 6px 8px;
+  }
+  .object-properties.mobile .mob-split.creep-split .mob-side {
+    padding-left: 8px;
+  }
+  .object-properties.mobile .mob-split.creep-split .mob-side :global(.body-header) {
+    font-size: 10px;
+    white-space: nowrap;
+  }
+  .object-properties.mobile .mob-split.creep-split .mob-side :global(.body-dots) {
+    display: grid;
+    grid-template-columns: repeat(10, 10.5px);
+    gap: 3.5px 2.5px;
+    padding: 2px 1px;
+    justify-items: center;
+    align-items: center;
+  }
+  .object-properties.mobile .mob-split.creep-split .mob-side :global(.bodypart) {
+    width: 10.5px;
+    height: 10.5px;
+  }
+  .object-properties.mobile .mob-split.creep-split .mob-side :global(.bodypart.boost) {
+    width: 14.5px;
+    height: 14.5px;
+    margin: -2px;
+  }
+  .object-properties.mobile .mob-main {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .object-properties.mobile .mob-side {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    border-left: 1px solid rgba(255, 255, 255, 0.08);
+    padding-left: 10px;
+  }
+  .object-properties.mobile .mob-kv-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px 12px;
+    align-items: baseline;
+  }
+  .object-properties.mobile .mob-span-2 {
+    display: block;
+    grid-column: 1 / -1;
+  }
+  .object-properties.mobile .mob-section-div {
+    display: block;
+    margin-top: 8px;
+    padding-top: 7px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .object-properties.mobile .prop-line {
+    line-height: 1.5;
+  }
+  .object-properties.mobile .say-box {
+    background: transparent;
+    padding: 2px 0 2px 8px;
+    margin: 4px 0 2px;
+    border-radius: 0;
+    border-left: 2px solid rgba(255, 255, 255, 0.2);
+  }
+  /* Flatten nested .body strips into clean transparent divided regions */
+  .object-properties.mobile :global(.body) {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+  }
+  .object-properties.mobile :global(.body-summary) {
+    border-top-color: rgba(255, 255, 255, 0.07);
+  }
+  .object-properties.mobile .mob-side :global(.carry-resource) {
+    width: 100%;
+    font-size: 11.5px;
+  }
+  .object-properties.mobile .mob-side :global(.body-dots) {
+    gap: 4px;
+  }
+  .object-properties.mobile .mob-side :global(.bodypart) {
+    width: 11.5px;
+    height: 11.5px;
+  }
+  .object-properties.mobile .mob-side :global(.bodypart.boost) {
+    width: 15.5px;
+    height: 15.5px;
+  }
+  .object-properties.mobile .mob-side .pc-power-item {
+    padding: 4px 5px;
+    gap: 5px;
+    background: rgba(255, 255, 255, 0.03);
+  }
+  .object-properties.mobile .mob-side .pc-power-icon {
+    width: 21px;
+    height: 21px;
+  }
+  .object-properties.mobile .mob-side .pc-power-icon img,
+  .object-properties.mobile .mob-side .pc-power-icon svg {
+    width: 17px;
+    height: 17px;
+  }
+  .object-properties.mobile .mob-side .pc-pip {
+    width: 7px;
+  }
+  .object-properties.mobile .notify-check {
+    margin: 8px 0 2px;
+    padding: 6px 0 2px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .object-properties.mobile .actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .object-properties.mobile .notify-check + .actions {
+    margin-top: 4px;
+    padding-top: 2px;
+    border-top: none;
+  }
+  .object-properties.mobile .aside-btn {
+    flex: 1 1 100px;
+    width: auto;
+    padding: 7px 10px;
+    border-radius: 5px;
+    font-size: 11.5px;
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .object-properties.mobile .destroy-confirm {
+    flex: 1 1 100%;
+    border-radius: 6px;
+  }
+  .object-properties.mobile .flag-colors {
+    margin: 8px 0 2px;
+    padding: 6px 0 2px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .object-properties.mobile .swatches {
+    gap: 4px;
+    padding: 4px 0;
+  }
+  .object-properties.mobile .swatch {
+    width: 22px;
+    height: 22px;
+    flex: 0 0 22px;
+  }
+  .object-properties.mobile .flag-pos-form {
+    gap: 6px;
+  }
+  .object-properties.mobile .flag-pos-form input {
+    height: 28px;
+    padding: 0 6px;
+    font-size: 12px;
+  }
+  .object-properties.mobile .flag-pos-form .fp-room {
+    flex: 1;
+    width: auto;
+  }
+  .object-properties.mobile .flag-pos-form .fp-xy {
+    width: 52px;
+  }
+  .object-properties.mobile .flag-pos-form .fp-go {
+    height: 28px;
+    padding: 0 12px;
   }
 </style>

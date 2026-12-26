@@ -908,17 +908,104 @@
     font-size: 16px;
   }
   :global(html.is-mobile) .page-scroll {
-    padding-bottom: calc(var(--sab) + 24px);
+    padding-bottom: calc(var(--sab) + 20px);
   }
   :global(html.is-mobile) .lobby-generic {
-    padding-left: 10px;
-    padding-right: 10px;
+    margin: 8px auto 0;
+    padding: 0 8px;
   }
   :global(html.is-mobile) .lobby-back {
     display: none;
   }
+  :global(html.is-mobile) .header-jumbotron {
+    padding: 10px 12px;
+    border-radius: 8px;
+  }
+  :global(html.is-mobile) .jumbo-head-row {
+    gap: 8px;
+  }
+  :global(html.is-mobile) .jumbo-titles {
+    min-width: 0;
+    flex: 1 1 100%;
+  }
+  :global(html.is-mobile) h1 {
+    font-size: 18px;
+  }
+  :global(html.is-mobile) .subtitle {
+    margin-top: 4px;
+    font-size: 11.5px;
+    line-height: 1.38;
+  }
+  :global(html.is-mobile) .mode-switch {
+    margin-top: 2px;
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  :global(html.is-mobile) .mode-tab {
+    padding: 6px 8px;
+    font-size: 11.5px;
+  }
   :global(html.is-mobile) .leaderboard {
+    padding: 12px 4px 10px;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
+  }
+  :global(html.is-mobile) .my-rank-block {
+    width: 72px;
+    height: 54px;
+    border-width: 2.5px;
+    border-radius: 8px;
+    margin-right: 0;
+    padding: 5px 4px 0;
+  }
+  :global(html.is-mobile) .my-rank-title {
+    font-size: 9px;
+  }
+  :global(html.is-mobile) .my-rank-value {
+    font-size: 18px;
+    margin-top: 1px;
+  }
+  :global(html.is-mobile) .season-heading h2,
+  :global(html.is-mobile) .switch-season {
+    font-size: 16px;
+  }
+  :global(html.is-mobile) .caret {
+    width: 18px;
+    height: 18px;
+  }
+  :global(html.is-mobile) .search-field {
+    width: calc(100% - 82px);
+    max-width: 240px;
+  }
+  :global(html.is-mobile) .search-field input {
+    font-size: 12.5px;
+  }
+  :global(html.is-mobile) .table {
+    margin-top: 12px;
+    font-size: 12.5px;
+  }
+  :global(html.is-mobile) .table th {
+    font-size: 11px;
+    padding: 6px 6px;
+  }
+  :global(html.is-mobile) .table td {
+    padding: 6px 6px;
+  }
+  :global(html.is-mobile) .table th:first-child,
+  :global(html.is-mobile) .table td:first-child {
+    width: 38px;
+  }
+  :global(html.is-mobile) .table tbody tr.highlight {
+    font-size: 1.25em;
+  }
+  :global(html.is-mobile) .pagination-container {
+    margin-top: 16px;
+  }
+  :global(html.is-mobile) .pagination li button {
+    min-width: 28px;
+    height: 28px;
+    padding: 0 7px;
+    font-size: 12px;
   }
 </style>

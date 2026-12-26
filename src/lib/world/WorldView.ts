@@ -158,13 +158,13 @@ export class WorldView {
       typeof window !== 'undefined' &&
       (window.innerWidth <= 768 || Math.min(window.innerWidth, window.innerHeight) <= 540);
     // Cap default backing resolution at 1x CSS pixel on desktop (matching official hd:'upscaling')
-    // and up to 1.5x on high-DPI mobile phones for crisp vectors without giant GPU render targets.
+    // and full native Retina DPR (up to 3x) on compact phone screens so zoomed-out rooms & flag text stay razor sharp.
     const effectiveDpr =
       userScale === 1
         ? isPhone
-          ? Math.min(dpr, 1.5)
+          ? Math.min(dpr, 3)
           : Math.min(dpr, 1)
-        : Math.min(dpr * userScale, isPhone ? 2 : 4);
+        : Math.min(dpr * userScale, isPhone ? 3 : 4);
     await this.renderer.init(el, {
       backgroundColor: 0x0b0b0c,
       maxFPS: session.settings.maxFPS || 0,
@@ -285,6 +285,36 @@ export class WorldView {
   }
 
   /**
+   * Frame a `side × side` room grid (e.g. 1×1, 2×2, 3×3) cleanly inside the viewport
+   * and ensure `maxDetailRooms` covers all `side * side` rooms.
+   */
+  focusRoomGrid(side: number, animate = true) {
+    const s = Math.max(1, Math.min(5, Math.round(side)));
+    const count = s * s;
+    if (session.settings.maxDetailRooms !== count) {
+      session.settings.maxDetailRooms = count;
+      session.saveSettings();
+    }
+    const w = Math.max(1, this.camera.width);
+    const h = Math.max(1, this.camera.height);
+    const minDim = Math.min(w, h);
+    const fitRoomPx = minDim / (s + 0.06);
+    const minPxFor5x5 = Math.sqrt((w * h) / 24.5);
+    const roomPx = Math.max(fitRoomPx, minPxFor5x5);
+    const [ox, oy] = roomOrigin(this.centerRoom);
+    let tx = ox + ROOM_SIZE / 2;
+    let ty = oy + ROOM_SIZE / 2;
+    // For even grids (2×2, 4×4), center on the nearest room corner so all rooms fit completely
+    if (s % 2 === 0) {
+      tx = this.camera.x >= ox + ROOM_SIZE / 2 ? ox + ROOM_SIZE : ox;
+      ty = this.camera.y >= oy + ROOM_SIZE / 2 ? oy + ROOM_SIZE : oy;
+    }
+    this.camera.flyTo(tx, ty, roomPx / ROOM_SIZE, animate);
+    this.lastDetailCheck = 0;
+    this.lastCameraVersion = -1;
+  }
+
+  /**
    * Smoothly nudges the camera on mobile so a tapped tile stays clearly visible
    * above the portrait Inspector bottom sheet or left of the landscape side drawer.
    */
@@ -401,7 +431,10 @@ export class WorldView {
     //      then expand outward ring-by-ring with <= 2 rooms loading concurrently so the center room
     //      never competes for terrain, socket bandwidth, or spawn budget.
     const tCrt0 = performance.now();
-    if (this.creationQueue.length && performance.now() - workStart < FRAME_BUDGET_MS) {
+    if (
+      this.creationQueue.length &&
+      (performance.now() - workStart < FRAME_BUDGET_MS || now - this.lastOuterCreateAt >= 180)
+    ) {
       const nextName = this.creationQueue[0];
       const centerName = this.centerRoom;
       const isCenterNext = nextName === centerName;
@@ -474,7 +507,7 @@ export class WorldView {
       vp.maxX = cam.x + halfW;
       vp.minY = cam.y - halfH;
       vp.maxY = cam.y + halfH;
-      const dpr = Math.min(2, this.renderer.app?.renderer?.resolution || window.devicePixelRatio || 1);
+      const dpr = Math.min(3, this.renderer.app?.renderer?.resolution || window.devicePixelRatio || 1);
       vp.pxPerTile = cam.zoom * CELL_SIZE * dpr;
       const zoomSettled = now - this.lastCamChangeAt > 90;
 
@@ -587,6 +620,13 @@ export class WorldView {
     let base = s.detailMinRoomPx;
     if (max >= 25) base = Math.min(s.detailMinRoomPx, 105);
     else if (max >= 16) base = Math.min(s.detailMinRoomPx, 145);
+    else if (max >= 4) {
+      // On narrow mobile screens, allow 2×2 (4R) and 3×3 (9R) grid presets to render full detail
+      const minDim = Math.min(this.camera.width, this.camera.height);
+      const side = Math.ceil(Math.sqrt(max));
+      const fitForMax = minDim / (side + 0.25);
+      base = Math.min(base, Math.max(96, fitForMax));
+    }
     const area = Math.max(1, this.camera.width * this.camera.height);
     // Visible room count = (width / roomPx) * (height / roomPx) = area / roomPx^2
     // Beyond 5×5 (25 rooms), disable detail rendering and render simplified map only.

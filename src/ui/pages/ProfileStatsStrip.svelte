@@ -104,4 +104,38 @@
     opacity: 0.5;
     font-size: 12px;
   }
+
+  :global(html.is-mobile) .profile-stats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+    margin: 0 0 8px 0;
+  }
+  :global(html.is-mobile) .stat-col {
+    width: auto;
+  }
+  :global(html.is-mobile) .stat-box {
+    margin: 0;
+    padding: 6px 4px 5px;
+    border-radius: 6px;
+    background: #23252d;
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  }
+  :global(html.is-mobile) .profile-stat-title {
+    font-size: 9.5px;
+    line-height: 1.15;
+    min-height: 2.3em;
+  }
+  :global(html.is-mobile) .profile-stat-value {
+    margin-top: 2px;
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 1.2;
+  }
+  :global(html.is-mobile) .profile-stat-per-tick {
+    margin: 2px 6px 0;
+    padding-top: 1px;
+    font-size: 9px;
+  }
 </style>

@@ -330,7 +330,7 @@
         aria-pressed={i18n.locale === opt.value}
         onclick={() => setLocale(opt.value)}
       >
-        {opt.short}
+        <span class="lang-txt" class:cjk={opt.value !== 'en'}>{opt.short}</span>
       </button>
     {/each}
   </div>
@@ -817,7 +817,10 @@
     backdrop-filter: blur(8px);
   }
   .lang-pill {
-    min-width: 30px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 32px;
     height: 24px;
     padding: 0 9px;
     border: none;
@@ -826,9 +829,17 @@
     color: rgba(236, 239, 255, 0.55);
     font-size: 11px;
     font-weight: 500;
+    line-height: 1;
     letter-spacing: 0.2px;
     cursor: pointer;
     transition: background 0.14s, color 0.14s, box-shadow 0.14s;
+  }
+  .lang-txt {
+    display: inline-block;
+    line-height: 1;
+  }
+  .lang-txt.cjk {
+    transform: translateY(-1px);
   }
   .lang-pill:hover {
     color: #fff;
@@ -1502,15 +1513,19 @@
 
   @media (max-width: 760px) {
     .lang-switcher {
-      top: calc(var(--sat) + 10px);
-      right: calc(var(--sar) + 12px);
+      top: calc(var(--sat) + 8px);
+      right: calc(var(--sar) + 10px);
     }
     .login-center {
-      padding: calc(var(--sat) + 48px) 14px calc(var(--sab) + 24px);
-      gap: 18px;
+      padding: calc(var(--sat) + 40px) 10px calc(var(--sab) + 18px);
+      gap: 10px;
     }
     .brand-logo {
-      height: 36px;
+      height: 30px;
+    }
+    .brand-sub {
+      margin-top: 4px;
+      font-size: 10.5px;
     }
     .col-servers {
       width: 100%;
@@ -1518,11 +1533,60 @@
       border-right: none;
       border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     }
+    .col-head {
+      padding: 7px 10px;
+    }
+    .pill-btn {
+      padding: 3px 8px;
+      font-size: 10.5px;
+    }
+    .srv-list {
+      min-height: 0;
+      max-height: 170px;
+      padding: 6px 8px;
+      gap: 4px;
+    }
+    .srv-item {
+      padding: 6px 8px 6px 5px;
+      gap: 7px;
+      border-radius: 5px;
+    }
+    .status-bar {
+      height: 22px;
+    }
+    .srv-main {
+      gap: 1px;
+    }
+    .srv-name {
+      font-size: 12.5px;
+    }
+    .srv-meta {
+      font-size: 10.5px;
+    }
+    .srv-footer {
+      padding: 5px 10px;
+      font-size: 10px;
+    }
+    .col-auth {
+      padding: 14px 12px 16px;
+    }
+    .auth-form {
+      gap: 12px;
+    }
+    .auth-head h2 {
+      font-size: 18px;
+    }
+    .auth-srv-row {
+      margin-top: 4px;
+    }
+    .fields {
+      gap: 10px;
+    }
     .input-box {
-      height: 44px;
+      height: 40px;
     }
     .btn-primary {
-      height: 44px;
+      height: 42px;
     }
   }
 </style>

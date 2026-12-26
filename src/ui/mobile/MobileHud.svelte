@@ -9,9 +9,8 @@
   import { openExternalUrl, proxify } from '../../lib/api/http';
   import { badgeToDataUrl, normalizeBadge } from '../../lib/game/badgeSvg';
   import { planner } from '../../lib/planner/strategies.svelte';
-  import { t, LOCALE_OPTIONS, i18n, setLocale, type PanelKey } from '../../lib/i18n/index.svelte';
+  import { t, LOCALE_OPTIONS, i18n, setLocale, type AsideKey, type PanelKey } from '../../lib/i18n/index.svelte';
   import { cancelMoveFlag, clearSelection, moveCreep } from '../actions';
-  import RoomBlock from '../aside/RoomBlock.svelte';
   import ObjectView from '../aside/ObjectView.svelte';
   import ConstructBlock from '../aside/ConstructBlock.svelte';
   import DisplayOptionsModal from '../aside/DisplayOptionsModal.svelte';
@@ -35,13 +34,106 @@
   });
 
   // Floating HUD sub-popovers
-  let modeMenuOpen = $state(false);
   let flagSheetOpen = $state(false);
   let flagNameLoading = $state(false);
-  let dpadCollapsed = $state(false);
+  let dpadCollapsed = $state(true);
   let dpadSending = $state(false);
   let dpadQueuedDir = $state<number | null>(null);
   let dpadQueuedTick = $state(0);
+
+  // Freely draggable bottom-sheet heights (dvh %) & landscape side-drawer width (px)
+  let inspectorHeightPct = $state(46);
+  let consoleHeightPct = $state(58);
+  let sideDrawerWidthPx = $state(340);
+  let draggingDrawer = $state<'inspector' | 'console' | 'side' | null>(null);
+  let dragStartPos = 0;
+  let dragStartSize = 0;
+  let dragMoved = false;
+
+  function onSheetHandleDown(e: PointerEvent, which: 'inspector' | 'console') {
+    if (ui.isLandscape) return;
+    e.preventDefault();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    draggingDrawer = which;
+    dragStartPos = e.clientY;
+    const pct = which === 'inspector' ? inspectorHeightPct : consoleHeightPct;
+    dragStartSize = (pct / 100) * Math.max(320, ui.viewportH);
+    dragMoved = false;
+  }
+
+  function onSheetHandleMove(e: PointerEvent, which: 'inspector' | 'console') {
+    if (draggingDrawer !== which) return;
+    const dy = e.clientY - dragStartPos;
+    if (Math.abs(dy) > 3) dragMoved = true;
+    if (!dragMoved) return;
+    const vh = Math.max(320, ui.viewportH);
+    const nextPx = dragStartSize - dy;
+    const nextPct = Math.max(20, Math.min(92, (nextPx / vh) * 100));
+    if (which === 'inspector') {
+      inspectorHeightPct = Math.round(nextPct * 10) / 10;
+      ui.mobileInspectorExpanded = nextPct >= 74;
+    } else {
+      consoleHeightPct = Math.round(nextPct * 10) / 10;
+      ui.mobileConsoleExpanded = nextPct >= 78;
+    }
+  }
+
+  function onSheetHandleUp(e: PointerEvent, which: 'inspector' | 'console') {
+    if (draggingDrawer !== which) return;
+    try {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+    const wasDrag = dragMoved;
+    draggingDrawer = null;
+    dragMoved = false;
+    if (!wasDrag) {
+      toggleDrawerExpand(which);
+    }
+  }
+
+  function onSideHandleDown(e: PointerEvent) {
+    if (!ui.isLandscape) return;
+    e.preventDefault();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    draggingDrawer = 'side';
+    dragStartPos = e.clientX;
+    dragStartSize = sideDrawerWidthPx;
+    dragMoved = false;
+  }
+
+  function onSideHandleMove(e: PointerEvent) {
+    if (draggingDrawer !== 'side') return;
+    const dx = e.clientX - dragStartPos;
+    if (Math.abs(dx) > 3) dragMoved = true;
+    if (!dragMoved) return;
+    const maxW = Math.max(260, ui.viewportW - 48);
+    sideDrawerWidthPx = Math.round(Math.max(240, Math.min(maxW, dragStartSize - dx)));
+  }
+
+  function onSideHandleUp(e: PointerEvent) {
+    if (draggingDrawer !== 'side') return;
+    try {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+    draggingDrawer = null;
+    dragMoved = false;
+  }
+
+  function toggleDrawerExpand(which: 'inspector' | 'console') {
+    if (which === 'inspector') {
+      const expand = !ui.mobileInspectorExpanded && inspectorHeightPct < 74;
+      ui.mobileInspectorExpanded = expand;
+      inspectorHeightPct = expand ? 86 : 46;
+    } else {
+      const expand = !ui.mobileConsoleExpanded && consoleHeightPct < 78;
+      ui.mobileConsoleExpanded = expand;
+      consoleHeightPct = expand ? 90 : 58;
+    }
+  }
 
   // Search modal state
   let search = $state('');
@@ -71,16 +163,16 @@
   let historyScrubTimer: any = null;
   let historySeekSeq = 0;
 
-  const DPAD_GRID = [
-    { dir: 8, dx: -1, dy: -1, arrow: '↖' },
-    { dir: 1, dx: 0, dy: -1, arrow: '↑' },
-    { dir: 2, dx: 1, dy: -1, arrow: '↗' },
-    { dir: 7, dx: -1, dy: 0, arrow: '←' },
-    { dir: 0, dx: 0, dy: 0, arrow: '•' },
-    { dir: 3, dx: 1, dy: 0, arrow: '→' },
-    { dir: 6, dx: -1, dy: 1, arrow: '↙' },
-    { dir: 5, dx: 0, dy: 1, arrow: '↓' },
-    { dir: 4, dx: 1, dy: 1, arrow: '↘' },
+  const DPAD_GRID: { dir: number; dx: number; dy: number; angle: number; labelKey?: AsideKey }[] = [
+    { dir: 8, dx: -1, dy: -1, angle: -45, labelKey: 'aside.movePad.dir.8' },
+    { dir: 1, dx: 0, dy: -1, angle: 0, labelKey: 'aside.movePad.dir.1' },
+    { dir: 2, dx: 1, dy: -1, angle: 45, labelKey: 'aside.movePad.dir.2' },
+    { dir: 7, dx: -1, dy: 0, angle: -90, labelKey: 'aside.movePad.dir.7' },
+    { dir: 0, dx: 0, dy: 0, angle: 0 },
+    { dir: 3, dx: 1, dy: 0, angle: 90, labelKey: 'aside.movePad.dir.3' },
+    { dir: 6, dx: -1, dy: 1, angle: -135, labelKey: 'aside.movePad.dir.6' },
+    { dir: 5, dx: 0, dy: 1, angle: 180, labelKey: 'aside.movePad.dir.5' },
+    { dir: 4, dx: 1, dy: 1, angle: 135, labelKey: 'aside.movePad.dir.4' },
   ];
 
   let badgeUrl = $derived.by(() => {
@@ -103,8 +195,6 @@
 
   // Soft keyboard height estimate (Android/iOS visualViewport shrinks when IME opens)
   let keyboardInset = $derived(Math.max(0, ui.viewportH - ui.visualViewportHeight));
-
-  let hasSelection = $derived(ui.selectedIds.length > 0 || Boolean(ui.selectedId) || ui.selectedX >= 0);
 
   // Detect if the primary selected object is an owned Creep or PowerCreep for the thumb D-pad
   let controllableUnit = $derived.by(() => {
@@ -138,7 +228,7 @@
 
   $effect(() => {
     void ui.selectedId;
-    dpadCollapsed = false;
+    dpadCollapsed = true;
   });
 
   // Lazily mount the active drawer tab
@@ -224,10 +314,9 @@
 
   function fmtCredits(n: number) {
     if (!Number.isFinite(n)) return '0';
-    if (n >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
-    if (n >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
-    if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
-    return n.toFixed(0);
+    return n >= 1e6
+      ? n.toLocaleString('en-US', { maximumFractionDigits: 0 })
+      : n.toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
   }
 
   async function refreshFlagName(force = false) {
@@ -245,7 +334,6 @@
   }
 
   function setMode(m: ToolMode) {
-    modeMenuOpen = false;
     if (m !== 'moveFlag') ui.movingFlag = null;
     if (ui.mode === m && m !== 'view') {
       ui.mode = 'view';
@@ -270,28 +358,27 @@
     flagSheetOpen = false;
   }
 
-  function toggleDetailRooms() {
-    const next = session.settings.maxDetailRooms > 1 ? 1 : 4;
-    session.settings.maxDetailRooms = next;
-    session.saveSettings();
-    ui.showToast(next === 1 ? t('world.detail.oneRoom') : `≤4 (2×2)`);
+  let currentGridSide = $derived(
+    session.settings.maxDetailRooms >= 9 ? 3 : session.settings.maxDetailRooms >= 4 ? 2 : 1,
+  );
+
+  function cycleRoomGridView() {
+    const nextSide = currentGridSide === 1 ? 2 : currentGridSide === 2 ? 3 : 1;
+    const count = nextSide * nextSide;
+    if (ui.world) {
+      ui.world.focusRoomGrid(nextSide, true);
+    } else {
+      session.settings.maxDetailRooms = count;
+      session.saveSettings();
+    }
+    ui.showToast(nextSide === 1 ? t('world.detail.oneRoom') : `${count} (${nextSide}×${nextSide})`);
   }
 
   function toggleConsoleDrawer() {
-    modeMenuOpen = false;
     if (ui.mobileDrawer === 'console') {
       ui.closeMobileDrawers();
     } else {
       ui.openMobileDrawer('console');
-    }
-  }
-
-  function toggleInspectorDrawer() {
-    modeMenuOpen = false;
-    if (ui.mobileDrawer === 'inspector') {
-      ui.closeMobileDrawers();
-    } else {
-      ui.openMobileDrawer('inspector');
     }
   }
 
@@ -394,7 +481,6 @@
   });
 
   function toggleHistory() {
-    modeMenuOpen = false;
     if (historyOpen) {
       stopHistory();
       return;
@@ -538,11 +624,6 @@
     if (ui.mode === 'spawn') return t('mobile.modeBannerSpawn');
     return '';
   });
-
-  let hideRail = $derived(
-    (ui.mobileDrawer === 'console' && (ui.mobileConsoleExpanded || !ui.isLandscape)) ||
-      (ui.mobileDrawer === 'inspector' && ui.mobileInspectorExpanded && !ui.isLandscape),
-  );
 </script>
 
 <div class="mhud" class:landscape={ui.isLandscape}>
@@ -554,7 +635,6 @@
       class:active={ui.menuOpen}
       onclick={() => {
         ui.closeMobileOverlays();
-        modeMenuOpen = false;
         ui.menuOpen = !ui.menuOpen;
       }}
       aria-label={t('header.menu')}
@@ -572,7 +652,6 @@
       class="glass-pill room-pill"
       onclick={() => {
         ui.mobileAccountOpen = false;
-        modeMenuOpen = false;
         ui.mobileSearchOpen = !ui.mobileSearchOpen;
       }}
       aria-label={t('mobile.searchTitle')}
@@ -595,7 +674,6 @@
       class:active={ui.mobileAccountOpen}
       onclick={() => {
         ui.mobileSearchOpen = false;
-        modeMenuOpen = false;
         ui.mobileAccountOpen = !ui.mobileAccountOpen;
       }}
       aria-label={t('mobile.accountTitle')}
@@ -678,104 +756,6 @@
     </div>
   {/if}
 
-  <!-- Right-Edge Vertical Floating Action Rail -->
-  {#if !hideRail}
-    <div class="action-rail" class:shifted={ui.isLandscape && ui.mobileDrawer !== null}>
-      <!-- Mode Button + Horizontal Popout -->
-      <div class="rail-item">
-        {#if modeMenuOpen}
-          <div class="mode-popout fade-in">
-            <button type="button" class="mp-btn" class:active={ui.mode === 'view'} onclick={() => setMode('view')}>
-              <img src="/icons/eye.svg" alt="" />
-              <span>{t('world.tool.view')}</span>
-            </button>
-            {#if session.worldStatus === 'empty' || session.worldStatus === 'lost'}
-              <button type="button" class="mp-btn" class:active={ui.mode === 'spawn'} onclick={() => setMode('spawn')}>
-                <img src="/icons/cube.svg" alt="" />
-                <span>{t('world.tool.spawn')}</span>
-              </button>
-            {:else}
-              <button type="button" class="mp-btn" class:active={ui.mode === 'flag'} onclick={() => setMode('flag')}>
-                <img src="/icons/flag.svg" alt="" />
-                <span>{t('world.tool.flag')}</span>
-              </button>
-              <button type="button" class="mp-btn" class:active={ui.mode === 'construct'} onclick={() => setMode('construct')}>
-                <img src="/icons/cube.svg" alt="" />
-                <span>{t('world.tool.construct')}</span>
-              </button>
-            {/if}
-          </div>
-        {/if}
-        <button
-          type="button"
-          class="fab"
-          class:active={ui.mode !== 'view' || modeMenuOpen}
-          title={t('world.tool.view')}
-          onclick={() => (modeMenuOpen = !modeMenuOpen)}
-        >
-          {#if ui.mode === 'flag' || ui.mode === 'moveFlag'}
-            <img src="/icons/flag.svg" alt="" />
-          {:else if ui.mode === 'construct' || ui.mode === 'spawn'}
-            <img src="/icons/cube.svg" alt="" />
-          {:else}
-            <img src="/icons/eye.svg" alt="" />
-          {/if}
-        </button>
-      </div>
-
-      <!-- Auto-Layout Preview Toggle -->
-      <button
-        type="button"
-        class="fab"
-        class:active={planner.previewEnabled || planner.editorOpen}
-        title={t('world.left.autoLayout')}
-        onclick={() => {
-          modeMenuOpen = false;
-          planner.togglePreview();
-        }}
-      >
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
-          <path d="M3 3h8v8H3V3zm2 2v4h4V5H5zm8-2h8v8h-8V3zm2 2v4h4V5h-4zM3 13h8v8H3v-8zm2 2v4h4v-4H5zm10 0h2v2h2v2h-2v2h-2v-2h-2v-2h2v-2z" />
-        </svg>
-      </button>
-
-      <!-- 24h Room History Replay Toggle -->
-      <button
-        type="button"
-        class="fab"
-        class:active={historyOpen}
-        title={t('world.left.replayHistory')}
-        onclick={toggleHistory}
-      >
-        <img src="/icons/ic_videocam_white_36px.svg" alt="" />
-      </button>
-
-      <!-- Detail Room Cap Toggle (1R / 4R) -->
-      <button
-        type="button"
-        class="fab text-fab"
-        class:active={session.settings.maxDetailRooms > 1}
-        title={t('mobile.detailRoomsTitle')}
-        onclick={toggleDetailRooms}
-      >
-        {t('mobile.roomMode', { n: session.settings.maxDetailRooms })}
-      </button>
-
-      <!-- Display Options -->
-      <button
-        type="button"
-        class="fab"
-        title={t('world.displayOptions')}
-        onclick={() => {
-          modeMenuOpen = false;
-          ui.displayOptionsOpen = true;
-        }}
-      >
-        <img src="/icons/cog.svg" alt="" />
-      </button>
-    </div>
-  {/if}
-
   <!-- Floating Auto-Layout Preview Capsule (when active and no full-screen drawer covers it) -->
   {#if planner.previewEnabled && !ui.mobileDrawer}
     {@const pRes = planner.lastResult}
@@ -809,20 +789,46 @@
       >
         {planner.hideExisting ? t('world.plannerBar.hideExistingOn') : t('world.plannerBar.hideExistingBtn')}
       </button>
-      <button type="button" class="cap-btn" onclick={() => (planner.editorOpen = true)}>✎</button>
+      <button type="button" class="cap-btn ico-only" onclick={() => (planner.editorOpen = true)} aria-label={t('pages.edit')}>
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+          <path d="M12.1 2.3l1.6 1.6-8.4 8.4-2.3.7.7-2.3 8.4-8.4zm1.1-1.1a1 1 0 011.4 0l.2.2a1 1 0 010 1.4l-.8.8-1.6-1.6.8-.8z" />
+        </svg>
+      </button>
       {#if pRes?.error}
         <button type="button" class="cap-btn err" onclick={() => (planner.editorOpen = true)}>!</button>
       {/if}
-      <button type="button" class="cap-close" onclick={() => planner.setPreviewEnabled(false)} aria-label={t('common.close')}>✕</button>
+      <button type="button" class="cap-close" onclick={() => planner.setPreviewEnabled(false)} aria-label={t('common.close')}>
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+          <path d="M3.5 3.5l9 9m0-9l-9 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+        </svg>
+      </button>
     </div>
   {/if}
 
   <!-- Floating 24h History Replay Capsule -->
   {#if historyOpen && !ui.mobileDrawer}
     <div class="float-capsule replay-capsule fade-in">
-      <button type="button" class="cap-btn" onclick={() => stepHistory(-Math.max(historyChunkSize, 100))}>«</button>
-      <button type="button" class="cap-btn primary" onclick={toggleHistoryPlay}>{historyPlaying ? '⏸' : '▶'}</button>
-      <button type="button" class="cap-btn" onclick={() => stepHistory(Math.max(historyChunkSize, 100))}>»</button>
+      <button type="button" class="cap-btn ico-only" onclick={() => stepHistory(-Math.max(historyChunkSize, 100))} aria-label={t('world.history.rewind', { steps: Math.max(historyChunkSize, 100) })}>
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+          <path d="M3 3.5h1.6v9H3v-9zm9.5 0L6.2 8l6.3 4.5v-9z" />
+        </svg>
+      </button>
+      <button type="button" class="cap-btn primary ico-only" onclick={toggleHistoryPlay} aria-label={historyPlaying ? t('world.history.pause') : t('world.history.play')}>
+        {#if historyPlaying}
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+            <path d="M4 3h2.8v10H4V3zm5.2 0H12v10H9.2V3z" />
+          </svg>
+        {:else}
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+            <path d="M4.5 2.8L13.2 8l-8.7 5.2V2.8z" />
+          </svg>
+        {/if}
+      </button>
+      <button type="button" class="cap-btn ico-only" onclick={() => stepHistory(Math.max(historyChunkSize, 100))} aria-label={t('world.history.forward', { steps: Math.max(historyChunkSize, 100) })}>
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+          <path d="M11.4 3.5H13v9h-1.6v-9zM3.5 3.5L9.8 8l-6.3 4.5v-9z" />
+        </svg>
+      </button>
       <input
         type="range"
         class="replay-range"
@@ -837,14 +843,21 @@
       <span class="replay-meta" title={historyError || `${historyRoom} #${historyTick}`}>
         {historyError ? '!' : historyTimeLabel}
       </span>
-      <button type="button" class="cap-close" onclick={stopHistory} aria-label={t('world.history.exitTitle')}>✕</button>
+      <button type="button" class="cap-close" onclick={stopHistory} aria-label={t('world.history.exitTitle')}>
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+          <path d="M3.5 3.5l9 9m0-9l-9 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+        </svg>
+      </button>
     </div>
   {/if}
 
   <!-- Floating Rate-Limit Warning Pill -->
   {#if session.isRateLimited && !ui.mobileDrawer}
     <button type="button" class="rate-limit-pill" onclick={onRateLimitClick}>
-      ⚠ {t('world.rateLimit.limited')}
+      <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+        <path d="M8 1.5L1 14h14L8 1.5zm-.8 4.3h1.6v4.2H7.2V5.8zm0 5.4h1.6v1.5H7.2v-1.5z" />
+      </svg>
+      <span>{t('world.rateLimit.limited')}</span>
     </button>
   {/if}
 
@@ -863,47 +876,125 @@
     </div>
   {/if}
 
-  <!-- Bottom-Right Floating Buttons: ONLY Inspector trigger + Console button (NO bottom-left quick commands) -->
+  <!-- Unified Bottom Floating Navigation Dock (all 7 buttons in uniform style, NO side rail) -->
   {#if !ui.mobileDrawer}
-    <div class="bottom-right">
+    <nav class="bottom-dock" aria-label={t('world.tool.view')}>
+      <!-- 1. Console -->
       <button
         type="button"
-        class="glass-pill inspect-fab"
-        class:has-sel={hasSelection}
-        onclick={toggleInspectorDrawer}
-        aria-label={t('mobile.inspectorBtn')}
-        title={t('mobile.inspectorBtn')}
-      >
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-          <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z" />
-        </svg>
-        {#if hasSelection}
-          <span class="sel-dot"></span>
-        {/if}
-      </button>
-
-      <button
-        type="button"
-        class="glass-pill console-fab"
+        class="dock-btn"
         class:has-err={ui.mobileUnreadErrors > 0}
-        onclick={toggleConsoleDrawer}
+        title={t('mobile.consoleBtn')}
         aria-label={t('mobile.consoleBtn')}
+        onclick={toggleConsoleDrawer}
       >
         <span class="console-prompt">&gt;_</span>
-        <span>{t('mobile.consoleBtn')}</span>
         {#if ui.mobileUnreadErrors > 0}
           <span class="err-dot">{ui.mobileUnreadErrors > 9 ? '9+' : ui.mobileUnreadErrors}</span>
         {/if}
       </button>
-    </div>
+
+      <!-- 2 & 3. Flag & Construct (or Spawn when room status is empty/lost) -->
+      {#if session.worldStatus === 'empty' || session.worldStatus === 'lost'}
+        <button
+          type="button"
+          class="dock-btn"
+          class:active={ui.mode === 'spawn'}
+          title={t('world.tool.spawn')}
+          aria-label={t('world.tool.spawn')}
+          onclick={() => setMode('spawn')}
+        >
+          <img src="/icons/cube.svg" alt="" />
+        </button>
+      {:else}
+        <button
+          type="button"
+          class="dock-btn"
+          class:active={ui.mode === 'flag' || ui.mode === 'moveFlag'}
+          title={t('world.tool.flag')}
+          aria-label={t('world.tool.flag')}
+          onclick={() => setMode('flag')}
+        >
+          <img src="/icons/flag.svg" alt="" />
+        </button>
+        <button
+          type="button"
+          class="dock-btn"
+          class:active={ui.mode === 'construct'}
+          title={t('world.tool.construct')}
+          aria-label={t('world.tool.construct')}
+          onclick={() => setMode('construct')}
+        >
+          <img src="/icons/cube.svg" alt="" />
+        </button>
+      {/if}
+
+      <!-- 4. 24h Room History Replay -->
+      <button
+        type="button"
+        class="dock-btn"
+        class:active={historyOpen}
+        title={t('world.left.replayHistory')}
+        aria-label={t('world.left.replayHistory')}
+        onclick={toggleHistory}
+      >
+        <img src="/icons/ic_videocam_white_36px.svg" alt="" />
+      </button>
+
+      <!-- 5. Auto-Layout Preview -->
+      <button
+        type="button"
+        class="dock-btn"
+        class:active={planner.previewEnabled || planner.editorOpen}
+        title={t('world.left.autoLayout')}
+        aria-label={t('world.left.autoLayout')}
+        onclick={() => planner.togglePreview()}
+      >
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+          <path d="M3 3h8v8H3V3zm2 2v4h4V5H5zm8-2h8v8h-8V3zm2 2v4h4V5h-4zM3 13h8v8H3v-8zm2 2v4h4v-4H5zm10 0h2v2h2v2h-2v2h-2v-2h-2v-2h2v-2z" />
+        </svg>
+      </button>
+
+      <!-- 6. Room Grid View Switcher (1R / 4R / 9R) -->
+      <button
+        type="button"
+        class="dock-btn text-dock"
+        class:active={currentGridSide > 1}
+        title={t('mobile.detailRoomsTitle')}
+        aria-label={t('mobile.detailRoomsTitle')}
+        onclick={cycleRoomGridView}
+      >
+        {t('mobile.roomMode', { n: currentGridSide * currentGridSide })}
+      </button>
+
+      <!-- 7. Display Options -->
+      <button
+        type="button"
+        class="dock-btn"
+        title={t('world.displayOptions')}
+        aria-label={t('world.displayOptions')}
+        onclick={() => (ui.displayOptionsOpen = true)}
+      >
+        <img src="/icons/cog.svg" alt="" />
+      </button>
+    </nav>
   {/if}
 
   <!-- Floating Thumb-Friendly 8-Way Creep D-Pad (auto-shows when an owned Creep / PC is selected) -->
-  {#if controllableUnit && ui.mobileDrawer === 'inspector' && !ui.mobileInspectorExpanded}
-    <div class="float-dpad" class:landscape-dpad={ui.isLandscape} class:collapsed={dpadCollapsed}>
+  {#if controllableUnit && ui.mobileDrawer === 'inspector' && (ui.isLandscape || inspectorHeightPct < 68)}
+    <div
+      class="float-dpad"
+      class:landscape-dpad={ui.isLandscape}
+      class:collapsed={dpadCollapsed}
+      style={ui.isLandscape
+        ? `right:calc(var(--sar) + ${sideDrawerWidthPx + 14}px);`
+        : `bottom:calc(${inspectorHeightPct}dvh + 10px);`}
+    >
       <button type="button" class="dpad-hdr" onclick={() => (dpadCollapsed = !dpadCollapsed)}>
         <span class="dpad-name">{t('mobile.dpadTitle', { name: controllableUnit.name })}</span>
-        <span class="dpad-tog">{dpadCollapsed ? '▲' : '▼'}</span>
+        <svg class="dpad-tog-ico" class:open={!dpadCollapsed} viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+          <path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
       </button>
       {#if !dpadCollapsed}
         <div class="dpad-grid" role="group" aria-label={t('aside.movePad.ariaLabel')}>
@@ -918,9 +1009,12 @@
                 class:wall
                 class:queued={dpadQueuedDir === cell.dir}
                 disabled={dpadSending}
+                aria-label={cell.labelKey ? t(cell.labelKey) : undefined}
                 onclick={() => onDpadMove(cell.dir)}
               >
-                {cell.arrow}
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style="transform:rotate({cell.angle}deg)">
+                  <path d="M12 19V5m0 0l-5.5 5.5M12 5l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
               </button>
             {/if}
           {/each}
@@ -1035,26 +1129,27 @@
         </div>
       </div>
 
-      <!-- Resources Strip -->
-      <div class="acc-res-grid">
+      <!-- Resources Strip (CR | Pixel, CPU Unlock, Access Key in one unified row) -->
+      <div class="acc-res-bar">
         {#if session.user?.money !== undefined}
-          <button type="button" class="acc-res-card" onclick={() => ((ui.mobileAccountOpen = false), (ui.page = 'market'))}>
+          <button type="button" class="acc-res-item credits" onclick={() => ((ui.mobileAccountOpen = false), (ui.page = 'market'))}>
             <img src="/icons/resource-credits.svg" alt="" />
             <span>{fmtCredits(session.user.money)}</span>
           </button>
         {/if}
         {#if session.isOfficial && session.user?.resources}
-          <button type="button" class="acc-res-card green" onclick={() => ((ui.mobileAccountOpen = false), (ui.page = 'inventory'))}>
-            <img src="/icons/resource-cpu-unlock.svg" alt="" />
-            <span>{session.user.resources.cpuUnlock || 0}</span>
-          </button>
-          <button type="button" class="acc-res-card pink" onclick={() => ((ui.mobileAccountOpen = false), (ui.page = 'inventory'))}>
+          <span class="acc-res-sep" aria-hidden="true"></span>
+          <button type="button" class="acc-res-item pink" onclick={() => ((ui.mobileAccountOpen = false), (ui.page = 'inventory'))}>
             <img src="/icons/resource-pixel.svg" alt="" />
-            <span>{session.user.resources.pixel || 0}</span>
+            <span>{(session.user.resources.pixel || 0).toLocaleString('en-US')}</span>
           </button>
-          <button type="button" class="acc-res-card gold" onclick={() => ((ui.mobileAccountOpen = false), (ui.page = 'inventory'))}>
+          <button type="button" class="acc-res-item green" onclick={() => ((ui.mobileAccountOpen = false), (ui.page = 'inventory'))}>
+            <img src="/icons/resource-cpu-unlock.svg" alt="" />
+            <span>{(session.user.resources.cpuUnlock || 0).toLocaleString('en-US')}</span>
+          </button>
+          <button type="button" class="acc-res-item gold" onclick={() => ((ui.mobileAccountOpen = false), (ui.page = 'inventory'))}>
             <img src="/icons/resource-access-key.svg" alt="" />
-            <span>{session.user.resources.accessKey || 0}</span>
+            <span>{(session.user.resources.accessKey || 0).toLocaleString('en-US')}</span>
           </button>
         {/if}
       </div>
@@ -1066,11 +1161,11 @@
           {#each LOCALE_OPTIONS as opt (opt.value)}
             <button
               type="button"
-              class="chip-btn sm"
+              class="chip-btn sm lang-chip"
               class:active={i18n.locale === opt.value}
               onclick={() => setLocale(opt.value)}
             >
-              {opt.short}
+              <span class="lang-txt" class:cjk={opt.value !== 'en'}>{opt.short}</span>
             </button>
           {/each}
         </div>
@@ -1094,23 +1189,38 @@
     </div>
   {/if}
 
-  <!-- Inspector Slide-Out Drawer (Portrait Bottom Sheet / Landscape Right Drawer) -->
+  <!-- Inspector Slide-Out Drawer (Portrait Draggable Bottom Sheet / Landscape Draggable Right Drawer) -->
   {#if ui.mobileDrawer === 'inspector'}
     <section
       class="mobile-drawer inspector-drawer fade-in"
       class:expanded={ui.mobileInspectorExpanded}
       class:side-drawer={ui.isLandscape}
+      class:dragging={draggingDrawer === 'inspector' || draggingDrawer === 'side'}
+      style={ui.isLandscape ? `width:${sideDrawerWidthPx}px;` : `height:${inspectorHeightPct}dvh;`}
       aria-label={t('mobile.inspectorTitle')}
     >
       {#if !ui.isLandscape}
         <button
           type="button"
           class="sheet-handle-bar"
-          onclick={() => (ui.mobileInspectorExpanded = !ui.mobileInspectorExpanded)}
+          onpointerdown={(e) => onSheetHandleDown(e, 'inspector')}
+          onpointermove={(e) => onSheetHandleMove(e, 'inspector')}
+          onpointerup={(e) => onSheetHandleUp(e, 'inspector')}
+          onpointercancel={(e) => onSheetHandleUp(e, 'inspector')}
           aria-label={ui.mobileInspectorExpanded ? t('mobile.restore') : t('mobile.expand')}
         >
           <span class="sheet-pill"></span>
         </button>
+      {:else}
+        <div
+          class="side-resize-bar"
+          role="separator"
+          aria-orientation="vertical"
+          onpointerdown={onSideHandleDown}
+          onpointermove={onSideHandleMove}
+          onpointerup={onSideHandleUp}
+          onpointercancel={onSideHandleUp}
+        ></div>
       {/if}
 
       <div class="drawer-header">
@@ -1130,7 +1240,7 @@
             <button
               type="button"
               class="dh-btn"
-              onclick={() => (ui.mobileInspectorExpanded = !ui.mobileInspectorExpanded)}
+              onclick={() => toggleDrawerExpand('inspector')}
             >
               {ui.mobileInspectorExpanded ? t('mobile.restore') : t('mobile.expand')}
             </button>
@@ -1157,35 +1267,50 @@
         {#if ui.mode === 'construct'}
           <ConstructBlock />
         {/if}
-        <RoomBlock />
         <ObjectView />
-        {#if !hasSelection && ui.mode !== 'construct'}
+        {#if ui.selectedIds.length === 0 && !ui.selectedId && ui.mode !== 'construct'}
           <div class="inspector-empty">{t('mobile.tapTileHint')}</div>
         {/if}
       </div>
     </section>
   {/if}
 
-  <!-- Console / Memory / Script Slide-Out Drawer (Keyboard-Safe with visualViewport) -->
+  <!-- Console / Memory / Script Slide-Out Drawer (Draggable Height + Keyboard-Safe) -->
   {#if ui.mobileDrawer === 'console'}
     <section
       class="mobile-drawer console-drawer fade-in"
       class:expanded={ui.mobileConsoleExpanded}
       class:side-drawer={ui.isLandscape}
+      class:dragging={draggingDrawer === 'console' || draggingDrawer === 'side'}
       style={keyboardInset > 60
         ? `bottom:${keyboardInset}px;height:${Math.min(ui.visualViewportHeight - 12, ui.isLandscape ? ui.visualViewportHeight - 16 : Math.round(ui.visualViewportHeight * 0.78))}px;`
-        : ''}
+        : ui.isLandscape
+          ? (ui.mobileConsoleExpanded ? '' : `width:${Math.max(360, sideDrawerWidthPx)}px;`)
+          : `height:${consoleHeightPct}dvh;`}
       aria-label={t('mobile.consoleBtn')}
     >
       {#if !ui.isLandscape}
         <button
           type="button"
           class="sheet-handle-bar"
-          onclick={() => (ui.mobileConsoleExpanded = !ui.mobileConsoleExpanded)}
+          onpointerdown={(e) => onSheetHandleDown(e, 'console')}
+          onpointermove={(e) => onSheetHandleMove(e, 'console')}
+          onpointerup={(e) => onSheetHandleUp(e, 'console')}
+          onpointercancel={(e) => onSheetHandleUp(e, 'console')}
           aria-label={ui.mobileConsoleExpanded ? t('mobile.restore') : t('mobile.expand')}
         >
           <span class="sheet-pill"></span>
         </button>
+      {:else}
+        <div
+          class="side-resize-bar"
+          role="separator"
+          aria-orientation="vertical"
+          onpointerdown={onSideHandleDown}
+          onpointermove={onSideHandleMove}
+          onpointerup={onSideHandleUp}
+          onpointercancel={onSideHandleUp}
+        ></div>
       {/if}
 
       <div class="drawer-header console-hdr">
@@ -1208,7 +1333,7 @@
           <button
             type="button"
             class="dh-btn"
-            onclick={() => (ui.mobileConsoleExpanded = !ui.mobileConsoleExpanded)}
+            onclick={() => toggleDrawerExpand('console')}
           >
             {ui.mobileConsoleExpanded ? t('mobile.restore') : t('mobile.expand')}
           </button>
@@ -1507,112 +1632,13 @@
     box-shadow: 0 0 0 1px #000;
   }
 
-  /* Right-edge vertical action rail */
-  .action-rail {
-    position: absolute;
-    top: calc(var(--sat) + 64px);
-    right: calc(var(--sar) + 10px);
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    z-index: 48;
-    transition: right 0.2s ease;
-  }
-  .action-rail.shifted {
-    right: calc(var(--sar) + 334px);
-  }
-  .mhud.landscape .action-rail {
-    top: calc(var(--sat) + 56px);
-    gap: 6px;
-  }
-  .rail-item {
-    position: relative;
-    display: flex;
-    justify-content: flex-end;
-  }
-  .fab {
-    pointer-events: auto;
-    width: 40px;
-    height: 40px;
-    border-radius: 12px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    background: rgba(25, 27, 33, 0.82);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    color: #dfe4ff;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    padding: 0;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.42);
-    transition: background 0.15s, border-color 0.15s, transform 0.1s;
-  }
-  .fab:active {
-    transform: scale(0.94);
-  }
-  .fab.active {
-    background: rgba(63, 81, 181, 0.92);
-    border-color: rgba(140, 158, 255, 0.8);
-    color: #fff;
-  }
-  .fab img {
-    width: 20px;
-    height: 20px;
-    display: block;
-    opacity: 0.92;
-  }
-  .fab.text-fab {
-    font-size: 11px;
-    font-weight: 700;
-    font-family: var(--font-mono);
-  }
-
-  .mode-popout {
-    pointer-events: auto;
-    position: absolute;
-    right: 48px;
-    top: 0;
-    height: 40px;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    padding: 4px;
-    border-radius: 12px;
-    background: rgba(25, 27, 33, 0.94);
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
-  }
-  .mp-btn {
-    height: 32px;
-    padding: 0 10px;
-    border: none;
-    border-radius: 8px;
-    background: transparent;
-    color: #d8ddf0;
-    font-size: 12px;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .mp-btn img {
-    width: 15px;
-    height: 15px;
-  }
-  .mp-btn.active {
-    background: #3f51b5;
-    color: #fff;
-  }
-
   /* Floating capsules (Auto-Layout / History Replay) */
   .float-capsule {
     pointer-events: auto;
     position: absolute;
     left: calc(var(--sal) + 10px);
     right: calc(var(--sar) + 10px);
-    bottom: calc(var(--sab) + 64px);
+    bottom: calc(var(--sab) + 68px);
     display: flex;
     align-items: center;
     gap: 6px;
@@ -1651,6 +1677,13 @@
     cursor: pointer;
     white-space: nowrap;
     flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .cap-btn.ico-only {
+    width: 30px;
+    padding: 0;
   }
   .cap-btn.active,
   .cap-btn.primary {
@@ -1672,6 +1705,10 @@
     cursor: pointer;
     flex-shrink: 0;
     margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
   }
   .replay-range {
     flex: 1;
@@ -1685,99 +1722,122 @@
     white-space: nowrap;
   }
 
-  /* Rate limit pill */
+  /* Rate limit pill (sits cleanly above bottom dock) */
   .rate-limit-pill {
     pointer-events: auto;
     position: absolute;
     right: calc(var(--sar) + 10px);
-    bottom: calc(var(--sab) + 64px);
-    height: 32px;
-    padding: 0 12px;
-    border-radius: 16px;
+    bottom: calc(var(--sab) + 68px);
+    height: 30px;
+    padding: 0 11px;
+    border-radius: 15px;
     border: 1px solid rgba(255, 213, 79, 0.7);
     background: rgba(88, 66, 12, 0.92);
     color: #ffe082;
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 600;
     cursor: pointer;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     z-index: 49;
   }
 
-  /* Minimal bottom-left tick/fps readout */
+  /* Minimal bottom-left tick/fps readout (sits cleanly above bottom dock) */
   .tick-micro {
     pointer-events: none;
     position: absolute;
-    left: calc(var(--sal) + 12px);
-    bottom: calc(var(--sab) + 14px);
+    left: calc(var(--sal) + 10px);
+    bottom: calc(var(--sab) + 68px);
     display: inline-flex;
     align-items: center;
-    gap: 8px;
-    padding: 4px 9px;
-    border-radius: 10px;
+    gap: 7px;
+    padding: 3px 8px;
+    border-radius: 9px;
     background: rgba(18, 20, 25, 0.65);
     color: rgba(220, 226, 245, 0.75);
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 10.5px;
     z-index: 45;
   }
 
-  /* Bottom-right ONLY: Inspector trigger + Console button */
-  .bottom-right {
+  /* Unified Bottom Floating Navigation Dock (all tools + Console in one row) */
+  .bottom-dock {
+    pointer-events: auto;
     position: absolute;
-    right: calc(var(--sar) + 12px);
-    bottom: calc(var(--sab) + 12px);
+    left: calc(var(--sal) + 10px);
+    right: calc(var(--sar) + 10px);
+    bottom: calc(var(--sab) + 10px);
+    max-width: 420px;
+    margin: 0 auto;
+    height: 48px;
+    padding: 4px;
+    border-radius: 16px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(25, 27, 33, 0.88);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 6px 22px rgba(0, 0, 0, 0.52);
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 4px;
     z-index: 50;
   }
-  .inspect-fab {
-    width: 44px;
-    height: 44px;
-    border-radius: 22px;
-    padding: 0;
+  .dock-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 40px;
+    border-radius: 12px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #dfe4ff;
+    display: flex;
+    align-items: center;
     justify-content: center;
+    cursor: pointer;
+    padding: 0;
     position: relative;
+    transition: background 0.14s, border-color 0.14s, transform 0.1s;
   }
-  .inspect-fab.has-sel {
-    border-color: rgba(118, 175, 249, 0.7);
-    color: #9ec8ff;
+  .dock-btn:active {
+    transform: scale(0.93);
+    background: rgba(255, 255, 255, 0.1);
   }
-  .sel-dot {
-    position: absolute;
-    top: 6px;
-    right: 6px;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: #5db4ff;
-    box-shadow: 0 0 6px #5db4ff;
-  }
-  .console-fab {
-    height: 44px;
-    border-radius: 22px;
-    padding: 0 16px;
-    background: rgba(45, 56, 118, 0.92);
-    border-color: rgba(121, 134, 203, 0.65);
+  .dock-btn.active {
+    background: rgba(63, 81, 181, 0.9);
+    border-color: rgba(140, 158, 255, 0.75);
     color: #fff;
-    font-size: 13px;
-    font-weight: 600;
-    position: relative;
+  }
+  .dock-btn img {
+    width: 20px;
+    height: 20px;
+    display: block;
+    opacity: 0.92;
+  }
+  .dock-btn.text-dock {
+    font-size: 12px;
+    font-weight: 700;
+    font-family: var(--font-mono);
   }
   .console-prompt {
     font-family: var(--font-mono);
-    color: #9bb0ff;
+    font-size: 14px;
     font-weight: 700;
+    letter-spacing: -0.5px;
+    color: inherit;
   }
   .err-dot {
-    min-width: 18px;
-    height: 18px;
-    padding: 0 5px;
-    border-radius: 9px;
+    position: absolute;
+    top: 3px;
+    right: 4px;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 4px;
+    border-radius: 8px;
     background: #ff4f4f;
     color: #fff;
-    font-size: 10px;
+    font-size: 9px;
     font-weight: 700;
     display: inline-flex;
     align-items: center;
@@ -1826,9 +1886,13 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .dpad-tog {
-    font-size: 9px;
-    opacity: 0.7;
+  .dpad-tog-ico {
+    flex-shrink: 0;
+    opacity: 0.78;
+    transition: transform 0.16s ease;
+  }
+  .dpad-tog-ico.open {
+    transform: rotate(180deg);
   }
   .dpad-grid {
     display: grid;
@@ -2045,33 +2109,70 @@
   .acc-fill.err {
     background: #ff5154;
   }
-  .acc-res-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
-    gap: 6px;
-    margin-bottom: 12px;
-  }
-  .acc-res-card {
+  .acc-res-bar {
     display: flex;
     align-items: center;
-    justify-content: center;
-    gap: 5px;
-    height: 34px;
+    flex-wrap: nowrap;
+    gap: 2px;
+    padding: 4px 6px;
     border-radius: 8px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    background: #272b36;
+    background: #262a35;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    margin-bottom: 12px;
+  }
+  .acc-res-item {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 28px;
+    padding: 0 5px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
     color: #e4e8f5;
     font-size: 12px;
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
     cursor: pointer;
+    flex: 1 1 auto;
+    min-width: 0;
   }
-  .acc-res-card img {
+  .acc-res-item:active {
+    background: rgba(255, 255, 255, 0.08);
+  }
+  .acc-res-item.credits {
+    flex: 0 0 auto;
+    color: #eef1ff;
+    padding: 0 6px 0 4px;
+  }
+  .acc-res-item img {
+    width: 15px;
     height: 15px;
-    width: auto;
+    object-fit: contain;
+    flex-shrink: 0;
+    display: block;
   }
-  .acc-res-card.green { color: #5bd37d; }
-  .acc-res-card.pink { color: #ff7e82; }
-  .acc-res-card.gold { color: #e2d144; }
+  /* resource-cpu-unlock (52x20) & resource-pixel (70x20) have wide horizontal glow padding;
+     center-crop them so all 4 resource icons match in crisp visual size and spacing */
+  .acc-res-item.green img,
+  .acc-res-item.pink img {
+    width: 17px;
+    height: 17px;
+    object-fit: cover;
+    object-position: center;
+  }
+  .acc-res-sep {
+    width: 1px;
+    height: 16px;
+    background: rgba(255, 255, 255, 0.12);
+    flex-shrink: 0;
+    margin: 0 2px;
+  }
+  .acc-res-item.green { color: #5bd37d; }
+  .acc-res-item.pink { color: #ff7e82; }
+  .acc-res-item.gold { color: #e2d144; }
   .acc-lang-row {
     display: flex;
     align-items: center;
@@ -2090,6 +2191,19 @@
     display: flex;
     gap: 5px;
   }
+  .lang-chip {
+    min-width: 36px;
+    justify-content: center;
+    padding: 0 10px;
+    line-height: 1;
+  }
+  .lang-txt {
+    display: inline-block;
+    line-height: 1;
+  }
+  .lang-txt.cjk {
+    transform: translateY(-1px);
+  }
   .acc-links {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -2106,6 +2220,7 @@
     cursor: pointer;
   }
   .acc-links button.danger {
+    grid-column: 1 / -1;
     background: rgba(140, 42, 42, 0.45);
     border-color: rgba(255, 115, 120, 0.35);
     color: #ffb3b5;
@@ -2168,21 +2283,39 @@
   }
 
   .sheet-handle-bar {
-    height: 20px;
-    flex: 0 0 20px;
+    height: 24px;
+    flex: 0 0 24px;
     border: none;
     background: transparent;
     display: flex;
     align-items: center;
     justify-content: center;
-    cursor: pointer;
+    cursor: ns-resize;
+    touch-action: none;
     padding: 0;
+    user-select: none;
   }
   .sheet-pill {
-    width: 38px;
+    width: 44px;
     height: 4px;
     border-radius: 2px;
-    background: rgba(255, 255, 255, 0.25);
+    background: rgba(255, 255, 255, 0.3);
+    transition: width 0.12s, background-color 0.12s;
+  }
+  .mobile-drawer.dragging .sheet-pill,
+  .sheet-handle-bar:active .sheet-pill {
+    width: 60px;
+    background: rgba(121, 134, 203, 0.9);
+  }
+  .side-resize-bar {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 10px;
+    cursor: ew-resize;
+    touch-action: none;
+    z-index: 5;
   }
 
   .drawer-header {
@@ -2249,8 +2382,26 @@
     -webkit-overflow-scrolling: touch;
   }
   .inspector-scroll {
-    background: #2d2d2d;
-    padding: 2px 4px 12px;
+    background: #25272e;
+    padding: 6px 8px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .inspector-scroll :global(.aside-block) {
+    border-radius: 6px;
+    overflow: hidden;
+    background: #2b2d35;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    flex-shrink: 0;
+  }
+  .inspector-scroll :global(.aside-block-header) {
+    padding: 7px 10px;
+    font-size: 11px;
+    border-top: none;
+  }
+  .inspector-scroll :global(.aside-block-content) {
+    padding: 8px 10px 10px;
   }
   .inspector-empty {
     padding: 24px 16px;

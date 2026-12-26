@@ -1017,8 +1017,16 @@
     flex-shrink: 0;
   }
   :global(html.is-mobile) .split-shell {
-    margin: 10px auto calc(var(--sab) + 10px);
-    padding: 0 10px;
+    margin: 8px auto calc(var(--sab) + 8px);
+    padding: 0 8px;
+  }
+  :global(html.is-mobile) .conv-item {
+    padding: 8px 10px;
+    gap: 10px;
+  }
+  :global(html.is-mobile) .message-badge {
+    width: 34px;
+    height: 34px;
   }
   :global(html.is-mobile) .split .sidebar {
     width: 100%;

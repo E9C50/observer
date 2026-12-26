@@ -19,20 +19,20 @@
     dir: number; // 0 = center cell
     dx: number;
     dy: number;
-    arrow: string;
+    angle: number;
     labelKey?: AsideKey;
   }
 
   const GRID: DirCell[] = [
-    { dir: 8, dx: -1, dy: -1, arrow: '↖', labelKey: 'aside.movePad.dir.8' },
-    { dir: 1, dx: 0, dy: -1, arrow: '↑', labelKey: 'aside.movePad.dir.1' },
-    { dir: 2, dx: 1, dy: -1, arrow: '↗', labelKey: 'aside.movePad.dir.2' },
-    { dir: 7, dx: -1, dy: 0, arrow: '←', labelKey: 'aside.movePad.dir.7' },
-    { dir: 0, dx: 0, dy: 0, arrow: '•' },
-    { dir: 3, dx: 1, dy: 0, arrow: '→', labelKey: 'aside.movePad.dir.3' },
-    { dir: 6, dx: -1, dy: 1, arrow: '↙', labelKey: 'aside.movePad.dir.6' },
-    { dir: 5, dx: 0, dy: 1, arrow: '↓', labelKey: 'aside.movePad.dir.5' },
-    { dir: 4, dx: 1, dy: 1, arrow: '↘', labelKey: 'aside.movePad.dir.4' },
+    { dir: 8, dx: -1, dy: -1, angle: -45, labelKey: 'aside.movePad.dir.8' },
+    { dir: 1, dx: 0, dy: -1, angle: 0, labelKey: 'aside.movePad.dir.1' },
+    { dir: 2, dx: 1, dy: -1, angle: 45, labelKey: 'aside.movePad.dir.2' },
+    { dir: 7, dx: -1, dy: 0, angle: -90, labelKey: 'aside.movePad.dir.7' },
+    { dir: 0, dx: 0, dy: 0, angle: 0 },
+    { dir: 3, dx: 1, dy: 0, angle: 90, labelKey: 'aside.movePad.dir.3' },
+    { dir: 6, dx: -1, dy: 1, angle: -135, labelKey: 'aside.movePad.dir.6' },
+    { dir: 5, dx: 0, dy: 1, angle: 180, labelKey: 'aside.movePad.dir.5' },
+    { dir: 4, dx: 1, dy: 1, angle: 135, labelKey: 'aside.movePad.dir.4' },
   ];
 
   let queuedDir = $state<number | null>(null);
@@ -74,7 +74,15 @@
   <div class="mp-head">
     <span class="label">{t('aside.movePad.title')}</span>
     {#if queuedDir !== null}
-      <span class="mp-queued">{t('aside.movePad.queued', { arrow: GRID.find((c) => c.dir === queuedDir)?.arrow ?? '' })}</span>
+      {@const qCell = GRID.find((c) => c.dir === queuedDir)}
+      <span class="mp-queued">
+        {t('aside.movePad.queued', { arrow: '' }).trim()}
+        {#if qCell}
+          <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" style="transform:rotate({qCell.angle}deg);vertical-align:-1.5px;margin-left:2px">
+            <path d="M12 19V5m0 0l-5.5 5.5M12 5l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        {/if}
+      </span>
     {:else if fatigue > 0}
       <span class="mp-warn">{t('aside.movePad.fatigue', { fatigue })}</span>
     {:else}
@@ -104,7 +112,9 @@
             : t('aside.movePad.moveTip', { dirName, dir: cell.dir, x: nx, y: ny })}
           onclick={() => onMove(cell)}
         >
-          {cell.arrow}
+          <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" style="transform:rotate({cell.angle}deg)">
+            <path d="M12 19V5m0 0l-5.5 5.5M12 5l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
         </button>
       {/if}
     {/each}

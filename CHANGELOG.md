@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.0.17
+
+### Mobile UI Overhaul, High-DPI Rendering Sharpness, Unified Bottom Dock & Live Room Previews
+- **Retina Sharpness & Multi-Room View Switcher (`MultiRoomRenderer.js`, `text.js`, `WorldView.ts`, `MapLayer.ts`, `config.ts`)**:
+  - Unlocked full native 3x Retina device pixel ratio, WebGL2 mipmaps + 4x anisotropic filtering, 1024px terrain resolution, 2x BitmapFont resolution, and high-res room/flag label rasterization (min 14px) to eliminate blurriness on zoomed-out mobile rooms.
+  - Turned the mobile `1R / 4R / 9R` button into an active camera grid-view switcher (`focusRoomGrid`) that automatically zooms and centers 1×1, 2×2, or 3×3 rooms into frame and renders all target rooms simultaneously in full detail.
+- **Unified Bottom Dock, Account Popover & Freely Draggable Drawers (`MobileHud.svelte`)**:
+  - Replaced the right-edge action rail and info (`i`) button with a single uniform 7-button bottom floating dock ordered left-to-right: **Console (`>_`) → Flag → Construct → 24h History Replay → Auto-Layout Preview → 1R/4R/9R View → Display Options**.
+  - Added freely draggable vertical/horizontal resize handles to both the Inspector and Console/Memory/Script drawers, with the floating 8-way Move D-Pad smoothly tracking the Inspector top edge and defaulting to collapsed until tapped.
+  - Reordered the Account popover resource strip into a single centered row (`Credits (full comma-separated) | Pixel | CPU Unlock | Access Key`) with consistent icon sizing and vertically centered trilingual (`EN / 简 / 繁`) switchers.
+- **Flat Balanced Mobile Inspector & Compact Pages (`ObjectView.svelte`, `StoreView.svelte`, `SignBox.svelte`, `RoomThumbnail.svelte`, `Profile.svelte`, `Market.svelte`, `Login.svelte`)**:
+  - Flattened mobile Inspector cards with hairline dividers, fixed Creep right-column Body to strictly 10 dots per row (50 parts = 5×10) while giving maximum width to left metadata, adopted full-width 2-column storage grids, hid redundant mobile Room/MovePad blocks, and fixed Controller `SignBox` button overlap.
+  - Upgraded `RoomThumbnail.svelte` to live `roomMap2` WebSocket subscriptions so Profile & Overview rooms display real-time green/red/yellow room layouts in a compact 3-column grid across shards.
+  - Tightened mobile density across Profile, Overview, Market (centered vivid hero resource icon inside scoped orders modal), Power Creeps, Inventory, Leaderboard, Messages, Settings, and Login (compact scrollable server list).
+- **Cross-Platform Vector SVG Icons (`Game.svelte`, `SideMenu.svelte`, `MobileHud.svelte`, `CreepMovePad.svelte`, `ObjectView.svelte`, `Console.svelte`)**:
+  - Replaced all 8-way D-pad arrows, Spawn direction arrows, History Replay controls, Console history triggers, and status glyphs with pure inline SVGs so iOS never turns them into Apple Color Emoji tiles.
+  - Unified the Back-to-Map icon across all mobile pages and the SideMenu `World` icon to the circular wireframe grid-globe icon.
+
 ## v0.0.16
 
 ### Mobile Support (Android ARM64 APK & iOS ARM64 IPA) — Map-First Floating HUD & Touch Drawers

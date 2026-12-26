@@ -1752,15 +1752,75 @@
     color: #fff;
   }
   :global(html.is-mobile) .inv-body {
-    padding: 0 10px;
-    margin-top: 12px;
+    padding: 0 8px;
+    margin-top: 8px;
+    gap: 8px;
   }
-  :global(html.is-mobile) .deco-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
+  :global(html.is-mobile) .res-pills {
+    gap: 8px;
+    padding: 3px 8px;
+    font-size: 11.5px;
+  }
+  :global(html.is-mobile) .res-pill img {
+    height: 13px;
+  }
+  :global(html.is-mobile) .hdr-btn {
+    padding: 5px 10px;
+    font-size: 11px;
+  }
+  :global(html.is-mobile) .toolbar {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+  :global(html.is-mobile) .cat-tab {
+    padding: 4px 8px;
+    font-size: 11px;
+    gap: 4px;
+  }
+  :global(html.is-mobile) .filters-right {
+    width: 100%;
+    gap: 6px;
+  }
+  :global(html.is-mobile) .flt-sel,
+  :global(html.is-mobile) .flt-search {
+    height: 28px;
+    font-size: 11.5px;
   }
   :global(html.is-mobile) .flt-search {
     width: 100%;
-    flex: 1 1 120px;
+    flex: 1 1 110px;
+  }
+  :global(html.is-mobile) .deco-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  :global(html.is-mobile) .card-preview {
+    padding: 8px;
+  }
+  :global(html.is-mobile) .card-preview img.round {
+    width: 58px;
+    height: 58px;
+  }
+  :global(html.is-mobile) .type-pill {
+    top: 4px;
+    left: 4px;
+    font-size: 8.5px;
+    padding: 1px 4px;
+  }
+  :global(html.is-mobile) .active-dot {
+    top: 5px;
+    right: 5px;
+    width: 6px;
+    height: 6px;
+  }
+  :global(html.is-mobile) .card-foot {
+    padding: 6px 6px;
+    gap: 6px;
+  }
+  :global(html.is-mobile) .card-name {
+    font-size: 11px;
+  }
+  :global(html.is-mobile) .card-sub {
+    font-size: 9.5px;
   }
 </style>

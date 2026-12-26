@@ -1941,6 +1941,7 @@
 
 <style>
   .market-page {
+    position: relative;
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -3394,76 +3395,328 @@
     cursor: not-allowed;
   }
 
-  /* Smartphone portrait & landscape adaptation */
-  :global(html.is-mobile) .mh-inner,
-  :global(html.is-mobile) .all-orders-wrap,
-  :global(html.is-mobile) .pane-container {
-    padding-left: 10px;
-    padding-right: 10px;
-  }
-  :global(html.is-mobile) .fab-back {
+  /* Smartphone portrait & landscape adaptation — dense, compact layout */
+  :global(html.is-mobile) .fab-back,
+  :global(html.is-mobile) .mh-desc {
     display: none;
   }
   :global(html.is-mobile) .mh-inner {
-    flex-wrap: wrap;
+    min-height: 0;
+    padding: 6px 10px 0;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 4px 8px;
+  }
+  :global(html.is-mobile) .mh-left {
+    grid-column: 1 / -1;
+    width: 100%;
     gap: 8px;
   }
+  :global(html.is-mobile) .mh-brand {
+    width: 100%;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  :global(html.is-mobile) .mh-brand h1 {
+    font-size: 15px;
+    font-weight: 600;
+  }
+  :global(html.is-mobile) .credits-pill {
+    padding: 3px 8px;
+    font-size: 12px;
+    gap: 5px;
+  }
+  :global(html.is-mobile) .cr-ico {
+    width: 13px;
+    height: 13px;
+  }
+  :global(html.is-mobile) .mh-tabs {
+    grid-column: 1;
+    gap: 2px;
+    overflow-x: auto;
+  }
+  :global(html.is-mobile) .mh-tab {
+    padding: 6px 10px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  :global(html.is-mobile) .refresh-btn {
+    grid-column: 2;
+    padding: 4px 9px;
+    font-size: 11px;
+    margin-bottom: 4px;
+  }
+
+  :global(html.is-mobile) .market-scroll {
+    padding: 8px 8px calc(var(--sab) + 22px);
+  }
+  :global(html.is-mobile) .all-orders-wrap,
+  :global(html.is-mobile) .pane-container {
+    padding: 0;
+    gap: 8px;
+  }
+
+  /* Compact 3-column account resources row */
   :global(html.is-mobile) .acct-resources {
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  :global(html.is-mobile) .tile-row.cols-7,
-  :global(html.is-mobile) .tile-row.cols-6 {
+    display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
+    padding: 2px 0 0;
+  }
+  :global(html.is-mobile) .acct-card {
+    width: auto;
+    padding: 7px 4px;
+    gap: 3px;
+    background: #22242b;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 6px;
+  }
+  :global(html.is-mobile) .acct-ico {
+    width: 28px;
+    height: 28px;
+  }
+  :global(html.is-mobile) .acct-name {
+    font-size: 11px;
+    text-align: center;
+    line-height: 1.2;
+  }
+  :global(html.is-mobile) .acct-counts {
+    font-size: 9.5px;
+    gap: 3px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  :global(html.is-mobile) .shard-ray-bar {
+    margin: 0;
+    gap: 8px;
+  }
+  :global(html.is-mobile) .shard-select {
+    padding: 3px 8px;
+    font-size: 11.5px;
+  }
+  :global(html.is-mobile) .filter-bar {
+    flex-wrap: nowrap;
+    gap: 8px;
+    justify-content: space-between;
+  }
+  :global(html.is-mobile) .mkt-search {
+    width: auto;
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 28px;
+    font-size: 11.5px;
+    padding: 0 8px;
+  }
+  :global(html.is-mobile) .mkt-check {
+    font-size: 11px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  /* Compact resource grids & tiles */
+  :global(html.is-mobile) .cat-section {
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+  :global(html.is-mobile) .cat-head h3 {
+    margin: 6px 0 0;
+    font-size: 12.5px;
+    color: rgba(255, 255, 255, 0.45);
+  }
+  :global(html.is-mobile) .tile-row.cols-7,
+  :global(html.is-mobile) .tile-row.cols-6,
+  :global(html.is-mobile) .tile-row.wrap {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
   }
   :global(html.is-mobile) .tile-row.cols-5,
   :global(html.is-mobile) .tile-row.cols-4 {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
   }
   :global(html.is-mobile) .matrix-headers,
   :global(html.is-mobile) .tile-spacer {
     display: none;
   }
-  :global(html.is-mobile) .filter-bar {
-    flex-wrap: wrap;
-    gap: 8px;
+  :global(html.is-mobile) .mkt-tile {
+    border-radius: 5px;
+    box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
+    border: 1px solid rgba(255, 255, 255, 0.04);
   }
-  :global(html.is-mobile) .mkt-search {
-    width: 100%;
-    flex: 1 1 100%;
+  :global(html.is-mobile) .tile-mineral {
+    height: 76px;
+    padding: 5px 3px 5px;
+    gap: 2px;
   }
+  :global(html.is-mobile) .tile-svg-box {
+    width: 34px;
+    height: 34px;
+  }
+  :global(html.is-mobile) .tile-svg-box.raw .tile-svg,
+  :global(html.is-mobile) .tile-svg-box.bar .tile-svg,
+  :global(html.is-mobile) .tile-svg-box.commodity .tile-svg {
+    width: 26px;
+    height: 26px;
+  }
+  :global(html.is-mobile) .tile-svg-box.mineral .tile-svg {
+    width: 32px;
+    height: 32px;
+  }
+  :global(html.is-mobile) .tile-svg-box.commodity {
+    height: 34px;
+  }
+  :global(html.is-mobile) .tile-square {
+    height: 74px;
+    padding: 5px 3px;
+    gap: 2px;
+  }
+  :global(html.is-mobile) .tile-rect {
+    height: 54px;
+    padding: 0 6px 0 4px;
+    gap: 4px;
+  }
+  :global(html.is-mobile) .rect-svg-box {
+    width: 30px;
+    height: 30px;
+  }
+  :global(html.is-mobile) .rect-svg-box .tile-svg {
+    width: 24px;
+    height: 24px;
+  }
+  :global(html.is-mobile) .compound-bg {
+    width: 38px;
+    height: 54px;
+  }
+  :global(html.is-mobile) .compound-sym {
+    width: 34px;
+    font-size: 14px;
+  }
+  :global(html.is-mobile) .boost-bg {
+    width: 40px;
+    height: 40px;
+  }
+  :global(html.is-mobile) .boost-formula {
+    margin: 4px 0 1px;
+    font-size: 13.5px;
+  }
+  :global(html.is-mobile) .tile-label {
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.2;
+  }
+  :global(html.is-mobile) .tile-label.small {
+    font-size: 10px;
+  }
+  :global(html.is-mobile) .tile-counts {
+    font-size: 9px;
+    gap: 2px;
+  }
+
+  /* Compact Resource Orders Dialog (scoped inside .market-page so mobile top bar never overlaps it) */
   :global(html.is-mobile) .dlg-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 40;
     padding: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    background: #18191d;
   }
   :global(html.is-mobile) .dlg-container {
     width: 100%;
     max-width: 100%;
-    height: 100%;
-    max-height: 100dvh;
+    min-height: 100%;
+    margin: 0;
     border-radius: 0;
-    padding: calc(var(--sat) + 12px) 12px calc(var(--sab) + 20px);
+    padding: 10px 10px calc(var(--sab) + 22px);
+    box-shadow: none;
+  }
+  :global(html.is-mobile) .dlg-host {
+    margin: 0;
+    width: 100%;
+    max-width: 100%;
+    min-height: 0;
   }
   :global(html.is-mobile) .dlg-close {
-    top: calc(var(--sat) + 10px);
+    top: 10px;
     right: 10px;
+    width: 24px;
+    height: 24px;
+  }
+  :global(html.is-mobile) .dlg-img:not(.icon-hero) {
+    width: 110px;
+    height: 110px;
+    top: 10px;
+    left: 10px;
+    opacity: 0.14;
+  }
+  :global(html.is-mobile) .dlg-img.icon-hero {
+    opacity: 1;
+    position: relative;
+    top: 0;
+    left: 0;
+    width: 52px;
+    height: 52px;
+    margin: 4px auto 8px;
+    background-position: center;
+    background-size: contain;
+  }
+  :global(html.is-mobile) .dlg-name {
+    font-size: 26px;
+    line-height: 32px;
+    margin: 4px auto 4px;
+    text-align: center;
+  }
+  :global(html.is-mobile) .dlg-full-name {
+    font-size: 16px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.85);
+    line-height: 22px;
+    margin: 0 auto 6px;
+    text-align: center;
+  }
+  :global(html.is-mobile) .dlg-actions {
+    margin: 4px 0;
+    flex-wrap: wrap;
+  }
+  :global(html.is-mobile) .dlg-refresh-btn,
+  :global(html.is-mobile) .dlg-place-btn {
+    font-size: 12px;
+    padding: 0 10px;
+    line-height: 26px;
   }
   :global(html.is-mobile) .dlg-sec-head {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
+    margin: 14px 0 8px;
+    font-size: 15px;
+    line-height: 20px;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  :global(html.is-mobile) .dlg-sec-head span {
+    font-size: 12px;
+    margin-left: 6px;
   }
   :global(html.is-mobile) .dlg-room {
-    width: 100%;
-    display: flex;
+    width: auto;
+    font-size: 12px;
+    display: inline-flex;
     align-items: center;
     gap: 6px;
   }
-  :global(html.is-mobile) .dlg-room input {
-    flex: 1;
-    min-width: 0;
-    height: 34px;
+  :global(html.is-mobile) .dlg-room input[type='text'] {
+    width: 82px;
+    height: 28px;
+    margin-left: 0;
+    font-size: 11px;
+  }
+  :global(html.is-mobile) .om-table {
+    max-height: none;
+    margin: 0;
   }
   /* Card-based order rows on mobile (no awkward horizontal table scroll) */
   :global(html.is-mobile) .om-header-row {
@@ -3473,32 +3726,39 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px 12px;
+    gap: 4px 10px;
     height: auto;
-    padding: 10px 12px;
-    margin-bottom: 8px;
-    border-radius: 10px;
+    min-height: 0;
+    padding: 7px 10px;
+    margin-bottom: 5px;
+    border-radius: 8px;
     background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.07);
   }
   :global(html.is-mobile) .om-cell {
     width: auto !important;
     flex: 0 0 auto !important;
     padding: 0 !important;
     text-align: left !important;
+    font-size: 12px;
   }
   :global(html.is-mobile) .om-cell._id {
     flex: 1 1 100% !important;
-    font-size: 11px;
+    font-size: 10px;
     opacity: 0.65;
   }
   :global(html.is-mobile) .om-cell._act {
     margin-left: auto;
   }
   :global(html.is-mobile) .deal-btn {
-    padding: 6px 16px;
-    font-size: 12px;
-    border-radius: 14px;
+    padding: 4px 12px;
+    font-size: 11.5px;
+    border-radius: 12px;
+  }
+  :global(html.is-mobile) .mkt-table th,
+  :global(html.is-mobile) .mkt-table td {
+    padding: 6px 7px;
+    font-size: 11.5px;
   }
   :global(html.is-mobile) .mkt-modal-backdrop {
     padding: 10px;
@@ -3508,7 +3768,8 @@
     max-height: calc(100dvh - var(--sat) - var(--sab) - 24px);
     overflow-y: auto;
     border-radius: 12px;
-    padding: 16px;
+    padding: 14px;
+    gap: 10px;
   }
   :global(html.is-mobile) .mm-meta-strip.cols-4 {
     grid-template-columns: repeat(2, minmax(0, 1fr));

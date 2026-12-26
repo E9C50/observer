@@ -93,4 +93,16 @@
     border-radius: 50%;
     background: #333;
   }
+  :global(html.is-mobile) .punch-item {
+    width: 40px;
+    height: 44px;
+  }
+  :global(html.is-mobile) .punch-line {
+    left: 20px;
+    height: 7px;
+  }
+  :global(html.is-mobile) .punch-circle {
+    width: 32px;
+    height: 32px;
+  }
 </style>

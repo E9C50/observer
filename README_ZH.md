@@ -2,7 +2,7 @@
 
 [English](README.md) | **简体中文**
 
-一个基于 **Tauri 2 + Svelte 5 + TypeScript + PixiJS 7 (WebGL)** 构建的高性能跨平台 **Screeps** 桌面客户端（支持 **Windows / macOS / Linux**）。
+一个基于 **Tauri 2 + Svelte 5 + TypeScript + PixiJS 7 (WebGL)** 构建的高性能跨平台 **Screeps** 客户端（支持 **Windows / macOS / Linux / Android / iOS**）。
 
 它在 **1:1 还原官方客户端视觉质感、光照 Shader 与完整游戏页面** 的基础上，彻底打破了「世界地图 / 单房间」割裂视角，并提供 **最多 5×5（25 房间）同屏实时渲染**、**房间自动布局规划器**、**Memory Treemap 区块分析**、**24 小时历史回放**、**控制台分屏与自定义快捷按钮**、**市场快捷下单**、**断线自动重连** 以及 **English / 简体中文 / 繁體中文** 原生多语言支持。
 
@@ -31,6 +31,14 @@
 
 ![1:1 官方市场资源订单 Quick Buy 快捷下单与 Market History 交易历史](docs/screenshots/03-market-quick-deal.jpg)
 
+### 4. 移动端适配（Android & iOS）——全屏大地图悬浮 HUD、可拖拽抽屉与原生触控交互
+基于同一套 WebGL 引擎深度重构移动端体验，支持 **3× Retina 原生高清渲染**、**双指缩放平移** 与手机端专属悬浮交互：
+- **统一底部悬浮导航栏**：将 **控制台 (`>_`)**、**旗帜**、**建造**、**24h 历史回放（纯矢量 SVG 按钮）**、**自动布局预览**、**`1R / 4R / 9R` 多房视角自动居中切换** 与 **显示设置** 整合为底部单排同风格工具栏，地图四周视野通透无遮挡；
+- **可自由拖拽调高抽屉 & 8 方向 SVG 九宫格**：详情抽屉与控制台/内存/脚本抽屉顶部支持自由拖拽调整高度；扁平化 Creep 详情（严格 **5×10 Body 网格**）搭配默认收起、点开即用的 8 方向矢量 SVG 手动移动键盘；
+- **紧凑移动端功能页 & 实时 `roomMap2` 房间缩略图**：个人资料页与概览页支持 3 列实时红绿点房间预览，紧凑高效的市场页与快捷下单弹窗，且全站子页面与侧边栏统一采用圆形网格地球图标返回地图：
+
+![移动端实机效果图：1R 高清房间与 24h 历史回放/底部导航栏、扁平 Creep 详情与 SVG 八方向九宫格、个人资料页实时 roomMap2 缩略图、紧凑市场页](docs/screenshots/04-mobile-showcase.jpg)
+
 ---
 
 ## 与官方客户端的全部差异与增强对比
@@ -52,6 +60,7 @@ Screeps Observer 在保留官方客户端原有视觉风格与全部核心功能
 | **服务器切换与网络韧性** | 官方客户端切换私服不便，断线或限流常需手动刷新/重登 | **居中双栏统一登录器**，支持官方服（`screeps.com` / `Season` / `PTR`）与任意第三方私服自由添加、隐藏与自定义排序；私服注册直接支持邮箱与 **1:1 官方徽章编辑器**（并支持随时修改徽章）；内置 Rust `sproxy://` 无 CORS 代理与磁盘缓存；**WebSocket 断线自动重连、Token 静默刷新与休眠唤醒恢复**；内置**官服逐端点限流监测**，触发限流时右下角弹出黄色告警按钮一键跳转官方 2 小时临时解限页并自动复检 |
 | **视觉细节与叠加增强** | 仅左上角显示房间名；高缩放下 `RoomVisual` 易发虚 | **房间四角均显示房间名**；安全模式在简略图与详细图均以屏幕像素等宽细黄框清晰标识且不遮挡房名；`RoomVisual` 按视口物理像素 1:1 动态重采样保持高倍缩放锐利；完整支持官方**自定义徽章皮肤、世界地图皮肤、房间地形/涂鸦皮肤、Creep 皮肤**及 **Inventory 皮肤管理页**与私服 `welcomeText` 公告弹窗 |
 | **界面语言（i18n）** | 仅英文（English） | **原生支持 English / 简体中文 / 繁體中文**（1,388 条强类型三语词条覆盖全部页面与弹窗），首次启动自动匹配系统语言，支持在登录页、顶栏、设置页即时无刷新切换 |
+| **移动端支持（Android & iOS）** | ❌ 仅桌面 / 网页端 | ✅ **原生 Tauri 2 Android APK & iOS IPA**：全屏大地图视口、3× Retina 高清渲染、双指缩放平移、统一 7 键底部悬浮导航栏、`1R / 4R / 9R` 自动居中视角切换、顶部可自由拖拽调高的详情与控制台/内存/脚本抽屉、8 方向矢量 SVG 移动九宫格，以及全套移动端紧凑游戏页与实时 `roomMap2` 缩略图 |
 
 ---
 
@@ -76,6 +85,8 @@ Screeps Observer 在保留官方客户端原有视觉风格与全部核心功能
 - **macOS（Apple Silicon）**：`_aarch64.dmg`
 - **macOS（Intel）**：`_x64.dmg`
 - **Linux**：`.deb`、`.AppImage` 或 `.rpm`
+- **Android（ARM64）**：`_android-arm64.apk`
+- **iOS（未签名 IPA，支持 AltStore / Sideloadly / Xcode 安装）**：`_ios-unsigned.ipa`
 
 ---
 
@@ -112,7 +123,7 @@ npm run tauri:build
 
 ### 自动化构建与发布（GitHub Actions）
 - [`.github/workflows/ci.yml`](.github/workflows/ci.yml)：每次推送到 `main` 或 PR 自动执行 `npm run check`、`npm run build` 与 `cargo check`。
-- [`.github/workflows/release.yml`](.github/workflows/release.yml)：推送 `v*` 标签（如 `git tag v0.0.14 && git push origin v0.0.14`）或手动触发时，自动构建 **Windows**、**macOS（单台 `macos-latest` 顺序构建 Apple Silicon + Intel 双架构）** 与 **Linux** 安装包并发布 GitHub Release。
+- [`.github/workflows/release.yml`](.github/workflows/release.yml)：推送 `v*` 标签（如 `git tag v0.0.17 && git push origin v0.0.17`）或手动触发时，自动构建 **Windows**、**macOS（单台 `macos-latest` 顺序构建 Apple Silicon + Intel 双架构）**、**Linux**、**Android ARM64 APK** 与 **iOS ARM64 未签名 IPA** 安装包并发布 GitHub Release。
 
 ---
 

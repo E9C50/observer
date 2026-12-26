@@ -1438,33 +1438,202 @@
   .md-btn.danger { background: #b73b3b; color: #fff; }
 
   :global(html.is-mobile) .page-scroll {
-    padding-bottom: calc(var(--sab) + 24px);
+    padding-bottom: calc(var(--sab) + 20px);
   }
   :global(html.is-mobile) .game-overview,
   :global(html.is-mobile) .game-overview-room {
-    padding: 0 10px;
+    margin: 8px auto 0;
+    padding: 0 8px;
   }
   :global(html.is-mobile) .fab-back {
     display: none;
   }
-  :global(html.is-mobile) .overview-gcl,
-  :global(html.is-mobile) .overview-power {
-    flex-direction: column;
-    align-items: stretch;
+  :global(html.is-mobile) .header-jumbotron {
+    padding: 7px 12px;
+    margin-bottom: 6px;
+    border-radius: 8px;
+  }
+  :global(html.is-mobile) .header-jumbotron.room-jumbo {
+    min-height: 78px;
+    padding-right: 84px;
+  }
+  :global(html.is-mobile) .jumbo-room-preview :global(canvas) {
+    width: 68px !important;
+    height: 68px !important;
+  }
+  :global(html.is-mobile) .header-jumbotron h1 {
+    font-size: 18px;
+  }
+  :global(html.is-mobile) .header-jumbotron .subtitle {
+    margin-top: 3px;
+    font-size: 11.5px;
+  }
+  :global(html.is-mobile) .more-trigger {
+    width: 34px;
+    height: 30px;
+    font-size: 18px;
+  }
+  :global(html.is-mobile) .rank-row {
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  :global(html.is-mobile) .overview-block {
+    padding: 10px 10px;
+    border-radius: 8px;
+  }
+  :global(html.is-mobile) .overview-block h2,
+  :global(html.is-mobile) .overview-shard h2 {
+    font-size: 14px;
+    margin: 0 0 8px 0;
+  }
+  :global(html.is-mobile) .overview-rank-block {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  :global(html.is-mobile) .overview-rank-left {
+    height: auto;
+    flex: 1 1 auto;
+  }
+  :global(html.is-mobile) .overview-level-icon {
+    width: 50px;
+    height: 50px;
+    margin-right: 10px;
+  }
+  :global(html.is-mobile) .overview-level-icon svg {
+    width: 50px;
+    height: 50px;
+  }
+  :global(html.is-mobile) .overview-level-icon-title {
+    font-size: 9px;
+  }
+  :global(html.is-mobile) .overview-level-num {
+    font-size: 18px;
+  }
+  :global(html.is-mobile) .gcl-title,
+  :global(html.is-mobile) .power-title {
+    font-size: 12.5px;
+    white-space: normal;
+  }
+  :global(html.is-mobile) .gcl-sub {
+    font-size: 11px;
+    white-space: normal;
+  }
+  :global(html.is-mobile) .gcl-cpu {
+    margin-left: 6px;
+  }
+  :global(html.is-mobile) .overview-power-btn {
+    margin-top: 4px;
+    padding: 3px 8px;
+    font-size: 10.5px;
   }
   :global(html.is-mobile) .overview-rank-right {
-    margin-left: 0;
-    border-left: none;
-    border-top: 1px solid #3c3c3c;
-    padding: 10px 0 0;
-    margin-top: 10px;
+    margin-left: 4px;
+    margin-top: 0;
+    border-left: 1px solid #3c3c3c;
+    border-top: none;
+    padding: 2px 0 2px 10px;
+    flex: 0 0 auto;
+    text-align: right;
+  }
+  :global(html.is-mobile) .rank-line {
+    justify-content: flex-end;
+    gap: 3px;
+  }
+  :global(html.is-mobile) .rank-icon {
+    font-size: 16px;
+  }
+  :global(html.is-mobile) .rank-icon-empty {
+    font-size: 11.5px;
+  }
+  :global(html.is-mobile) .rank-season {
+    font-size: 10px;
+  }
+  :global(html.is-mobile) .rank-leaderboard {
+    margin-left: auto;
+    font-size: 11px;
+  }
+  :global(html.is-mobile) .rooms-block {
+    padding: 10px;
   }
   :global(html.is-mobile) .overview-rooms-controls {
     float: none;
     flex-wrap: wrap;
-    justify-content: flex-start;
+    justify-content: space-between;
+    margin-bottom: 8px;
   }
-  :global(html.is-mobile) .rooms-block {
-    padding: 12px;
+  :global(html.is-mobile) .controls-group {
+    margin-right: 0;
+    flex: 1 1 auto;
+  }
+  :global(html.is-mobile) .controls-group label {
+    font-size: 11.5px;
+  }
+  :global(html.is-mobile) .off-select {
+    padding: 4px 8px;
+    font-size: 11.5px;
+  }
+  :global(html.is-mobile) .grid-tiles {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  :global(html.is-mobile) .room-preview-150 {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1 / 1;
+    border-radius: 5px;
+  }
+  :global(html.is-mobile) .thumb-btn {
+    width: 100%;
+    height: 100%;
+  }
+  :global(html.is-mobile) .room-preview-150 :global(canvas) {
+    width: 100% !important;
+    height: 100% !important;
+  }
+  :global(html.is-mobile) .room-preview-150 .room-title {
+    bottom: 0;
+    height: 22px;
+    line-height: 22px;
+    padding: 0 5px;
+    background-color: rgba(34, 42, 84, 0.86);
+  }
+  :global(html.is-mobile) .rt-name {
+    font-size: 10.5px;
+    font-family: var(--font-mono);
+  }
+  :global(html.is-mobile) .rt-list-btn {
+    font-size: 11px;
+  }
+  :global(html.is-mobile) .overview-rooms-list,
+  :global(html.is-mobile) .overview-graph {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  :global(html.is-mobile) .punchcard-header-title {
+    width: 40px;
+    font-size: 9.5px;
+  }
+  :global(html.is-mobile) .room-item,
+  :global(html.is-mobile) .graph-item {
+    min-height: 46px;
+  }
+  :global(html.is-mobile) .room-item-left {
+    gap: 8px;
+  }
+  :global(html.is-mobile) .room-preview-50 :global(canvas) {
+    width: 34px !important;
+    height: 34px !important;
+  }
+  :global(html.is-mobile) .room-title-link {
+    font-size: 12px;
+    min-width: 54px;
+  }
+  :global(html.is-mobile) .graph-label {
+    font-size: 11.5px;
+    padding-right: 8px;
+    white-space: nowrap;
   }
 </style>

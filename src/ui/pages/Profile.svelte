@@ -781,17 +781,204 @@
   .state-msg.err {
     color: #e79da7;
   }
+  :global(html.is-mobile) .page-scroll {
+    padding-bottom: calc(var(--sab) + 18px);
+  }
+  :global(html.is-mobile) .profile {
+    margin: 8px auto 0;
+    padding: 0 8px;
+  }
+  :global(html.is-mobile) .fab-back {
+    display: none;
+  }
+  :global(html.is-mobile) .header-jumbotron {
+    padding: 10px 12px;
+    margin-bottom: 8px;
+    gap: 8px;
+    border-radius: 8px;
+    align-items: center;
+  }
+  :global(html.is-mobile) .jumbo-left {
+    order: 1;
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 10px;
+  }
+  :global(html.is-mobile) .portrait {
+    width: 40px;
+    height: 40px;
+  }
+  :global(html.is-mobile) .portrait-fallback {
+    font-size: 17px;
+  }
+  :global(html.is-mobile) .profile-title {
+    min-width: 0;
+    flex: 1;
+  }
+  :global(html.is-mobile) .profile-title h1 {
+    font-size: 18px;
+    font-weight: 500;
+    line-height: 1.2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  :global(html.is-mobile) .jumbo-right {
+    display: contents;
+  }
+  :global(html.is-mobile) .gcl {
+    order: 2;
+  }
+  :global(html.is-mobile) .power {
+    order: 3;
+  }
+  :global(html.is-mobile) .gcl,
+  :global(html.is-mobile) .power {
+    width: 44px;
+    height: 44px;
+    border-width: 3px;
+  }
+  :global(html.is-mobile) .gcl-title,
+  :global(html.is-mobile) .power-title {
+    font-size: 8.5px;
+    margin-bottom: 1px;
+  }
+  :global(html.is-mobile) .ring-val {
+    font-size: 14px;
+  }
+  :global(html.is-mobile) .md-btn {
+    order: 4;
+    flex: 1 1 calc(50% - 6px);
+    padding: 6px 10px;
+    font-size: 11px;
+    border-radius: 5px;
+    text-align: center;
+  }
+  :global(html.is-mobile) .md-btn.primary-flat {
+    background: rgba(121, 134, 203, 0.12);
+    border: 1px solid rgba(121, 134, 203, 0.25);
+  }
+
+  /* Compact leaderboard seasons strip */
+  :global(html.is-mobile) .survival {
+    padding: 8px 10px 6px;
+    margin-bottom: 8px;
+    border-radius: 8px;
+  }
+  :global(html.is-mobile) .profile-season {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 2px 0;
+  }
+  :global(html.is-mobile) .profile-season.compact {
+    padding: 6px 0;
+  }
+  :global(html.is-mobile) .season-name {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  :global(html.is-mobile) .season-name-label {
+    font-size: 12px;
+    font-weight: 600;
+    margin-bottom: 0;
+  }
+  :global(html.is-mobile) .season-name .value,
+  :global(html.is-mobile) .compact-name {
+    font-size: 11.5px;
+  }
+  :global(html.is-mobile) .season-boxes {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+  }
+  :global(html.is-mobile) .rank-box {
+    width: auto;
+    height: auto;
+    min-height: 46px;
+    border-width: 2px;
+    border-radius: 6px;
+    padding: 4px 3px;
+  }
+  :global(html.is-mobile) .rank-box.compact {
+    min-height: 32px;
+    border-width: 1.5px;
+  }
+  :global(html.is-mobile) .rank-box .title {
+    font-size: 9px;
+    line-height: 1.15;
+    margin-bottom: 2px;
+    opacity: 0.72;
+  }
+  :global(html.is-mobile) .rank-box .val,
+  :global(html.is-mobile) .rank-box .val-link {
+    font-size: 14px;
+  }
+  :global(html.is-mobile) .rank-box.compact .val,
+  :global(html.is-mobile) .rank-box.compact .val-link {
+    font-size: 12.5px;
+  }
+  :global(html.is-mobile) .show-all-btn {
+    margin-top: 4px;
+    padding: 4px 6px;
+    font-size: 11px;
+  }
+
+  /* Compact stats filter */
+  :global(html.is-mobile) .stats-controls {
+    margin-bottom: 6px;
+  }
+  :global(html.is-mobile) .off-select {
+    padding: 4px 8px;
+    font-size: 11.5px;
+    border-radius: 5px;
+  }
+
+  /* Compact rooms section: strictly 3 columns per row */
+  :global(html.is-mobile) .rooms {
+    padding: 10px 10px 12px;
+    border-radius: 8px;
+  }
+  :global(html.is-mobile) .profile-shard {
+    margin-bottom: 10px;
+  }
+  :global(html.is-mobile) .profile-shard:last-child {
+    margin-bottom: 0;
+  }
+  :global(html.is-mobile) .rooms h2 {
+    font-size: 14px;
+    font-weight: 500;
+    margin: 0 0 8px 0;
+  }
   :global(html.is-mobile) .rooms-grid {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
   }
   :global(html.is-mobile) .room-preview {
     width: 100%;
     height: auto;
     aspect-ratio: 1 / 1;
+    border-radius: 5px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.38);
+  }
+  :global(html.is-mobile) .room-preview :global(canvas),
+  :global(html.is-mobile) .room-preview :global(img),
+  :global(html.is-mobile) .room-preview :global(.room-thumb) {
+    width: 100% !important;
+    height: 100% !important;
   }
   :global(html.is-mobile) .room-preview .room-title {
     bottom: 0;
+    height: 20px;
+    line-height: 20px;
+    padding: 0 4px;
+    font-size: 10.5px;
+    font-family: var(--font-mono);
+    font-weight: 600;
+    text-align: center;
+    background-color: rgba(34, 42, 84, 0.86);
   }
 </style>

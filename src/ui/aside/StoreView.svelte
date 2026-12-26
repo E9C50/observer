@@ -8,9 +8,10 @@
     store: StoreInfo;
     title?: string;
     showEmpty?: boolean;
+    columns?: 1 | 2;
   }
 
-  let { store, title, showEmpty = false }: Props = $props();
+  let { store, title, showEmpty = false, columns = 1 }: Props = $props();
 
   let displayTitle = $derived(title === undefined ? t('aside.store') : title);
   let hasPerResourceCap = $derived(store.entries.some((e) => e.capacity !== undefined && e.capacity > 0));
@@ -48,6 +49,22 @@
       </div>
       {#if store.entries.length === 0}
         <div class="empty">{t('aside.empty')}</div>
+      {:else if columns === 2}
+        <div class="carry-grid-2">
+          {#each store.entries as entry (entry.resource)}
+            <div class="cg-item" title="{fmtNum(entry.amount)}{entry.capacity ? ` / ${fmtNum(entry.capacity)}` : ''}">
+              <span class="cg-amt">
+                {#if entry.capacity !== undefined && entry.capacity > 0}
+                  {fmtNum(entry.amount)}/{fmtNum(entry.capacity)}
+                {:else}
+                  {fmtNum(entry.amount)}
+                {/if}
+                &nbsp;&times;
+              </span>
+              <ResourceBadge resource={entry.resource} />
+            </div>
+          {/each}
+        </div>
       {:else}
         <table class="carry-resource">
           <tbody>
@@ -117,5 +134,27 @@
   .carry-resource td.res {
     padding-left: 1px;
     white-space: nowrap;
+  }
+  .carry-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px 10px;
+    font-size: 11.5px;
+  }
+  .cg-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 2px 4px;
+    border-radius: 3px;
+    min-width: 0;
+  }
+  .cg-amt {
+    color: #bbb;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 </style>

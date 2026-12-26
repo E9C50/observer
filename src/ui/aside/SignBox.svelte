@@ -59,10 +59,19 @@
 
 <style>
   .controller-sign {
-    margin: 8px -10px -10px -10px;
+    margin: 8px -10px 6px -10px;
     background-color: #222;
     padding: 8px 10px 6px 10px;
     text-align: left;
+  }
+  .controller-sign:last-child {
+    margin-bottom: -10px;
+  }
+  :global(.object-properties.mobile) .controller-sign {
+    margin: 8px 0 2px 0;
+    padding: 7px 0 2px 0;
+    background-color: transparent;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
   }
   .controller-sign__text {
     color: #aaa;

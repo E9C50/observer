@@ -1711,7 +1711,9 @@
                     title={t('panel.console.historyRunTitle')}
                     onclick={() => fillFromHistory(cmd, true)}
                   >
-                    ▶
+                    <svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor" aria-hidden="true">
+                      <path d="M4.5 3l8.5 5-8.5 5V3z" />
+                    </svg>
                   </button>
                   <button
                     type="button"

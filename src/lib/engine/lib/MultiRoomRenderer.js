@@ -14,7 +14,7 @@
  * and the expensive lighting filter (MULTIPLY blend) runs only once per frame
  * regardless of the number of rooms.
  */
-import { Application, Container, Filter, BLEND_MODES, Renderer, Assets, utils } from 'pixi.js';
+import { Application, Container, Filter, BLEND_MODES, Renderer, Assets, MIPMAP_MODES, utils } from 'pixi.js';
 import { Stage, Layer } from '@pixi/layers';
 
 import { ActionManager } from './actions';
@@ -131,10 +131,15 @@ export default class MultiRoomRenderer {
         // WebGL upload/compile stall on the reveal frame.
         if (app.renderer instanceof Renderer) {
             prewarmTerrainShaders(app.renderer);
+            const isWebGL2 = app.renderer.context && app.renderer.context.webGLVersion >= 2;
             for (let i = 0; i < resKeys.length; i += 1) {
                 const tex = Assets.get(resKeys[i]);
                 if (tex && tex.baseTexture && tex.baseTexture.valid) {
                     try {
+                        if (isWebGL2) {
+                            tex.baseTexture.mipmap = MIPMAP_MODES.ON;
+                            tex.baseTexture.anisotropicLevel = 4;
+                        }
                         app.renderer.texture.bind(tex);
                     } catch {
                         /* ignore */
@@ -208,12 +213,14 @@ export default class MultiRoomRenderer {
     }
 
     _computeLightingResolution(width, height) {
-        const base = Math.min(this.app ? this.app.renderer.resolution : 1, 1);
+        const res = this.app ? this.app.renderer.resolution : 1;
         const area = Math.max(1, width * height);
-        // Full 1x up to ~1080p; gently cap FBO pixel budget (~1.6M px) on 2K/4K maximized viewports to keep 60 FPS
+        // On compact mobile viewports (~390x844 CSS px) keep lighting crisp up to 2x;
+        // on large desktop 2K/4K viewports gently cap FBO budget (~1.6M px) for locked 60 FPS.
         const maxPixels = 1600000;
-        if (area <= maxPixels) return base;
-        return Math.max(0.55, Math.min(base, Math.sqrt(maxPixels / area)));
+        const target = area < 500000 ? Math.min(res, 2) : Math.min(res, 1);
+        if (area * target * target <= maxPixels) return target;
+        return Math.max(0.55, Math.min(target, Math.sqrt(maxPixels / area)));
     }
 
     _setupLightingLayer(layer, lighting) {

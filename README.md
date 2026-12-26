@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README_ZH.md)
 
-A high-performance, cross-platform desktop client for **Screeps** built with **Tauri 2 + Svelte 5 + TypeScript + PixiJS 7 (WebGL)** for **Windows, macOS, and Linux**.
+A high-performance, cross-platform client for **Screeps** built with **Tauri 2 + Svelte 5 + TypeScript + PixiJS 7 (WebGL)** for **Windows, macOS, Linux, Android, and iOS**.
 
 While faithfully reproducing the **1:1 visual aesthetic, lighting shaders, and full game pages** of the official Screeps client, Screeps Observer eliminates the split between World Map and Room views—delivering **up to 5×5 (25 rooms) live detailed rendering at 60 FPS**, an **in-client Auto-Layout Planner**, a **Memory Treemap analyzer**, **24-hour Room History Replay**, **dockable split-screen Console & custom shortcut buttons**, **Market Quick Buy / Sell**, **automatic reconnection**, and native **English / 简体中文 / 繁體中文** localization.
 
@@ -31,6 +31,14 @@ Pixel-faithful recreation of the official Market views—enter a `Target room` t
 
 ![Official Market Resource Orders with Quick Buy dialog and Market History](docs/screenshots/03-market-quick-deal.jpg)
 
+### 4. Mobile Edition (Android & iOS) — Map-First Floating HUD, Draggable Drawers & Touch Controls
+Built on the same WebGL engine with full **3× Retina sharpness**, **pinch-zoom & pan**, and a phone-first floating UI:
+- **Unified Bottom Floating Dock**: Quick access to **Console (`>_`)**, **Flag**, **Construct**, **24h History Replay** (pure SVG controls), **Auto-Layout Preview**, **1R / 4R / 9R** auto-framing multi-room view switcher, and **Display Options**;
+- **Freely Draggable Drawers & 8-Way SVG Move D-Pad**: Drag the top handle to resize Inspector or Console/Memory/Script drawers to any height; flat Creep Inspector with strict **5×10 Body grid** and collapsible 8-way vector Move D-Pad;
+- **Compact Mobile Pages & Live `roomMap2` Thumbnails**: Profile & Overview display 3-column real-time room layouts across shards, compact dense Market & Quick Deal sheets, and a unified circular grid-globe Back-to-Map button on every page:
+
+![Mobile edition showcase: 1R Retina room with 24h replay and bottom dock, flat Creep inspector with 8-way SVG D-pad, Profile with live roomMap2 thumbnails, and compact Market page](docs/screenshots/04-mobile-showcase.jpg)
+
 ---
 
 ## Differences & Enhancements vs. Official Screeps Client
@@ -52,6 +60,7 @@ Screeps Observer preserves the official client's visual identity and complete fe
 | **Multi-Server & Network Resilience** | Awkward private-server switching; disconnects or rate limits require manual refresh/re-login | **Centered dual-pane Server Selector & Login** supporting official (`screeps.com` / `Season` / `PTR`) and arbitrary custom private servers (hideable & reorderable); private-server signup with email & **1:1 official Badge Editor** (also editable anytime); built-in Rust `sproxy://` CORS-free proxy & disk cache; **WebSocket auto-reconnect, silent token refresh & sleep-wake recovery**; **per-endpoint official API rate-limit monitor** with a bottom-right warning button linking directly to the 2-hour temporary reset page |
 | **Visual Fidelity & Overlays** | Room label only at top-left; `RoomVisual` blurs at high zoom | **Room names in all four corners**; crisp screen-space thin yellow Safe Mode borders in both overview and detail views without covering labels; high-DPI 1:1 dynamic `RoomVisual` resampling; full support for official **custom Badge, World Map, Room Terrain/Decal, and Creep skins**, **Inventory** page, and private-server `welcomeText` announcements |
 | **Internationalization (i18n)** | English only | **Native English / 简体中文 / 繁體中文** (1,388 strongly typed keys across every page and dialog), auto-detects OS locale on first launch, instant live switching from Login, Header, or Settings |
+| **Mobile (Android & iOS)** | ❌ Desktop / web only | ✅ **Native Tauri 2 Android APK & iOS IPA**: full-bleed map canvas, 3× Retina rendering, pinch-zoom/pan, unified 7-icon bottom dock, `1R / 4R / 9R` multi-room view switcher, freely draggable Inspector & Console/Memory/Script drawers, 8-way SVG Move D-Pad, and compact responsive game pages with live `roomMap2` thumbnails |
 
 ---
 
@@ -76,6 +85,8 @@ Download pre-built installers for your platform from [GitHub Releases](https://g
 - **macOS (Apple Silicon)**: `_aarch64.dmg`
 - **macOS (Intel)**: `_x64.dmg`
 - **Linux**: `.deb`, `.AppImage`, or `.rpm`
+- **Android (ARM64)**: `_android-arm64.apk`
+- **iOS (Unsigned IPA for AltStore / Sideloadly / Xcode)**: `_ios-unsigned.ipa`
 
 ---
 
@@ -112,7 +123,7 @@ npm run tauri:build
 
 ### CI / Automated Releases (GitHub Actions)
 - [`.github/workflows/ci.yml`](.github/workflows/ci.yml): Runs `npm run check`, `npm run build`, and `cargo check` on every push to `main` and pull request.
-- [`.github/workflows/release.yml`](.github/workflows/release.yml): Pushing a `v*` tag (e.g. `git tag v0.0.14 && git push origin v0.0.14`) or triggering manually builds **Windows**, **macOS (Apple Silicon + Intel built sequentially on a single `macos-latest` runner)**, and **Linux** installers and publishes a GitHub Release.
+- [`.github/workflows/release.yml`](.github/workflows/release.yml): Pushing a `v*` tag (e.g. `git tag v0.0.17 && git push origin v0.0.17`) or triggering manually builds **Windows**, **macOS (Apple Silicon + Intel built sequentially on a single `macos-latest` runner)**, **Linux**, **Android ARM64 APK**, and **iOS ARM64 unsigned IPA** packages and publishes a GitHub Release.
 
 ---
 

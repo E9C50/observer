@@ -3917,14 +3917,30 @@
   :global(html.is-mobile) .power-shell {
     width: 100%;
     max-width: 100%;
-    padding: 12px 10px calc(var(--sab) + 128px);
+    padding: 8px 8px calc(var(--sab) + 120px);
+  }
+  :global(html.is-mobile) .power-header {
+    margin-bottom: 8px;
+  }
+  :global(html.is-mobile) .power-header .back-link {
+    font-size: 11px;
+    margin-bottom: 2px;
+  }
+  :global(html.is-mobile) .power-header h2 {
+    font-size: 18px;
+    margin: 2px 0;
+  }
+  :global(html.is-mobile) .presets-subtitle {
+    font-size: 11.5px;
+    margin-top: 2px;
   }
   :global(html.is-mobile) .level-tool-pill {
     height: auto;
-    border-radius: 12px;
-    padding: 10px 12px;
+    border-radius: 10px;
+    padding: 8px 10px;
+    margin-bottom: 8px;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 6px;
   }
   :global(html.is-mobile) .lt-left,
   :global(html.is-mobile) .lt-right {
@@ -3934,23 +3950,66 @@
   :global(html.is-mobile) .lt-sep {
     display: none;
   }
+  :global(html.is-mobile) .creep-row-card {
+    border-radius: 8px;
+    overflow: hidden;
+  }
   :global(html.is-mobile) .creep-top,
   :global(html.is-mobile) .tool-creep-bar {
     flex-direction: column;
     align-items: flex-start;
-    padding: 12px;
+    padding: 8px 10px;
+    gap: 6px;
   }
   :global(html.is-mobile) .ct-right,
   :global(html.is-mobile) .tc-right {
     width: 100%;
     flex-wrap: wrap;
     justify-content: flex-start;
+    gap: 6px;
+  }
+  :global(html.is-mobile) .creep-powers-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px 2px;
+    padding: 6px 6px 8px;
+    justify-items: center;
+  }
+  :global(html.is-mobile) .creep-powers-row.compact {
+    display: flex;
+    padding: 4px 8px 6px;
   }
   :global(html.is-mobile) .tool-powers-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 10px 6px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px 3px;
+    padding: 4px 2px 12px;
     justify-items: center;
+  }
+  :global(html.is-mobile) .app-power:not(.compact) {
+    width: 100%;
+    min-width: 0;
+    margin: 0 0 4px;
+  }
+  :global(html.is-mobile) .app-power:not(.compact) .pwr-icon-box,
+  :global(html.is-mobile) .app-power:not(.compact) .pwr-ring {
+    width: 46px;
+    height: 46px;
+  }
+  :global(html.is-mobile) .app-power:not(.compact) .pwr-img {
+    width: 34px;
+    height: 34px;
+  }
+  :global(html.is-mobile) .app-power:not(.compact) .pwr-name {
+    font-size: 9.5px;
+    line-height: 1.2;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 4px;
+  }
+  :global(html.is-mobile) .app-power:not(.compact) .pwr-lvl {
+    font-size: 9.5px;
   }
   :global(html.is-mobile) .sim-name-input,
   :global(html.is-mobile) .sim-desc-input {
