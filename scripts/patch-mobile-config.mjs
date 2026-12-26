@@ -140,13 +140,6 @@ function patchIos() {
         patched = true;
         return `shellScript = "export PATH=\\"${extraPath}:$PATH\\"\\n${body}";`;
       });
-      if (process.env.CI && !process.env.APPLE_DEVELOPMENT_TEAM) {
-        const nextPbx = pbx.replace(/CODE_SIGN_STYLE = Automatic;/g, 'CODE_SIGN_STYLE = Manual;');
-        if (nextPbx !== pbx) {
-          pbx = nextPbx;
-          patched = true;
-        }
-      }
       if (patched) {
         fs.writeFileSync(pbxPath, pbx, 'utf8');
         console.log(`[patch-mobile-config] Patched Xcode project ${pbxPath}`);
