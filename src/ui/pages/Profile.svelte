@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { untrack } from 'svelte';
   import { session } from '../../lib/state/session.svelte';
   import { ui } from '../../lib/state/ui.svelte';
   import { gclLevel, gplLevel, fmtNum, fmtRound } from '../../lib/game/format';
@@ -29,16 +29,19 @@
     !ui.profileUsername || ui.profileUsername.toLowerCase() === (session.user?.username || '').toLowerCase(),
   );
 
-  let loading = $state(true);
+  let userLoading = $state(true);
   let error = $state('');
   let userObj = $state<any>(null);
   let roomsByShard = $state<{ shard: string | null; rooms: string[] }[]>([]);
+  let roomsLoading = $state(false);
   let interval = $state(1440);
   let rawStats = $state<Record<string, number>>({});
   let statsLoading = $state(false);
   let seasons = $state<SeasonRankRow[]>([]);
+  let seasonsLoading = $state(false);
   let showHiddenSeasons = $state(false);
   let badgeFailed = $state(false);
+  let loadSeq = 0;
 
   let gcl = $derived(gclLevel(userObj?.gcl || 0));
   let gpl = $derived(gplLevel(userObj?.power || 0));
@@ -104,36 +107,16 @@
     });
   }
 
-  async function loadProfile() {
+  function startModulesForUser(uid: string, uname: string | undefined, seq: number) {
     if (!session.api) return;
-    loading = true;
-    error = '';
-    badgeFailed = false;
-    seasons = [];
-    try {
-      if (isSelf) {
-        const me = await session.api.me().catch(() => session.user);
-        if (me) {
-          session.applyMe(me);
-          userObj = session.user;
-        } else {
-          userObj = session.user;
-        }
-      } else {
-        const found = await session.api.userFind({ username: targetUsername });
-        userObj = found?.user || null;
-        if (!userObj) error = t('pages.profile.errUserNotFound', { username: targetUsername });
-      }
+    const api = session.api;
 
-      if (userObj?._id) {
-        const uname = userObj.username;
-        const [roomsRes, seasonsRes, worldLb, powerLb] = await Promise.all([
-          session.api.userRooms(userObj._id).catch(() => null),
-          session.api.leaderboardSeasons().catch(() => null),
-          uname ? session.api.leaderboardFind(uname, 'world').catch(() => null) : Promise.resolve(null),
-          uname ? session.api.leaderboardFind(uname, 'power').catch(() => null) : Promise.resolve(null),
-        ]);
-
+    // Module 1: Rooms list (independent async)
+    roomsLoading = true;
+    void api
+      .userRooms(uid)
+      .then((roomsRes) => {
+        if (seq !== loadSeq) return;
         const groups: { shard: string | null; rooms: string[] }[] = [];
         if (roomsRes?.shards && typeof roomsRes.shards === 'object') {
           for (const [sh, list] of Object.entries(roomsRes.shards)) {
@@ -143,31 +126,136 @@
           groups.push({ shard: session.shard, rooms: roomsRes.rooms.map(String) });
         }
         roomsByShard = groups;
+      })
+      .catch(() => {
+        if (seq !== loadSeq) return;
+        roomsByShard = [];
+      })
+      .finally(() => {
+        if (seq === loadSeq) roomsLoading = false;
+      });
+
+    // Module 2: Leaderboard seasons (independent async)
+    seasonsLoading = true;
+    void Promise.all([
+      api.leaderboardSeasons().catch(() => null),
+      uname ? api.leaderboardFind(uname, 'world').catch(() => null) : Promise.resolve(null),
+      uname ? api.leaderboardFind(uname, 'power').catch(() => null) : Promise.resolve(null),
+    ])
+      .then(([seasonsRes, worldLb, powerLb]) => {
+        if (seq !== loadSeq) return;
         seasons = mergeSeasons(seasonsRes, worldLb, powerLb);
-        await loadStats(userObj._id);
+      })
+      .catch(() => {
+        if (seq !== loadSeq) return;
+        seasons = [];
+      })
+      .finally(() => {
+        if (seq === loadSeq) seasonsLoading = false;
+      });
+
+    // Module 3: Period stats strip (independent async)
+    void loadStats(uid, seq);
+  }
+
+  async function loadProfile() {
+    if (!session.api) return;
+    const seq = ++loadSeq;
+    const selfMode = isSelf;
+    const unameTarget = targetUsername;
+
+    error = '';
+    badgeFailed = false;
+    seasons = [];
+    roomsByShard = [];
+    rawStats = {};
+    showHiddenSeasons = false;
+
+    if (selfMode) {
+      // If we already have cached self user info, render header & fire all 3 modules immediately at 0ms!
+      const cachedMe = session.user;
+      if (cachedMe?._id) {
+        userObj = cachedMe;
+        userLoading = false;
+        startModulesForUser(cachedMe._id, cachedMe.username, seq);
+        // Refresh /api/auth/me in background to keep GCL/GPL/badge fresh
+        void session.api
+          .me()
+          .then((me) => {
+            if (seq !== loadSeq || !me) return;
+            session.applyMe(me);
+            userObj = session.user;
+          })
+          .catch(() => {});
+        return;
+      }
+
+      userLoading = true;
+      try {
+        const me = await session.api.me().catch(() => session.user);
+        if (seq !== loadSeq) return;
+        if (me) {
+          session.applyMe(me);
+          userObj = session.user;
+        } else {
+          userObj = session.user;
+        }
+        userLoading = false;
+        if (userObj?._id) {
+          startModulesForUser(userObj._id, userObj.username, seq);
+        }
+      } catch (e: any) {
+        if (seq !== loadSeq) return;
+        error = e?.message || t('pages.profile.errLoad');
+        userLoading = false;
+      }
+      return;
+    }
+
+    // Viewing another user: resolve user profile first, then launch all 3 modules concurrently
+    userObj = null;
+    userLoading = true;
+    try {
+      const found = await session.api.userFind({ username: unameTarget });
+      if (seq !== loadSeq) return;
+      userObj = found?.user || null;
+      userLoading = false;
+      if (!userObj) {
+        error = t('pages.profile.errUserNotFound', { username: unameTarget });
+        return;
+      }
+      if (userObj._id) {
+        startModulesForUser(userObj._id, userObj.username, seq);
       }
     } catch (e: any) {
+      if (seq !== loadSeq) return;
       error = e?.message || t('pages.profile.errLoad');
-    } finally {
-      loading = false;
+      userLoading = false;
     }
   }
 
-  async function loadStats(uid: string) {
+  async function loadStats(uid: string, seq = loadSeq) {
     if (!session.api) return;
     statsLoading = true;
     try {
       const res = await session.api.userStats(uid, interval);
+      if (seq !== loadSeq) return;
       rawStats = res?.stats || res || {};
     } catch {
+      if (seq !== loadSeq) return;
       rawStats = {};
     } finally {
-      statsLoading = false;
+      if (seq === loadSeq) statsLoading = false;
     }
   }
 
-  onMount(() => {
-    loadProfile();
+  $effect(() => {
+    void targetUsername;
+    void isSelf;
+    void session.connectionSeq;
+    untrack(() => {
+      void loadProfile();
+    });
   });
 </script>
 
@@ -245,13 +333,23 @@
       </div>
     </div>
 
-    {#if loading}
+    {#if userLoading}
       <div class="state-msg">{t('pages.profile.loading')}</div>
     {:else if error}
       <div class="state-msg err">{error}</div>
     {:else if userObj}
       <!-- Section 1 (Exact official order): .survival Leaderboard Seasons -->
-      {#if currentSeason}
+      {#if seasonsLoading && !currentSeason}
+        <div class="survival skel-section" aria-busy="true">
+          <div class="skel-bar skel-title"></div>
+          <div class="skel-boxes">
+            <div class="skel-box"></div>
+            <div class="skel-box"></div>
+            <div class="skel-box"></div>
+            <div class="skel-box"></div>
+          </div>
+        </div>
+      {:else if currentSeason}
         <div class="survival">
           <div class="profile-seasons-list">
             <div class="profile-season">
@@ -367,7 +465,16 @@
       />
 
       <!-- Section 3 (Exact official order): .rooms -->
-      {#if roomsByShard.length > 0}
+      {#if roomsLoading && roomsByShard.length === 0}
+        <div class="rooms skel-section" aria-busy="true">
+          <div class="skel-bar skel-title"></div>
+          <div class="rooms-grid skel-rooms">
+            <div class="skel-room"></div>
+            <div class="skel-room"></div>
+            <div class="skel-room"></div>
+          </div>
+        </div>
+      {:else if roomsByShard.length > 0}
         <div class="rooms">
           {#each roomsByShard as group (group.shard ?? 'default')}
             <div class="profile-shard">
@@ -780,6 +887,46 @@
   }
   .state-msg.err {
     color: #e79da7;
+  }
+  .skel-section {
+    pointer-events: none;
+  }
+  .skel-bar,
+  .skel-box,
+  .skel-room {
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0.04) 25%, rgba(255, 255, 255, 0.09) 50%, rgba(255, 255, 255, 0.04) 75%);
+    background-size: 200% 100%;
+    animation: prof-shimmer 1.3s ease-in-out infinite;
+    border-radius: 6px;
+  }
+  .skel-title {
+    width: 120px;
+    height: 14px;
+    margin-bottom: 10px;
+  }
+  .skel-boxes {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .skel-box {
+    height: 54px;
+  }
+  .skel-room {
+    width: 150px;
+    height: 150px;
+  }
+  @keyframes prof-shimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+  :global(html.is-mobile) .skel-box {
+    height: 46px;
+  }
+  :global(html.is-mobile) .skel-room {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1 / 1;
   }
   :global(html.is-mobile) .page-scroll {
     padding-bottom: calc(var(--sab) + 18px);

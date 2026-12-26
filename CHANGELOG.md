@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.0.18
+
+### Mobile Native Icons & Display Name, Persistent 9-Room Subscriptions & Mobile UX Fixes
+- **Mobile App Icons & Spaced Display Name (`src-tauri/icons/android/`, `src-tauri/icons/ios/`, `scripts/patch-mobile-config.mjs`)**:
+  - Generated custom native `< · >` vector-crisp Android Adaptive Icons (`#1D2027` background, safe-zone foreground, Material You monochrome, and legacy square/round icons across `mdpi`–`xxxhdpi`) and 18 opaque RGB iOS `AppIcon` sizes up to `1024×1024`.
+  - Updated `scripts/patch-mobile-config.mjs` to install custom Android & iOS icons cleanly (removing boilerplate Tauri drawables) and enforce the spaced display name **`Screeps Observer`** in Android `strings.xml` and iOS `Info.plist` (`CFBundleDisplayName` / `CFBundleName`) & Xcode project settings.
+- **Persistent 3×3 (9-Room) Mobile Live Subscriptions & Non-Highlighted Grid Switcher (`WorldView.ts`, `MobileHud.svelte`, `config.ts`)**:
+  - Always keeps the full 3×3 ring (9 rooms) centered on `centerRoom` loaded and subscribed on mobile regardless of whether the camera is framed to `1R`, `4R`, or `9R`, eliminating blank delays when panning between rooms.
+  - Removed the blue active highlight on the bottom dock's `1R / 4R / 9R` button so tapping it strictly cycles framing zoom and button text.
+- **Mobile UI & Interaction Fixes (`Login.svelte`, `Profile.svelte`, `Overview.svelte`, `BadgeEditor.svelte`, `badgeSvg.ts`, `ObjectView.svelte`, `CreepBody.svelte`)**:
+  - **Login**: Fixed the iOS double-tap `:hover` trap on server items (single tap now switches immediately) and removed the inner server list scrollbar so the list auto-expands to fit all servers.
+  - **Profile**: Split Profile loading into concurrent independent per-module async streams (instant 0ms header for self + parallel Seasons Rankings, 7-Col Stats, and Rooms Grid with lightweight skeletons).
+  - **Overview**: Grouped the List/Grid view toggle buttons together on the right and restored an inline Back-to-Overview button (`<`) inside the mobile Room Stats detail view.
+  - **Badge Editor**: Fixed iOS WebKit oval distortion on circular badge patterns with fixed `44×44` 6×4 mobile grid buttons + `object-fit: contain` + `preserveAspectRatio="xMidYMid meet"`, and stacked mobile hex color inputs so full `#RRGGBB` values are never truncated.
+  - **Creep Boosted Body Spacing**: Added clean `2.5px` separation between adjacent boosted body parts on mobile (keeping 50 parts strictly `5×10` with single-line names) and improved desktop boosted part gaps.
+
 ## v0.0.17
 
 ### Mobile UI Overhaul, High-DPI Rendering Sharpness, Unified Bottom Dock & Live Room Previews

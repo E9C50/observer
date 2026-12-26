@@ -1,5 +1,6 @@
 <script lang="ts">
   import { session } from '../lib/state/session.svelte';
+  import { ui } from '../lib/state/ui.svelte';
   import { type ServerConfig, getLastServerId, normalizeServerUrl } from '../lib/state/config';
   import { ScreepsApi } from '../lib/api/api';
   import { badgeToDataUrl, randomBadge, type BadgeData } from '../lib/game/badgeSvg';
@@ -414,15 +415,15 @@
                 class:is-hidden={s.hidden}
                 class:dragging={dragId === s.id}
                 class:drag-over={dragOverId === s.id}
-                draggable="true"
+                draggable={!ui.isMobile}
                 role="button"
                 tabindex="0"
                 onclick={() => (selectedId = s.id)}
                 onkeydown={(e) => e.key === 'Enter' && (selectedId = s.id)}
-                ondragstart={(e) => onDragStart(e, s.id)}
-                ondragover={(e) => onDragOver(e, s.id)}
+                ondragstart={(e) => !ui.isMobile && onDragStart(e, s.id)}
+                ondragover={(e) => !ui.isMobile && onDragOver(e, s.id)}
                 ondragleave={() => dragOverId === s.id && (dragOverId = null)}
-                ondrop={(e) => onDrop(e, s.id)}
+                ondrop={(e) => !ui.isMobile && onDrop(e, s.id)}
                 ondragend={onDragEnd}
               >
                 <span class="drag-grip" title={t('login.dragToReorder')} aria-hidden="true">⋮⋮</span>
@@ -1032,11 +1033,23 @@
     background: rgba(34, 36, 43, 0.72);
     cursor: pointer;
     position: relative;
+    touch-action: manipulation;
     transition: background 0.14s, border-color 0.14s, opacity 0.14s;
   }
-  .srv-item:hover {
-    background: rgba(42, 45, 56, 0.9);
-    border-color: rgba(89, 115, 255, 0.25);
+  @media (hover: hover) and (pointer: fine) {
+    .srv-item:hover {
+      background: rgba(42, 45, 56, 0.9);
+      border-color: rgba(89, 115, 255, 0.25);
+    }
+    .srv-item.is-hidden:hover {
+      opacity: 0.85;
+    }
+    .srv-item:hover .drag-grip {
+      color: rgba(255, 255, 255, 0.5);
+    }
+    .srv-item:hover .srv-ops {
+      opacity: 1;
+    }
   }
   .srv-item.active {
     background: rgba(89, 115, 255, 0.14);
@@ -1045,9 +1058,6 @@
   }
   .srv-item.is-hidden {
     opacity: 0.48;
-  }
-  .srv-item.is-hidden:hover {
-    opacity: 0.85;
   }
   .srv-item.dragging {
     opacity: 0.35;
@@ -1064,9 +1074,6 @@
     padding: 0 2px;
     letter-spacing: -2px;
     flex-shrink: 0;
-  }
-  .srv-item:hover .drag-grip {
-    color: rgba(255, 255, 255, 0.5);
   }
 
   .status-bar {
@@ -1151,9 +1158,17 @@
     opacity: 0;
     transition: opacity 0.12s;
   }
-  .srv-item:hover .srv-ops,
   .srv-ops.always-show {
     opacity: 1;
+  }
+  @media (hover: none) {
+    .srv-ops {
+      display: none;
+    }
+    .srv-ops.always-show {
+      display: flex;
+      opacity: 1;
+    }
   }
   .op-ico {
     height: 22px;
@@ -1517,6 +1532,7 @@
       right: calc(var(--sar) + 10px);
     }
     .login-center {
+      margin: 0 auto;
       padding: calc(var(--sat) + 40px) 10px calc(var(--sab) + 18px);
       gap: 10px;
     }
@@ -1541,15 +1557,27 @@
       font-size: 10.5px;
     }
     .srv-list {
+      flex: none;
       min-height: 0;
-      max-height: 170px;
+      max-height: none;
+      overflow-y: visible;
       padding: 6px 8px;
       gap: 4px;
     }
     .srv-item {
-      padding: 6px 8px 6px 5px;
+      padding: 7px 8px 7px 8px;
       gap: 7px;
       border-radius: 5px;
+    }
+    .drag-grip {
+      display: none;
+    }
+    .srv-ops {
+      display: none;
+    }
+    .srv-ops.always-show {
+      display: flex;
+      opacity: 1;
     }
     .status-bar {
       height: 22px;

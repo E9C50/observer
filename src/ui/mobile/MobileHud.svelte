@@ -358,20 +358,12 @@
     flagSheetOpen = false;
   }
 
-  let currentGridSide = $derived(
-    session.settings.maxDetailRooms >= 9 ? 3 : session.settings.maxDetailRooms >= 4 ? 2 : 1,
-  );
+  let currentGridSide = $state<1 | 2 | 3>(1);
 
   function cycleRoomGridView() {
-    const nextSide = currentGridSide === 1 ? 2 : currentGridSide === 2 ? 3 : 1;
-    const count = nextSide * nextSide;
-    if (ui.world) {
-      ui.world.focusRoomGrid(nextSide, true);
-    } else {
-      session.settings.maxDetailRooms = count;
-      session.saveSettings();
-    }
-    ui.showToast(nextSide === 1 ? t('world.detail.oneRoom') : `${count} (${nextSide}×${nextSide})`);
+    const nextSide: 1 | 2 | 3 = currentGridSide === 1 ? 2 : currentGridSide === 2 ? 3 : 1;
+    currentGridSide = nextSide;
+    ui.world?.focusRoomGrid(nextSide, true);
   }
 
   function toggleConsoleDrawer() {
@@ -955,11 +947,10 @@
         </svg>
       </button>
 
-      <!-- 6. Room Grid View Switcher (1R / 4R / 9R) -->
+      <!-- 6. Room Grid View Switcher (1R / 4R / 9R — framing only, no active highlight; 9 rooms stay subscribed) -->
       <button
         type="button"
         class="dock-btn text-dock"
-        class:active={currentGridSide > 1}
         title={t('mobile.detailRoomsTitle')}
         aria-label={t('mobile.detailRoomsTitle')}
         onclick={cycleRoomGridView}

@@ -1774,10 +1774,10 @@
     gap: 6px 10px;
     align-items: start;
   }
-  /* Creep Body: right column sized tightly for strictly 10 dots per row (50 parts = 5×10),
-     giving maximum remaining width to left-column properties */
+  /* Creep Body: right column sized tightly for strictly 10 dots per row (50 parts = 5×10)
+     with clean visible gaps even when every part has a white boost ring */
   .object-properties.mobile .mob-split.creep-split {
-    grid-template-columns: minmax(0, 1fr) 138px;
+    grid-template-columns: minmax(0, 1fr) 154px;
     gap: 6px 8px;
   }
   .object-properties.mobile .mob-split.creep-split .mob-side {
@@ -1789,20 +1789,22 @@
   }
   .object-properties.mobile .mob-split.creep-split .mob-side :global(.body-dots) {
     display: grid;
-    grid-template-columns: repeat(10, 10.5px);
-    gap: 3.5px 2.5px;
+    grid-template-columns: repeat(10, 12px);
+    grid-auto-rows: 12px;
+    gap: 2.5px;
     padding: 2px 1px;
     justify-items: center;
     align-items: center;
   }
   .object-properties.mobile .mob-split.creep-split .mob-side :global(.bodypart) {
-    width: 10.5px;
-    height: 10.5px;
+    width: 9.5px;
+    height: 9.5px;
   }
   .object-properties.mobile .mob-split.creep-split .mob-side :global(.bodypart.boost) {
-    width: 14.5px;
-    height: 14.5px;
-    margin: -2px;
+    width: 12px;
+    height: 12px;
+    border: 1.5px solid #fff;
+    margin: 0;
   }
   .object-properties.mobile .mob-main {
     min-width: 0;
@@ -1860,15 +1862,17 @@
     font-size: 11.5px;
   }
   .object-properties.mobile .mob-side :global(.body-dots) {
-    gap: 4px;
+    gap: 5px;
   }
   .object-properties.mobile .mob-side :global(.bodypart) {
-    width: 11.5px;
-    height: 11.5px;
+    width: 10.5px;
+    height: 10.5px;
   }
   .object-properties.mobile .mob-side :global(.bodypart.boost) {
-    width: 15.5px;
-    height: 15.5px;
+    width: 13.5px;
+    height: 13.5px;
+    border: 1.5px solid #fff;
+    margin: -1.5px;
   }
   .object-properties.mobile .mob-side .pc-power-item {
     padding: 4px 5px;

@@ -123,7 +123,7 @@ npm run tauri:build
 
 ### CI / Automated Releases (GitHub Actions)
 - [`.github/workflows/ci.yml`](.github/workflows/ci.yml): Runs `npm run check`, `npm run build`, and `cargo check` on every push to `main` and pull request.
-- [`.github/workflows/release.yml`](.github/workflows/release.yml): Pushing a `v*` tag (e.g. `git tag v0.0.17 && git push origin v0.0.17`) or triggering manually builds **Windows**, **macOS (Apple Silicon + Intel built sequentially on a single `macos-latest` runner)**, **Linux**, **Android ARM64 APK**, and **iOS ARM64 unsigned IPA** packages and publishes a GitHub Release.
+- [`.github/workflows/release.yml`](.github/workflows/release.yml): Pushing a `v*` tag (e.g. `git tag v0.0.18 && git push origin v0.0.18`) or triggering manually builds **Windows**, **macOS (Apple Silicon + Intel built sequentially on a single `macos-latest` runner)**, **Linux**, **Android ARM64 APK**, and **iOS ARM64 unsigned IPA** packages and publishes a GitHub Release.
 
 ---
 

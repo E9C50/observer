@@ -589,30 +589,32 @@
               </select>
             </div>
           {/if}
-          <button
-            type="button"
-            class="view-btn"
-            class:active={viewMode === 'list'}
-            title={t('pages.overview.listView')}
-            aria-label={t('pages.overview.listView')}
-            onclick={() => (viewMode = 'list')}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            class="view-btn"
-            class:active={viewMode === 'grid'}
-            title={t('pages.overview.gridView')}
-            aria-label={t('pages.overview.gridView')}
-            onclick={() => (viewMode = 'grid')}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M3 3h8v8H3V3zm10 0h8v8h-8V3zM3 13h8v8H3v-8zm10 0h8v8h-8v-8z" />
-            </svg>
-          </button>
+          <div class="view-toggle-group">
+            <button
+              type="button"
+              class="view-btn"
+              class:active={viewMode === 'list'}
+              title={t('pages.overview.listView')}
+              aria-label={t('pages.overview.listView')}
+              onclick={() => (viewMode = 'list')}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="view-btn"
+              class:active={viewMode === 'grid'}
+              title={t('pages.overview.gridView')}
+              aria-label={t('pages.overview.gridView')}
+              onclick={() => (viewMode = 'grid')}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 3h8v8H3V3zm10 0h8v8h-8V3zM3 13h8v8H3v-8zm10 0h8v8h-8v-8z" />
+              </svg>
+            </button>
+          </div>
         </div>
 
         {#if loading && rooms.length === 0}
@@ -1166,6 +1168,12 @@
     font-size: 13px;
     cursor: pointer;
   }
+  .view-toggle-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
   .view-btn {
     width: 32px;
     height: 30px;
@@ -1455,7 +1463,30 @@
   }
   :global(html.is-mobile) .header-jumbotron.room-jumbo {
     min-height: 78px;
+    padding-left: 10px;
     padding-right: 84px;
+    justify-content: flex-start;
+    gap: 10px;
+  }
+  :global(html.is-mobile) .header-jumbotron.room-jumbo .fab-back {
+    display: inline-flex;
+    position: static;
+    transform: none;
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    background: rgba(63, 81, 181, 0.28);
+    border: 1px solid rgba(121, 134, 203, 0.45);
+    color: #d6deff;
+    box-shadow: none;
+    flex-shrink: 0;
+  }
+  :global(html.is-mobile) .header-jumbotron.room-jumbo .fab-back:active {
+    background: rgba(63, 81, 181, 0.5);
+  }
+  :global(html.is-mobile) .header-jumbotron.room-jumbo .fab-back svg {
+    width: 20px;
+    height: 20px;
   }
   :global(html.is-mobile) .jumbo-room-preview :global(canvas) {
     width: 68px !important;
@@ -1559,9 +1590,15 @@
   }
   :global(html.is-mobile) .overview-rooms-controls {
     float: none;
-    flex-wrap: wrap;
-    justify-content: space-between;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
     margin-bottom: 8px;
+  }
+  :global(html.is-mobile) .view-toggle-group {
+    margin-left: auto;
+    gap: 4px;
   }
   :global(html.is-mobile) .controls-group {
     margin-right: 0;

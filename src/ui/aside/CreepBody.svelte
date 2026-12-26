@@ -126,7 +126,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
   }
   .bodypart {
     position: relative;
@@ -139,10 +139,10 @@
     flex-shrink: 0;
   }
   .bodypart.boost {
-    width: 17px;
-    height: 17px;
-    border: 2px solid #fff;
-    margin: -2px;
+    width: 16px;
+    height: 16px;
+    border: 1.5px solid #fff;
+    margin: -1.5px;
   }
   .dead-overlay {
     position: absolute;

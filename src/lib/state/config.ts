@@ -178,7 +178,7 @@ function isMobileInitialDevice(): boolean {
 
 export function loadSettings(): Settings {
   const mobileDefaults: Partial<Settings> = isMobileInitialDevice()
-    ? { maxDetailRooms: 1, terrainResolution: 1024, swampTexture: 'static' }
+    ? { maxDetailRooms: 9, terrainResolution: 1024, swampTexture: 'static' }
     : {};
   try {
     const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');

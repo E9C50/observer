@@ -21,6 +21,7 @@ import type { PlannedBuilding } from '../planner/types';
 import { ROOM_SIZE, CELL_SIZE, roomOrigin, roomToXY, xyToRoom, worldToRoomPos, terrainAt } from '../game/rooms';
 import { terrainRepo } from '../game/terrain';
 import { session } from '../state/session.svelte';
+import { ui } from '../state/ui.svelte';
 import { isTauri, proxify } from '../api/http';
 
 export interface HoverInfo {
@@ -285,14 +286,16 @@ export class WorldView {
   }
 
   /**
-   * Frame a `side × side` room grid (e.g. 1×1, 2×2, 3×3) cleanly inside the viewport
-   * and ensure `maxDetailRooms` covers all `side * side` rooms.
+   * Frame a `side × side` room grid (e.g. 1×1, 2×2, 3×3) cleanly inside the viewport.
+   * On mobile, always preserves the 9-room (3×3) live detail ring regardless of
+   * whether the camera is framed to 1R, 4R, or 9R.
    */
   focusRoomGrid(side: number, animate = true) {
     const s = Math.max(1, Math.min(5, Math.round(side)));
     const count = s * s;
-    if (session.settings.maxDetailRooms !== count) {
-      session.settings.maxDetailRooms = count;
+    const minCap = ui.isMobile ? 9 : count;
+    if (session.settings.maxDetailRooms < minCap) {
+      session.settings.maxDetailRooms = minCap;
       session.saveSettings();
     }
     const w = Math.max(1, this.camera.width);
@@ -616,7 +619,7 @@ export class WorldView {
    */
   private effectiveMinRoomPx(): number {
     const s = session.settings;
-    const max = Math.max(0, Math.min(25, s.maxDetailRooms | 0));
+    const max = ui.isMobile ? 9 : Math.max(0, Math.min(25, s.maxDetailRooms | 0));
     let base = s.detailMinRoomPx;
     if (max >= 25) base = Math.min(s.detailMinRoomPx, 105);
     else if (max >= 16) base = Math.min(s.detailMinRoomPx, 145);
@@ -736,14 +739,27 @@ export class WorldView {
 
   private updateDetailSet(range: VisibleRange) {
     const s = session.settings;
-    const max = Math.max(0, Math.min(25, s.maxDetailRooms | 0));
+    const max = ui.isMobile ? 9 : Math.max(0, Math.min(25, s.maxDetailRooms | 0));
     const minRoomPx = this.effectiveMinRoomPx();
     const wanted = new Set<string>();
     const distByRoom = new Map<string, number>();
     if (range.roomPx >= minRoomPx && max > 0 && session.socket) {
       const cands: { name: string; d: number }[] = [];
-      for (let x = range.rx0; x <= range.rx1; x++) {
-        for (let y = range.ry0; y <= range.ry1; y++) {
+      let rx0 = range.rx0;
+      let rx1 = range.rx1;
+      let ry0 = range.ry0;
+      let ry1 = range.ry1;
+      if (ui.isMobile) {
+        // Always include the full 3×3 ring (9 rooms) around centerRoom on mobile
+        // regardless of whether the camera is zoomed to 1R, 4R, or 9R.
+        const [cx, cy] = roomToXY(this.centerRoom);
+        rx0 = Math.min(rx0, cx - 1);
+        rx1 = Math.max(rx1, cx + 1);
+        ry0 = Math.min(ry0, cy - 1);
+        ry1 = Math.max(ry1, cy + 1);
+      }
+      for (let x = rx0; x <= rx1; x++) {
+        for (let y = ry0; y <= ry1; y++) {
           const name = xyToRoom(x, y);
           if (terrainRepo.has(name) && terrainRepo.get(name) === null) continue; // room doesn't exist
           const cx = (x + 0.5) * ROOM_SIZE - range.centerWX;

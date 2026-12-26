@@ -527,7 +527,7 @@ export function getBadgeSvg(badgeInfo: BadgeData, border = false): string {
     path2 = b.type.path2 || '';
   }
 
-  let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 100 100" shape-rendering="geometricPrecision">`;
+  let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet" shape-rendering="geometricPrecision">`;
   svg += `<defs><clipPath id="clip"><circle cx="50" cy="50" r="${border ? 48 : 52}" /></clipPath></defs>`;
   svg += `<g transform="rotate(${rotate} 50 50)">`;
   svg += `<rect x="0" y="0" width="100" height="100" fill="${color1}" clip-path="url(#clip)"/>`;

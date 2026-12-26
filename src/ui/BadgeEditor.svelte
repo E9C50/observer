@@ -318,6 +318,8 @@
   .main-preview {
     width: 96px;
     height: 96px;
+    aspect-ratio: 1 / 1;
+    flex-shrink: 0;
     border-radius: 50%;
     background: #14161b;
     display: flex;
@@ -332,6 +334,8 @@
   .main-preview img {
     width: 100%;
     height: 100%;
+    aspect-ratio: 1 / 1;
+    object-fit: contain;
     display: block;
     border-radius: 50%;
   }
@@ -347,6 +351,7 @@
   .mini-spawn {
     width: 34px;
     height: 34px;
+    flex-shrink: 0;
     border-radius: 50%;
     background: #2b2b2b;
     border: 3px solid #6b6b6b;
@@ -358,6 +363,7 @@
   .spawn-ring {
     width: 22px;
     height: 22px;
+    flex-shrink: 0;
     border-radius: 50%;
     overflow: hidden;
     display: block;
@@ -366,11 +372,13 @@
   .creep-ring img {
     width: 100%;
     height: 100%;
+    object-fit: contain;
     display: block;
   }
   .mini-creep {
     width: 24px;
     height: 24px;
+    flex-shrink: 0;
     border-radius: 50%;
     background: #1e1e1e;
     border: 2.5px solid #8fbb93;
@@ -381,6 +389,7 @@
   .creep-ring {
     width: 15px;
     height: 15px;
+    flex-shrink: 0;
     border-radius: 50%;
     overflow: hidden;
     display: block;
@@ -599,15 +608,17 @@
     gap: 4px;
   }
   .sym-btn {
-    aspect-ratio: 1;
-    padding: 3px;
+    position: relative;
+    display: block;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
     border-radius: 50%;
     border: 2px solid transparent;
     background: #14161b;
     cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
     transition: border-color 0.12s, transform 0.12s;
   }
   .sym-btn:hover {
@@ -619,8 +630,12 @@
     box-shadow: 0 0 0 2px rgba(89, 115, 255, 0.3);
   }
   .sym-btn img {
-    width: 100%;
-    height: 100%;
+    position: absolute;
+    inset: 3px;
+    width: calc(100% - 6px);
+    height: calc(100% - 6px);
+    aspect-ratio: 1 / 1;
+    object-fit: contain;
     border-radius: 50%;
     display: block;
   }
@@ -670,6 +685,8 @@
     position: relative;
     width: 46px;
     height: 46px;
+    aspect-ratio: 1 / 1;
+    flex-shrink: 0;
     border-radius: 50%;
     display: flex;
     align-items: center;
@@ -678,6 +695,8 @@
   .skin-thumb img {
     width: 100%;
     height: 100%;
+    aspect-ratio: 1 / 1;
+    object-fit: contain;
     border-radius: 50%;
     display: block;
   }
@@ -702,5 +721,43 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  :global(html.is-mobile) .editor-top {
+    gap: 12px;
+  }
+  :global(html.is-mobile) .main-preview {
+    width: 82px;
+    height: 82px;
+  }
+  :global(html.is-mobile) .colors-grid {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  :global(html.is-mobile) .color-box {
+    height: 30px;
+  }
+  :global(html.is-mobile) .hex-in {
+    font-size: 12px;
+    padding: 0 7px;
+  }
+  :global(html.is-mobile) .palette-grid {
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+    gap: 3px;
+  }
+  :global(html.is-mobile) .skins-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 7px;
+  }
+  :global(html.is-mobile) .symbols-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    justify-items: center;
+    align-items: center;
+    gap: 7px 6px;
+  }
+  :global(html.is-mobile) .sym-btn {
+    width: 44px;
+    height: 44px;
+    flex: none;
   }
 </style>

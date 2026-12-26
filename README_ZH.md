@@ -123,7 +123,7 @@ npm run tauri:build
 
 ### 自动化构建与发布（GitHub Actions）
 - [`.github/workflows/ci.yml`](.github/workflows/ci.yml)：每次推送到 `main` 或 PR 自动执行 `npm run check`、`npm run build` 与 `cargo check`。
-- [`.github/workflows/release.yml`](.github/workflows/release.yml)：推送 `v*` 标签（如 `git tag v0.0.17 && git push origin v0.0.17`）或手动触发时，自动构建 **Windows**、**macOS（单台 `macos-latest` 顺序构建 Apple Silicon + Intel 双架构）**、**Linux**、**Android ARM64 APK** 与 **iOS ARM64 未签名 IPA** 安装包并发布 GitHub Release。
+- [`.github/workflows/release.yml`](.github/workflows/release.yml)：推送 `v*` 标签（如 `git tag v0.0.18 && git push origin v0.0.18`）或手动触发时，自动构建 **Windows**、**macOS（单台 `macos-latest` 顺序构建 Apple Silicon + Intel 双架构）**、**Linux**、**Android ARM64 APK** 与 **iOS ARM64 未签名 IPA** 安装包并发布 GitHub Release。
 
 ---
 
