@@ -117,6 +117,44 @@ function patchIos() {
 
   fs.writeFileSync(plistPath, plist, 'utf8');
   console.log(`[patch-mobile-config] Patched iOS Info.plist at ${plistPath}`);
+
+  // Patch Xcode project Build Rust Code script phase so xcodebuild inherits runner PATH (node/npm/cargo)
+  const xcodeproj = entries.find((e) => e.isDirectory() && e.name.endsWith('.xcodeproj'));
+  if (xcodeproj) {
+    const pbxPath = path.join(appleDir, xcodeproj.name, 'project.pbxproj');
+    if (fs.existsSync(pbxPath)) {
+      let pbx = fs.readFileSync(pbxPath, 'utf8');
+      const extraPath = [
+        process.env.PATH || '',
+        '/opt/homebrew/bin',
+        '/usr/local/bin',
+        `${process.env.HOME || ''}/.cargo/bin`,
+      ]
+        .filter(Boolean)
+        .join(':')
+        .replace(/\\/g, '\\\\')
+        .replace(/"/g, '\\"');
+      let patched = false;
+      pbx = pbx.replace(/shellScript = "((?:\\.|[^"\\])*xcode-script(?:\\.|[^"\\])*)";/g, (_m, body) => {
+        if (body.includes('export PATH=')) return _m;
+        patched = true;
+        return `shellScript = "export PATH=\\"${extraPath}:$PATH\\"\\n${body}";`;
+      });
+      if (process.env.CI && !process.env.APPLE_DEVELOPMENT_TEAM) {
+        const nextPbx = pbx.replace(/CODE_SIGN_STYLE = Automatic;/g, 'CODE_SIGN_STYLE = Manual;');
+        if (nextPbx !== pbx) {
+          pbx = nextPbx;
+          patched = true;
+        }
+      }
+      if (patched) {
+        fs.writeFileSync(pbxPath, pbx, 'utf8');
+        console.log(`[patch-mobile-config] Patched Xcode project ${pbxPath}`);
+      } else {
+        console.log(`[patch-mobile-config] No xcode-script phase matched in ${pbxPath}`);
+      }
+    }
+  }
 }
 
 if (target === 'android') {
