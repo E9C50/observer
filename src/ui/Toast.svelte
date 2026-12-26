@@ -26,6 +26,12 @@
     background: #6b2f2f;
     color: #ffd0d0;
   }
+  :global(html.is-mobile) .toast {
+    bottom: calc(var(--sab) + 74px);
+    max-width: calc(100vw - 24px);
+    border-radius: 10px;
+    text-align: center;
+  }
   @keyframes fadein {
     from {
       opacity: 0;

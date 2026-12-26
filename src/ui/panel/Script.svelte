@@ -616,8 +616,51 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<section class="script" aria-label={t('panel.script.editorAria')} onkeydown={onSectionKeydown}>
-  <div class="sidebar">
+<section class="script" class:mobile-script={ui.isMobile} aria-label={t('panel.script.editorAria')} onkeydown={onSectionKeydown}>
+  {#if ui.isMobile}
+    <div class="mobile-script-bar">
+      <button
+        type="button"
+        class="msb-branch"
+        class:active={showBranches}
+        onclick={() => {
+          showBranches = !showBranches;
+          confirmSwitchBranch = null;
+          confirmDeleteBranch = null;
+        }}
+      >
+        <span>{currentBranch || '—'}</span>
+        <span>{showBranches ? '▴' : '▾'}</span>
+      </button>
+
+      <select
+        class="msb-mod"
+        value={currentModule}
+        onchange={(e) => selectModule((e.currentTarget as HTMLSelectElement).value)}
+        aria-label={t('panel.script.modulesHeader')}
+      >
+        {#each sortedModuleNames as name (name)}
+          <option value={name}>{name}{dirtySet.has(name) ? ' *' : ''}</option>
+        {/each}
+      </select>
+
+      <button
+        type="button"
+        class="btn small primary"
+        disabled={!isDirty || committing || loading}
+        onclick={commitCode}
+      >
+        {committing ? '…' : t('panel.script.commit')}
+      </button>
+      {#if isDirty}
+        <button type="button" class="btn small" disabled={committing || loading} onclick={revertCode}>
+          {t('panel.script.revert')}
+        </button>
+      {/if}
+    </div>
+  {/if}
+
+  <div class="sidebar" class:mobile-open={ui.isMobile && showBranches}>
     <div class="branch-bar">
       <button
         class="branch-toggle"
@@ -1530,5 +1573,74 @@
   .dirty-count {
     color: #ffd180;
     font-weight: 700;
+  }
+
+  /* Mobile compact Script layout: top bar + full-width CodeMirror */
+  .script.mobile-script {
+    flex-direction: column;
+    position: relative;
+  }
+  .mobile-script-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    background: #33363b;
+    border-bottom: 1px solid #222;
+  }
+  .msb-branch {
+    height: 30px;
+    padding: 0 8px;
+    border-radius: 5px;
+    border: 1px solid #525763;
+    background: #272a30;
+    color: #9fb0ff;
+    font-size: 12px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 110px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .msb-branch.active {
+    background: #3f51b5;
+    border-color: #6c82ff;
+    color: #fff;
+  }
+  .msb-mod {
+    flex: 1;
+    min-width: 0;
+    height: 30px;
+    background-color: #24272c;
+    border: 1px solid #494d57;
+    border-radius: 5px;
+    color: #eee;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    padding: 0 22px 0 8px;
+  }
+  .script.mobile-script .sidebar {
+    display: none;
+  }
+  .script.mobile-script .sidebar.mobile-open {
+    display: flex;
+    position: absolute;
+    top: 43px;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    flex: 1;
+    z-index: 20;
+    border-right: none;
+  }
+  .script.mobile-script .controls {
+    display: none;
   }
 </style>

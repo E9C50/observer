@@ -781,4 +781,17 @@
   .state-msg.err {
     color: #e79da7;
   }
+  :global(html.is-mobile) .rooms-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  :global(html.is-mobile) .room-preview {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1 / 1;
+  }
+  :global(html.is-mobile) .room-preview .room-title {
+    bottom: 0;
+  }
 </style>

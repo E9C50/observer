@@ -112,6 +112,7 @@
   .modal-backdrop {
     position: fixed;
     inset: 0;
+    pointer-events: auto;
     background: rgba(0, 0, 0, 0.55);
     display: flex;
     align-items: center;
@@ -208,5 +209,22 @@
     justify-content: flex-end;
     gap: 8px;
     border-top: 1px solid #3c3c3c;
+  }
+  @media (max-width: 640px) {
+    .modal-dialog {
+      max-height: calc(100dvh - var(--sat) - var(--sab) - 24px);
+      display: flex;
+      flex-direction: column;
+    }
+    .modal-body {
+      grid-template-columns: 1fr;
+      gap: 14px;
+      padding: 14px 16px;
+      overflow-y: auto;
+    }
+    .chk {
+      min-height: 30px;
+      font-size: 13px;
+    }
   }
 </style>

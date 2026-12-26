@@ -1265,4 +1265,18 @@
     opacity: 0.3;
     cursor: not-allowed;
   }
+  :global(html.is-mobile) .cbtn-row {
+    flex-wrap: wrap;
+  }
+  :global(html.is-mobile) .lang-row {
+    flex-wrap: wrap;
+  }
+  :global(html.is-mobile) .opt-top {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  :global(html.is-mobile) .opt-val {
+    width: 100%;
+    justify-content: flex-start;
+  }
 </style>

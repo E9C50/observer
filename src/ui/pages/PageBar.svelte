@@ -139,4 +139,21 @@
     flex-wrap: wrap;
     flex-shrink: 0;
   }
+  :global(html.is-mobile) .jumbotron-shell {
+    margin: 10px auto 0 auto;
+    padding: 0 12px;
+  }
+  :global(html.is-mobile) .header-jumbotron {
+    padding: 14px 16px;
+    gap: 10px;
+  }
+  :global(html.is-mobile) .fab-back {
+    display: none;
+  }
+  :global(html.is-mobile) h1 {
+    font-size: 20px;
+  }
+  :global(html.is-mobile) .subtitle {
+    font-size: 12px;
+  }
 </style>

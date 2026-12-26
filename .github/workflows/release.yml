@@ -77,6 +77,8 @@ jobs:
                 '- **macOS (Apple Silicon)**: `_aarch64.dmg`',
                 '- **macOS (Intel)**: `_x64.dmg`',
                 '- **Linux**: `.deb`, `.AppImage`, or `.rpm`',
+                '- **Android (ARM64)**: `_android-arm64.apk`',
+                '- **iOS (Unsigned IPA for AltStore / Sideloadly / Xcode)**: `_ios-unsigned.ipa`',
               ].join('\n');
 
               const created = await github.rest.repos.createRelease({
@@ -198,9 +200,226 @@ jobs:
             src-tauri/target/**/release/bundle/rpm/*.rpm
           if-no-files-found: warn
 
+  build-android:
+    name: Build (Android ARM64 APK)
+    needs: [create-release]
+    if: always() && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK & NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'src-tauri -> target'
+          key: android-arm64
+
+      - name: Install frontend dependencies & type-check
+        run: |
+          npm ci
+          npm run check
+
+      - name: Initialize & patch Android project
+        run: |
+          npx tauri android init --ci --skip-targets-install
+          node scripts/patch-mobile-config.mjs android
+
+      - name: Build Android ARM64 APK
+        run: npx tauri android build --ci --apk --target aarch64
+
+      - name: Sign & package APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          mkdir -p release-mobile
+          RAW_APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' | head -n 1)
+          if [ -z "$RAW_APK" ]; then
+            echo "No APK found!"
+            exit 1
+          fi
+          ALIGNED_APK="release-mobile/aligned.apk"
+          OUT_APK="release-mobile/Screeps.Observer_${VERSION}_android-arm64.apk"
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          "$BUILD_TOOLS/zipalign" -f -p 4 "$RAW_APK" "$ALIGNED_APK"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release-mobile/release.keystore
+            "$BUILD_TOOLS/apksigner" sign \
+              --ks release-mobile/release.keystore \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass "pass:$ANDROID_KEYSTORE_PASSWORD" \
+              --key-pass "pass:$ANDROID_KEY_PASSWORD" \
+              --out "$OUT_APK" "$ALIGNED_APK"
+            rm -f release-mobile/release.keystore
+          else
+            keytool -genkeypair -v \
+              -keystore release-mobile/adhoc.keystore \
+              -storepass screeps-observer \
+              -keypass screeps-observer \
+              -alias observer \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Screeps Observer, O=E9C50"
+            "$BUILD_TOOLS/apksigner" sign \
+              --ks release-mobile/adhoc.keystore \
+              --ks-key-alias observer \
+              --ks-pass pass:screeps-observer \
+              --key-pass pass:screeps-observer \
+              --out "$OUT_APK" "$ALIGNED_APK"
+            rm -f release-mobile/adhoc.keystore
+          fi
+          rm -f "$ALIGNED_APK"
+          ls -lh "$OUT_APK"
+
+      - name: Upload Android APK to GitHub Release
+        if: needs.create-release.outputs.release_id != ''
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const { owner, repo } = context.repo;
+            const release_id = Number('${{ needs.create-release.outputs.release_id }}');
+            const dir = 'release-mobile';
+            for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.apk'))) {
+              const data = fs.readFileSync(path.join(dir, file));
+              await github.rest.repos.uploadReleaseAsset({
+                owner,
+                repo,
+                release_id,
+                name: file,
+                data,
+              });
+              core.info(`Uploaded ${file}`);
+            }
+
+      - name: Upload Android workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: screeps-observer-android-arm64
+          path: release-mobile/*.apk
+          if-no-files-found: warn
+
+  build-ios:
+    name: Build (iOS ARM64 IPA)
+    needs: [create-release]
+    if: always() && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped')
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'src-tauri -> target'
+          key: ios-arm64
+
+      - name: Install frontend dependencies & build web bundle
+        run: |
+          npm ci
+          npm run check
+          npm run build
+
+      - name: Initialize & patch iOS Xcode project
+        run: |
+          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+          npx tauri ios init --ci --skip-targets-install
+          node scripts/patch-mobile-config.mjs ios
+
+      - name: Build unsigned iOS app & package IPA
+        run: |
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          XCODEPROJ=$(find src-tauri/gen/apple -maxdepth 2 -name '*.xcodeproj' | head -n 1)
+          SCHEME=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Schemes:/{flag=1;next} flag && /_iOS/{gsub(/^[ \t]+|[ \t]+$/, ""); print; exit}')
+          CONFIG=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Build Configurations:/{flag=1;next} flag && tolower($0) ~ /^[ \t]*release[ \t]*$/{gsub(/^[ \t]+|[ \t]+$/, ""); print; exit}')
+          CONFIG=${CONFIG:-release}
+          echo "Using project=$XCODEPROJ scheme=$SCHEME config=$CONFIG"
+          xcodebuild \
+            -project "$XCODEPROJ" \
+            -scheme "$SCHEME" \
+            -configuration "$CONFIG" \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath src-tauri/gen/apple/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          APP_PATH=$(find src-tauri/gen/apple/DerivedData/Build/Products -maxdepth 2 -name '*.app' | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "No .app bundle found!"
+            exit 1
+          fi
+          mkdir -p release-mobile/Payload
+          cp -R "$APP_PATH" release-mobile/Payload/
+          OUT_IPA="release-mobile/Screeps.Observer_${VERSION}_ios-unsigned.ipa"
+          (cd release-mobile && zip -qr "$(basename "$OUT_IPA")" Payload)
+          rm -rf release-mobile/Payload
+          ls -lh "$OUT_IPA"
+
+      - name: Upload iOS IPA to GitHub Release
+        if: needs.create-release.outputs.release_id != ''
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const { owner, repo } = context.repo;
+            const release_id = Number('${{ needs.create-release.outputs.release_id }}');
+            const dir = 'release-mobile';
+            for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.ipa'))) {
+              const data = fs.readFileSync(path.join(dir, file));
+              await github.rest.repos.uploadReleaseAsset({
+                owner,
+                repo,
+                release_id,
+                name: file,
+                data,
+              });
+              core.info(`Uploaded ${file}`);
+            }
+
+      - name: Upload iOS workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: screeps-observer-ios
+          path: release-mobile/*.ipa
+          if-no-files-found: warn
+
   publish-release:
     name: Publish GitHub Release
-    needs: [create-release, build]
+    needs: [create-release, build, build-android, build-ios]
     if: always() && needs.create-release.result == 'success' && needs.create-release.outputs.release_id != ''
     runs-on: ubuntu-latest
     steps:

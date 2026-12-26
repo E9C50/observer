@@ -3393,4 +3393,124 @@
     opacity: 0.45;
     cursor: not-allowed;
   }
+
+  /* Smartphone portrait & landscape adaptation */
+  :global(html.is-mobile) .mh-inner,
+  :global(html.is-mobile) .all-orders-wrap,
+  :global(html.is-mobile) .pane-container {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+  :global(html.is-mobile) .fab-back {
+    display: none;
+  }
+  :global(html.is-mobile) .mh-inner {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  :global(html.is-mobile) .acct-resources {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  :global(html.is-mobile) .tile-row.cols-7,
+  :global(html.is-mobile) .tile-row.cols-6 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  :global(html.is-mobile) .tile-row.cols-5,
+  :global(html.is-mobile) .tile-row.cols-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  :global(html.is-mobile) .matrix-headers,
+  :global(html.is-mobile) .tile-spacer {
+    display: none;
+  }
+  :global(html.is-mobile) .filter-bar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  :global(html.is-mobile) .mkt-search {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+  :global(html.is-mobile) .dlg-backdrop {
+    padding: 0;
+  }
+  :global(html.is-mobile) .dlg-container {
+    width: 100%;
+    max-width: 100%;
+    height: 100%;
+    max-height: 100dvh;
+    border-radius: 0;
+    padding: calc(var(--sat) + 12px) 12px calc(var(--sab) + 20px);
+  }
+  :global(html.is-mobile) .dlg-close {
+    top: calc(var(--sat) + 10px);
+    right: 10px;
+  }
+  :global(html.is-mobile) .dlg-sec-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  :global(html.is-mobile) .dlg-room {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  :global(html.is-mobile) .dlg-room input {
+    flex: 1;
+    min-width: 0;
+    height: 34px;
+  }
+  /* Card-based order rows on mobile (no awkward horizontal table scroll) */
+  :global(html.is-mobile) .om-header-row {
+    display: none;
+  }
+  :global(html.is-mobile) .om-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    height: auto;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  :global(html.is-mobile) .om-cell {
+    width: auto !important;
+    flex: 0 0 auto !important;
+    padding: 0 !important;
+    text-align: left !important;
+  }
+  :global(html.is-mobile) .om-cell._id {
+    flex: 1 1 100% !important;
+    font-size: 11px;
+    opacity: 0.65;
+  }
+  :global(html.is-mobile) .om-cell._act {
+    margin-left: auto;
+  }
+  :global(html.is-mobile) .deal-btn {
+    padding: 6px 16px;
+    font-size: 12px;
+    border-radius: 14px;
+  }
+  :global(html.is-mobile) .mkt-modal-backdrop {
+    padding: 10px;
+    align-items: flex-end;
+  }
+  :global(html.is-mobile) .mkt-modal {
+    max-height: calc(100dvh - var(--sat) - var(--sab) - 24px);
+    overflow-y: auto;
+    border-radius: 12px;
+    padding: 16px;
+  }
+  :global(html.is-mobile) .mm-meta-strip.cols-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 </style>

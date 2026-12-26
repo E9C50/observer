@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.0.16
+
+### Mobile Support (Android ARM64 APK & iOS ARM64 IPA) — Map-First Floating HUD & Touch Drawers
+- **Tauri 2 Mobile Native Transport & Packaging (`src-tauri/src/lib.rs`, `src/lib/api/http.ts`, `scripts/patch-mobile-config.mjs`)**:
+  - Routed Tauri API requests through a new `proxy_request` IPC command (sharing the same `reqwest` client and disk cache) to avoid iOS WKWebView `WKURLSchemeHandler` POST body issues and Android custom-scheme restrictions; updated `proxify()` to serve `http://sproxy.localhost/` on both Windows and Android.
+  - Replaced platform-specific shell launchers in `open_external_url` with cross-platform `tauri-plugin-opener` across Android, iOS, Windows, macOS, and Linux.
+  - Added Android (`tauri.android.conf.json`, cleartext private-server `network_security_config.xml`, `adjustResize`) and iOS (`tauri.ios.conf.json`, ATS local/private server support, portrait + landscape orientations) build configs and GitHub Actions release jobs (`_android-arm64.apk` & `_ios-unsigned.ipa`).
+- **Full-Screen Map-First Mobile HUD & Slide-Out Drawers (`src/ui/mobile/MobileHud.svelte`, `Game.svelte`, `SideMenu.svelte`)**:
+  - 100% full-bleed map canvas with safe-area awareness (`viewport-fit=cover`, `--sat/--sab/--sal/--sar`) and zero fixed desktop header/aside/bottom chrome on phones (desktop layout untouched).
+  - Top-left floating pill (Menu + Shard/Room search & camera/overlay popover), top-right floating pill (CPU/Mem micro-bars + Avatar + Account/Resources/Language popover), right-edge vertical action rail (View/Flag/Construct mode switcher, Auto-Layout Preview with Hide Objects, 24h Room History Replay, 1R/4R live detail room cap, Display Options), and bottom-right Console & Inspector triggers.
+  - Adaptive drawers (bottom sheets in portrait, right floating panels in landscape) with `visualViewport` soft-keyboard handling, floating 8-way thumb D-pad for selected creeps/Power Creeps, and touch-hardened Console, Memory, Memory Treemap, and Script views.
+- **Touch Gestures, WebGL Lifecycle & Mobile Pages Adaptation**:
+  - Enhanced `WorldView.ts` with 10px touch tap slop, simultaneous two-finger pinch-zoom + midpoint pan, `webglcontextlost`/`restored` recovery, background ticker pause, and automatic camera offset for the mobile Inspector sheet.
+  - Adapted Login, Market (card-based mobile order rows + Quick Deal), Power Creeps (tap-to-inspect bottom action bar with explicit `+1`/`-1` buttons for Preset Simulator & Upgrade), Messages (2-stage list ↔ chat thread), Overview, Profile, Leaderboard, Inventory, Settings, and modals for smartphone screens.
+
+## v0.0.15
+
+### Power Creep Skill Presets Simulator, Official Badge Skins Fix & Layout Preview Hide Objects
+- **Power Creep Skill Presets & Quick-Upgrade (`pcPresets.svelte.ts`, `PowerCreeps.svelte`)**: Unlimited-GPL preset build simulator with level scrubber, step ordering, PC binding, and one-click step/batch quick-upgrade.
+- **Official Custom Badge Skin Hydration (`session.svelte.ts`, `badgeSvg.ts`)**: Synced active official decoration badge skins across header, map, rooms, and pages.
+- **Hide Existing Structures/Units in Room Auto-Layout Preview (`DetailRoom.ts`, `WorldView.ts`, `WorldOverlay.svelte`)**: Added a toggle button to hide existing structures and creeps in the previewed center room while keeping terrain, sources, mineral, and controller visible.
+
 ## v0.0.14
 
 ### Memory Treemap Block Analysis, Multi-Language Support (EN / 简体中文 / 繁體中文) & Performance Polish

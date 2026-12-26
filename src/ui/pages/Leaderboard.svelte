@@ -907,4 +907,18 @@
     color: #e79da7;
     font-size: 16px;
   }
+  :global(html.is-mobile) .page-scroll {
+    padding-bottom: calc(var(--sab) + 24px);
+  }
+  :global(html.is-mobile) .lobby-generic {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+  :global(html.is-mobile) .lobby-back {
+    display: none;
+  }
+  :global(html.is-mobile) .leaderboard {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
 </style>

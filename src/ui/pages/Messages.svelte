@@ -360,7 +360,7 @@
   </PageBar>
 
   <div class="split-shell">
-    <div class="split">
+    <div class="split" class:mobile-has-thread={ui.isMobile && Boolean(activeId)}>
       <!-- Left Pane: Official section.messages-index conversation list -->
       <aside class="sidebar">
         <form class="new-msg-form" onsubmit={startNewConversation}>
@@ -452,6 +452,16 @@
           {@const bUrl = activeUser?.username ? badgeUrl(activeUser.username) : ''}
           <div class="thread-head">
             <div class="thread-user">
+              {#if ui.isMobile}
+                <button
+                  type="button"
+                  class="mobile-back-btn"
+                  onclick={() => (activeId = null)}
+                  aria-label={t('common.close')}
+                >
+                  ←
+                </button>
+              {/if}
               <div class="message-badge sm">
                 {#if bUrl && !failedBadges[uname]}
                   <img src={bUrl} alt={uname} onerror={() => (failedBadges[uname] = true)} />
@@ -994,5 +1004,44 @@
   .md-btn:disabled {
     opacity: 0.45;
     cursor: not-allowed;
+  }
+  .mobile-back-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.08);
+    color: #eee;
+    font-size: 16px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  :global(html.is-mobile) .split-shell {
+    margin: 10px auto calc(var(--sab) + 10px);
+    padding: 0 10px;
+  }
+  :global(html.is-mobile) .split .sidebar {
+    width: 100%;
+    flex: 1 1 100%;
+    border-right: none;
+  }
+  :global(html.is-mobile) .split .thread-pane {
+    display: none;
+  }
+  :global(html.is-mobile) .split.mobile-has-thread .sidebar {
+    display: none;
+  }
+  :global(html.is-mobile) .split.mobile-has-thread .thread-pane {
+    display: flex;
+  }
+  :global(html.is-mobile) .thread-head {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  :global(html.is-mobile) .messages-list {
+    padding: 10px 12px;
+  }
+  :global(html.is-mobile) .composer {
+    padding: 8px 10px calc(var(--sab) + 10px);
   }
 </style>

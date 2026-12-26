@@ -271,7 +271,113 @@ function normalizePlannerOutput(rawOutput: unknown, terrainRaw: string): {
   return { buildings: list, counts, wallConflicts };
 }
 
-/** Executes a strategy script in an isolated Web Worker with hard timeout protection. */
+function runPlannerInline(
+  strategyId: string,
+  strategyName: string,
+  code: string,
+  snapshot: PlannerRoomSnapshot,
+): PlannerRunResult {
+  const logs: string[] = [];
+  const t0 = performance.now();
+  const formatArg = (v: unknown) => {
+    if (typeof v === 'string') return v;
+    if (v === undefined) return 'undefined';
+    if (v === null) return 'null';
+    try {
+      return JSON.stringify(v);
+    } catch {
+      return String(v);
+    }
+  };
+  const log = (...args: unknown[]) => {
+    if (logs.length < 120) logs.push(args.map(formatArg).join(' '));
+  };
+  const customConsole = { log, info: log, warn: (...a: unknown[]) => log('[warn]', ...a), error: (...a: unknown[]) => log('[err]', ...a) };
+  try {
+    const raw = snapshot.terrain || '';
+    const buf = new Uint8Array(2500);
+    const grid: number[][] = new Array(50);
+    for (let y = 0; y < 50; y++) {
+      const row: number[] = new Array(50);
+      const off = y * 50;
+      for (let x = 0; x < 50; x++) {
+        const c = raw.charCodeAt(off + x) - 48;
+        const val = c & 1 ? 1 : c & 2 ? 2 : 0;
+        buf[off + x] = val;
+        row[x] = val;
+      }
+      grid[y] = row;
+    }
+    const terrain = {
+      raw,
+      grid,
+      buffer: buf,
+      get: (x: number, y: number) => (x < 0 || x > 49 || y < 0 || y > 49 ? 1 : buf[(y | 0) * 50 + (x | 0)]),
+      isWall: (x: number, y: number) => x < 0 || x > 49 || y < 0 || y > 49 || buf[(y | 0) * 50 + (x | 0)] === 1,
+      isSwamp: (x: number, y: number) => x >= 0 && x <= 49 && y >= 0 && y <= 49 && buf[(y | 0) * 50 + (x | 0)] === 2,
+      isWalkable: (x: number, y: number) => x >= 0 && x <= 49 && y >= 0 && y <= 49 && buf[(y | 0) * 50 + (x | 0)] !== 1,
+      getRawBuffer: () => new Uint8Array(buf),
+    };
+    const top: { x: number; y: number }[] = [];
+    const right: { x: number; y: number }[] = [];
+    const bottom: { x: number; y: number }[] = [];
+    const left: { x: number; y: number }[] = [];
+    const all: { x: number; y: number }[] = [];
+    for (let i = 0; i < 50; i++) {
+      if (terrain.get(i, 0) !== 1) { const p = { x: i, y: 0 }; top.push(p); all.push(p); }
+      if (terrain.get(49, i) !== 1) { const p = { x: 49, y: i }; right.push(p); all.push(p); }
+      if (terrain.get(i, 49) !== 1) { const p = { x: i, y: 49 }; bottom.push(p); all.push(p); }
+      if (terrain.get(0, i) !== 1) { const p = { x: 0, y: i }; left.push(p); all.push(p); }
+    }
+    const ctx = {
+      roomName: snapshot.roomName,
+      terrain,
+      controller: snapshot.controller || null,
+      sources: snapshot.sources || [],
+      mineral: snapshot.mineral || null,
+      terminalNode: snapshot.terminalNode || null,
+      terminalNodes: snapshot.terminalNodes || [],
+      exits: { top, right, bottom, left, all },
+      objects: snapshot.objects || [],
+      constants: SCREEPS_PLANNER_CONSTANTS,
+      log,
+    };
+    const moduleObj: { exports: any } = { exports: undefined };
+    const wrapped = [
+      code,
+      ';',
+      'if (typeof module !== "undefined" && typeof module.exports === "function") return module.exports(ctx);',
+      'if (typeof module !== "undefined" && module.exports && typeof module.exports === "object") return module.exports;',
+      'if (typeof plan === "function") return plan(ctx);',
+      'if (typeof layout === "function") return layout(ctx);',
+      'if (typeof run === "function") return run(ctx);',
+      'return undefined;',
+    ].join('\n');
+    const fn = new Function(
+      'ctx', 'roomName', 'terrain', 'controller', 'sources', 'mineral', 'terminalNode', 'terminalNodes',
+      'exits', 'objects', 'constants', 'console', 'module', 'exports', wrapped,
+    );
+    const rawOut = fn(
+      ctx, ctx.roomName, ctx.terrain, ctx.controller, ctx.sources, ctx.mineral, ctx.terminalNode, ctx.terminalNodes,
+      ctx.exits, ctx.objects, ctx.constants, customConsole, moduleObj, moduleObj.exports,
+    );
+    const durationMs = performance.now() - t0;
+    if (rawOut === undefined || rawOut === null) {
+      return {
+        roomName: snapshot.roomName, strategyId, strategyName, buildings: [], counts: {}, wallConflicts: 0,
+        durationMs, logs, error: '策略未返回任何布局列表（请 return [{ type, x, y }, ...] 或定义 function plan(ctx)）',
+      };
+    }
+    const { buildings, counts, wallConflicts } = normalizePlannerOutput(rawOut, snapshot.terrain);
+    return { roomName: snapshot.roomName, strategyId, strategyName, buildings, counts, wallConflicts, durationMs, logs, error: null };
+  } catch (err: any) {
+    const durationMs = performance.now() - t0;
+    const msg = err && err.stack ? String(err.stack).split('\n').slice(0, 4).join('\n') : String(err?.message || err);
+    return { roomName: snapshot.roomName, strategyId, strategyName, buildings: [], counts: {}, wallConflicts: 0, durationMs, logs, error: msg };
+  }
+}
+
+/** Executes a strategy script in an isolated Web Worker with hard timeout protection (falls back inline if Blob Worker is blocked). */
 export async function runPlannerStrategy(
   strategyId: string,
   strategyName: string,
@@ -314,18 +420,9 @@ export async function runPlannerStrategy(
 
     try {
       worker = new Worker(getWorkerUrl());
-    } catch (e: any) {
-      done({
-        roomName: snapshot.roomName,
-        strategyId,
-        strategyName,
-        buildings: [],
-        counts: {},
-        wallConflicts: 0,
-        durationMs: 0,
-        logs: [],
-        error: `无法创建策略执行沙箱 (Worker): ${e?.message || e}`,
-      });
+    } catch {
+      // Some mobile WebViews (e.g. iOS WKWebView under custom schemes) block Blob Workers; fall back inline.
+      done(runPlannerInline(strategyId, strategyName, code, snapshot));
       return;
     }
 

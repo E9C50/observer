@@ -239,4 +239,13 @@
   .bm-btn.primary:hover:not(:disabled) {
     background: #4e62cf;
   }
+  :global(html.is-mobile) .badge-backdrop {
+    padding: calc(var(--sat) + 10px) 10px calc(var(--sab) + 10px);
+  }
+  :global(html.is-mobile) .badge-modal {
+    max-height: calc(100dvh - var(--sat) - var(--sab) - 20px);
+  }
+  :global(html.is-mobile) .bm-foot {
+    flex-wrap: wrap;
+  }
 </style>

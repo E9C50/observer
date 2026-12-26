@@ -5,6 +5,40 @@ import type { CustomBadgeShape } from '../game/badgeSvg';
 
 export type ToolMode = 'view' | 'construct' | 'flag' | 'moveFlag' | 'spawn';
 export type Page = 'world' | 'overview' | 'inventory' | 'power' | 'market' | 'leaderboard' | 'messages' | 'settings' | 'profile';
+export type MobileDrawer = null | 'inspector' | 'console';
+
+function computeViewport() {
+  if (typeof window === 'undefined') {
+    return { vw: 1440, vh: 900, vvh: 900, isMobile: false, isLandscape: true, isTouch: false };
+  }
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const vvh = window.visualViewport ? Math.round(window.visualViewport.height) : vh;
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  const isPhoneUa = /iPhone|iPod|Android.*Mobile|Mobile Safari/i.test(ua);
+  const isCoarse = window.matchMedia?.('(pointer: coarse)')?.matches ?? false;
+  let forced = false;
+  let forcedOff = false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    forced = params.get('mobile') === '1' || localStorage.getItem('screeps-client.forceMobile') === '1';
+    forcedOff = params.get('mobile') === '0';
+  } catch {
+    /* ignore */
+  }
+  const minDim = Math.min(vw, vh);
+  const maxDim = Math.max(vw, vh);
+  const isPhoneSize = vw <= 768 || (minDim <= 540 && maxDim <= 980);
+  const isMobile = !forcedOff && (forced || isPhoneUa || isPhoneSize);
+  return {
+    vw,
+    vh,
+    vvh,
+    isMobile,
+    isLandscape: vw > vh,
+    isTouch: isCoarse || 'ontouchstart' in window || forced,
+  };
+}
 
 class UiState {
   page = $state<Page>('world');
@@ -26,6 +60,22 @@ class UiState {
   flagColor = $state(1);
   flagSecondary = $state(1);
   movingFlag = $state<{ room: string; name: string; color: number; secondaryColor: number } | null>(null);
+
+  /** Responsive mobile viewport & overlay/drawer state (Android & iOS phones) */
+  viewportW = $state(1440);
+  viewportH = $state(900);
+  visualViewportHeight = $state(900);
+  isMobile = $state(false);
+  isLandscape = $state(true);
+  isTouch = $state(false);
+  mobileDrawer = $state<MobileDrawer>(null);
+  mobileInspectorExpanded = $state(false);
+  mobileConsoleExpanded = $state(false);
+  mobileAccountOpen = $state(false);
+  mobileSearchOpen = $state(false);
+  mobileLayoutOpen = $state(false);
+  mobileReplayOpen = $state(false);
+  mobileUnreadErrors = $state(0);
 
   hover = $state<HoverInfo | null>(null);
   /** clicked tile */
@@ -60,18 +110,69 @@ class UiState {
   world: WorldView | null = null;
   private toastTimer: any = null;
 
+  constructor() {
+    this.syncViewport();
+    if (typeof window !== 'undefined') {
+      const onResize = () => this.syncViewport();
+      window.addEventListener('resize', onResize, { passive: true });
+      window.addEventListener('orientationchange', onResize, { passive: true });
+      window.visualViewport?.addEventListener('resize', onResize, { passive: true });
+    }
+  }
+
+  syncViewport() {
+    const vp = computeViewport();
+    this.viewportW = vp.vw;
+    this.viewportH = vp.vh;
+    this.visualViewportHeight = vp.vvh;
+    this.isMobile = vp.isMobile;
+    this.isLandscape = vp.isLandscape;
+    this.isTouch = vp.isTouch;
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('is-mobile', vp.isMobile);
+      document.documentElement.classList.toggle('is-mobile-landscape', vp.isMobile && vp.isLandscape);
+      document.documentElement.classList.toggle('is-touch', vp.isTouch);
+    }
+  }
+
+  openMobileDrawer(kind: Exclude<MobileDrawer, null>) {
+    this.mobileDrawer = kind;
+    this.mobileAccountOpen = false;
+    this.mobileSearchOpen = false;
+    if (kind === 'console') {
+      this.mobileUnreadErrors = 0;
+    }
+  }
+
+  closeMobileDrawers() {
+    this.mobileDrawer = null;
+    this.mobileInspectorExpanded = false;
+    this.mobileConsoleExpanded = false;
+  }
+
+  closeMobileOverlays() {
+    this.mobileAccountOpen = false;
+    this.mobileSearchOpen = false;
+  }
+
   openProfile(username?: string | null) {
     this.profileUsername = username ? username.trim() : null;
+    this.closeMobileDrawers();
+    this.closeMobileOverlays();
     this.page = 'profile';
   }
 
   openMessagesWith(target: { id?: string; username?: string }) {
     this.messageTarget = target;
+    this.closeMobileDrawers();
+    this.closeMobileOverlays();
     this.page = 'messages';
   }
 
   openSettingsSection(sectionId: string) {
     this.settingsFocusSection = sectionId;
+    this.closeMobileDrawers();
+    this.closeMobileOverlays();
     this.page = 'settings';
   }
 

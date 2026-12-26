@@ -1436,4 +1436,35 @@
   }
   .md-btn.warn { background: #61411c; color: #ffd180; }
   .md-btn.danger { background: #b73b3b; color: #fff; }
+
+  :global(html.is-mobile) .page-scroll {
+    padding-bottom: calc(var(--sab) + 24px);
+  }
+  :global(html.is-mobile) .game-overview,
+  :global(html.is-mobile) .game-overview-room {
+    padding: 0 10px;
+  }
+  :global(html.is-mobile) .fab-back {
+    display: none;
+  }
+  :global(html.is-mobile) .overview-gcl,
+  :global(html.is-mobile) .overview-power {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  :global(html.is-mobile) .overview-rank-right {
+    margin-left: 0;
+    border-left: none;
+    border-top: 1px solid #3c3c3c;
+    padding: 10px 0 0;
+    margin-top: 10px;
+  }
+  :global(html.is-mobile) .overview-rooms-controls {
+    float: none;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  :global(html.is-mobile) .rooms-block {
+    padding: 12px;
+  }
 </style>

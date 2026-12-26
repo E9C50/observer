@@ -1,0 +1,8 @@
+{
+  "identifier": "io.github.screepsclient",
+  "bundle": {
+    "android": {
+      "minSdkVersion": 24
+    }
+  }
+}

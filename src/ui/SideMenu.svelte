@@ -1,6 +1,7 @@
 <script lang="ts">
   import { session } from '../lib/state/session.svelte';
   import { ui, type Page } from '../lib/state/ui.svelte';
+  import { openExternalUrl } from '../lib/api/http';
   import { t, type CommonKey } from '../lib/i18n/index.svelte';
 
   interface MenuItem {
@@ -98,7 +99,7 @@
   function go(item: MenuItem) {
     ui.menuOpen = false;
     if (item.href) {
-      window.open(item.href, '_blank');
+      void openExternalUrl(item.href);
       return;
     }
     if (item.id === 'change-server') {
@@ -109,6 +110,8 @@
       ui.openProfile();
       return;
     }
+    ui.closeMobileDrawers();
+    ui.closeMobileOverlays();
     ui.page = item.id as Page;
   }
 </script>
@@ -144,9 +147,21 @@
       <div class="srv">{session.server?.name}</div>
       <div class="usr">{session.user?.username}</div>
       <div class="legal">
-        <a href="https://docs.screeps.com/tos.html" target="_blank" rel="noreferrer">{t('menu.termsOfService')}</a>
+        <a
+          href="https://docs.screeps.com/tos.html"
+          onclick={(e) => {
+            e.preventDefault();
+            void openExternalUrl('https://docs.screeps.com/tos.html');
+          }}
+        >{t('menu.termsOfService')}</a>
         •
-        <a href="https://docs.screeps.com/privacy-policy.html" target="_blank" rel="noreferrer">{t('menu.privacyPolicy')}</a>
+        <a
+          href="https://docs.screeps.com/privacy-policy.html"
+          onclick={(e) => {
+            e.preventDefault();
+            void openExternalUrl('https://docs.screeps.com/privacy-policy.html');
+          }}
+        >{t('menu.privacyPolicy')}</a>
       </div>
     </div>
   </div>
@@ -258,5 +273,29 @@
   }
   .legal a:hover {
     color: #5973ff;
+  }
+  :global(html.is-mobile) .backdrop {
+    inset: 0;
+    background: rgba(0, 0, 0, 0.56);
+    z-index: 1200;
+  }
+  :global(html.is-mobile) .menu {
+    top: 0;
+    width: min(292px, 82vw);
+    z-index: 1210;
+  }
+  :global(html.is-mobile) .shadow {
+    background: #171920;
+    box-shadow: 8px 0 32px rgba(0, 0, 0, 0.65);
+  }
+  :global(html.is-mobile) .wrap {
+    width: 100%;
+    padding: calc(var(--sat) + 14px) 0 calc(var(--sab) + 28px);
+  }
+  :global(html.is-mobile) .item {
+    min-height: 44px;
+    max-width: none;
+    padding: 8px 16px 8px 54px;
+    font-size: 15px;
   }
 </style>

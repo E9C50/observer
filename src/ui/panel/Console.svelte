@@ -1760,6 +1760,16 @@
             <span class="h-cnt">{history.length}</span>
           {/if}
         </button>
+        {#if ui.isMobile}
+          <button
+            type="button"
+            class="mobile-send-btn"
+            onclick={submitInput}
+            aria-label={t('mobile.send')}
+          >
+            {t('mobile.send')}
+          </button>
+        {/if}
       </div>
     </div>
   </div>
@@ -2338,5 +2348,73 @@
   }
   .input-bar textarea::placeholder {
     color: #666;
+  }
+  .mobile-send-btn {
+    flex: 0 0 auto;
+    height: 30px;
+    padding: 0 12px;
+    border: none;
+    border-radius: 6px;
+    background: #3f51b5;
+    color: #fff;
+    font-family: var(--font);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  :global(html.is-mobile) .console {
+    flex-direction: column;
+  }
+  :global(html.is-mobile) .console > .tools {
+    width: 100%;
+    flex: 0 0 auto;
+    height: 38px;
+    flex-direction: row;
+    align-items: center;
+    padding: 4px 6px;
+    gap: 5px;
+    border-right: none;
+    border-bottom: 1px solid #222;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  :global(html.is-mobile) .console > .tools .tool-btn {
+    width: auto;
+    min-width: 32px;
+    height: 28px;
+    padding: 0 7px;
+    flex-shrink: 0;
+  }
+  :global(html.is-mobile) .console > .tools .tool-sep {
+    width: 1px;
+    height: 18px;
+    margin: 0 2px;
+  }
+  :global(html.is-mobile) .console > .tools .custom-cmd-btn {
+    width: auto;
+    min-height: 28px;
+    padding: 0 9px;
+    white-space: nowrap;
+    font-size: 11px;
+  }
+  :global(html.is-mobile) .console > .tools .custom-cmd-btn span {
+    display: inline;
+  }
+  :global(html.is-mobile) .console > .tools .cfg-btn {
+    margin-top: 0;
+  }
+  :global(html.is-mobile) .input-bar {
+    align-items: center;
+    padding: 6px 8px;
+  }
+  :global(html.is-mobile) .input-bar textarea {
+    font-size: 14px;
+    line-height: 22px;
+    min-height: 24px;
+  }
+  :global(html.is-mobile) .hist-toggle {
+    height: 30px;
+    padding: 0 8px;
+    border-radius: 6px;
   }
 </style>

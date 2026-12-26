@@ -1,7 +1,7 @@
 {
   "name": "screeps-observer",
   "private": true,
-  "version": "0.0.15",
+  "version": "0.0.16",
   "type": "module",
   "description": "Screeps Observer — Cross-platform Screeps desktop client with a unified world/room WebGL view (Tauri + Svelte + PixiJS)",
   "repository": {
@@ -15,7 +15,13 @@
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "tauri:build": "tauri build",
+    "mobile:patch:android": "node scripts/patch-mobile-config.mjs android",
+    "mobile:patch:ios": "node scripts/patch-mobile-config.mjs ios",
+    "tauri:android:dev": "tauri android dev",
+    "tauri:android:build": "tauri android build --apk --target aarch64",
+    "tauri:ios:dev": "tauri ios dev",
+    "tauri:ios:build": "tauri ios build"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.18.0",

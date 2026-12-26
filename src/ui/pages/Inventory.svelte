@@ -1751,4 +1751,16 @@
     background: rgba(220, 60, 60, 0.36);
     color: #fff;
   }
+  :global(html.is-mobile) .inv-body {
+    padding: 0 10px;
+    margin-top: 12px;
+  }
+  :global(html.is-mobile) .deco-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  :global(html.is-mobile) .flt-search {
+    width: 100%;
+    flex: 1 1 120px;
+  }
 </style>

@@ -1499,4 +1499,30 @@
     text-decoration: underline;
     color: #b4c6ff;
   }
+
+  @media (max-width: 760px) {
+    .lang-switcher {
+      top: calc(var(--sat) + 10px);
+      right: calc(var(--sar) + 12px);
+    }
+    .login-center {
+      padding: calc(var(--sat) + 48px) 14px calc(var(--sab) + 24px);
+      gap: 18px;
+    }
+    .brand-logo {
+      height: 36px;
+    }
+    .col-servers {
+      width: 100%;
+      flex: 0 0 auto;
+      border-right: none;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .input-box {
+      height: 44px;
+    }
+    .btn-primary {
+      height: 44px;
+    }
+  }
 </style>

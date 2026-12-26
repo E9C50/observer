@@ -8,6 +8,7 @@
   import WorldOverlay from './WorldOverlay.svelte';
   import Aside from './aside/Aside.svelte';
   import BottomPanel from './panel/BottomPanel.svelte';
+  import MobileHud from './mobile/MobileHud.svelte';
   import PageHost from './pages/PageHost.svelte';
   import Toast from './Toast.svelte';
   import WelcomeDialog from './WelcomeDialog.svelte';
@@ -15,8 +16,33 @@
   import PlannerModal from './planner/PlannerModal.svelte';
   import { planner } from '../lib/planner/strategies.svelte';
   import { clearPlannerObjectsCache, evaluateCenterRoomLayout } from '../lib/planner/controller';
-  import { t } from '../lib/i18n/index.svelte';
+  import { t, type CommonKey } from '../lib/i18n/index.svelte';
   import { clearSelection } from './actions';
+  import { proxify } from '../lib/api/http';
+  import { badgeToDataUrl, normalizeBadge } from '../lib/game/badgeSvg';
+
+  const PAGE_TITLE_KEYS: Record<string, CommonKey> = {
+    overview: 'menu.overview',
+    inventory: 'menu.inventory',
+    power: 'menu.powerCreeps',
+    market: 'menu.market',
+    leaderboard: 'menu.leaderboard',
+    messages: 'menu.messages',
+    settings: 'menu.settings',
+    profile: 'menu.profile',
+  };
+
+  let mobileBadgeUrl = $derived.by(() => {
+    const v = session.badgeVersion;
+    if (session.user?.badge && (!session.isOfficial || session.resolvedOfficialBadge)) {
+      return badgeToDataUrl(normalizeBadge(session.user.badge), true);
+    }
+    if (session.server && session.user?.username) {
+      const bust = v > 0 ? `&_v=${v}` : '';
+      return proxify(`${session.server.url}api/user/badge-svg?username=${encodeURIComponent(session.user.username)}&border=1${bust}`);
+    }
+    return '';
+  });
 
   let bodyEl = $state<HTMLDivElement | null>(null);
   let dock = $derived(session.settings.panelDock);
@@ -212,18 +238,60 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="game" class:menu-open={ui.menuOpen}>
-  <Header />
-  <div class="body" class:world-grid={ui.page === 'world'} class:dock-bottom={dock === 'bottom'} class:dock-left={dock === 'left'} class:dock-right={dock === 'right'} bind:this={bodyEl}>
+<div class="game" class:menu-open={ui.menuOpen} class:mobile={ui.isMobile}>
+  {#if !ui.isMobile}
+    <Header />
+  {:else if ui.page !== 'world'}
+    <header class="mobile-page-bar">
+      <button
+        type="button"
+        class="mpb-btn"
+        onclick={() => (ui.menuOpen = !ui.menuOpen)}
+        aria-label={t('header.menu')}
+      >
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+          <path d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z" />
+        </svg>
+      </button>
+      <button type="button" class="mpb-map-btn" onclick={() => (ui.page = 'world')}>
+        ← {t('mobile.backToMap')}
+      </button>
+      <div class="mpb-title">{t(PAGE_TITLE_KEYS[ui.page] ?? 'menu.world')}</div>
+      <button
+        type="button"
+        class="mpb-avatar"
+        onclick={() => ui.openProfile()}
+        aria-label={t('header.viewProfile')}
+      >
+        {#if mobileBadgeUrl}
+          <img src={mobileBadgeUrl} alt="" />
+        {:else}
+          <span>{(session.user?.username || '?')[0].toUpperCase()}</span>
+        {/if}
+      </button>
+    </header>
+  {/if}
+  <div
+    class="body"
+    class:world-grid={!ui.isMobile && ui.page === 'world'}
+    class:dock-bottom={!ui.isMobile && dock === 'bottom'}
+    class:dock-left={!ui.isMobile && dock === 'left'}
+    class:dock-right={!ui.isMobile && dock === 'right'}
+    bind:this={bodyEl}
+  >
     <div class="viewport">
       <WorldCanvas />
       {#if ui.page === 'world'}
-        <WorldOverlay />
+        {#if ui.isMobile}
+          <MobileHud />
+        {:else}
+          <WorldOverlay />
+        {/if}
       {:else}
         <PageHost />
       {/if}
     </div>
-    {#if ui.page === 'world'}
+    {#if !ui.isMobile && ui.page === 'world'}
       <div class="panel-slot">
         <BottomPanel centerEl={bodyEl} />
       </div>
@@ -238,7 +306,7 @@
   <PlannerModal />
   <Toast />
   {#if showConnBanner}
-    <div class="conn-banner" class:auth-err={session.authExpired}>
+    <div class="conn-banner" class:mobile-conn={ui.isMobile} class:auth-err={session.authExpired}>
       <span class="conn-dot"></span>
       <span class="conn-text">
         {#if session.authExpired}
@@ -282,6 +350,85 @@
   .game.menu-open .body {
     filter: grayscale(0.75) blur(3px);
     transform: translateX(44px);
+  }
+  .game.mobile.menu-open .body {
+    transform: none;
+    filter: brightness(0.65);
+  }
+  .mobile-page-bar {
+    flex: 0 0 auto;
+    padding: calc(var(--sat) + 6px) calc(var(--sar) + 10px) 6px calc(var(--sal) + 10px);
+    background: #191a1e;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    z-index: 100;
+  }
+  .mpb-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    border: none;
+    background: rgba(255, 255, 255, 0.06);
+    color: #dce2f5;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .mpb-map-btn {
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 16px;
+    border: 1px solid rgba(121, 134, 203, 0.45);
+    background: rgba(63, 81, 181, 0.25);
+    color: #c5d0ff;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .mpb-title {
+    flex: 1;
+    min-width: 0;
+    text-align: center;
+    font-size: 14px;
+    font-weight: 600;
+    color: #ecefff;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mpb-avatar {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: #282c38;
+    padding: 0;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    color: #fff;
+    font-weight: 700;
+  }
+  .mpb-avatar img {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .conn-banner.mobile-conn {
+    top: calc(var(--sat) + 56px);
+    max-width: calc(100vw - 20px);
+    white-space: normal;
+    flex-wrap: wrap;
+    justify-content: center;
   }
   /* Bottom dock: [ Map / Console ] | Aside */
   .body.world-grid.dock-bottom {

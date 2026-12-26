@@ -168,7 +168,18 @@ export const DEFAULT_SETTINGS: Settings = {
   panelSideRatio: 0.36,
 };
 
+function isMobileInitialDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  if (/iPhone|iPod|Android.*Mobile|Mobile Safari/i.test(ua)) return true;
+  const minDim = Math.min(window.innerWidth, window.innerHeight);
+  return window.innerWidth <= 768 || (minDim <= 540 && Math.max(window.innerWidth, window.innerHeight) <= 980);
+}
+
 export function loadSettings(): Settings {
+  const mobileDefaults: Partial<Settings> = isMobileInitialDevice()
+    ? { maxDetailRooms: 1, terrainResolution: 512, swampTexture: 'static' }
+    : {};
   try {
     const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
     // One-time migration: old default maxFPS=60 suffered from @pixi/ticker integer truncation
@@ -180,7 +191,7 @@ export function loadSettings(): Settings {
         localStorage.setItem(SETTINGS_KEY, JSON.stringify(raw));
       } catch {}
     }
-    const merged: Settings = { ...DEFAULT_SETTINGS, ...raw };
+    const merged: Settings = { ...DEFAULT_SETTINGS, ...mobileDefaults, ...raw };
     if (!Array.isArray(raw.consoleButtons)) {
       merged.consoleButtons = DEFAULT_CONSOLE_BUTTONS.map((b) => ({ ...b }));
     } else {

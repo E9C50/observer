@@ -83,6 +83,7 @@
   let chartArea = $state(420000);
   let focusedPath = $state('');
   let crumbs = $state<CrumbItem[]>([{ label: 'Memory', id: '', rawPath: '' }]);
+  let selectedInfo = $state<{ path: string; val: number; pct: string } | null>(null);
   let nodeMeta = new Map<string, { label: string; rawPath: string; parentId: string }>();
   let customMode = $state(false);
   let customOpen = $state(false);
@@ -703,6 +704,7 @@
 
   function resetZoom() {
     focusedPath = '';
+    selectedInfo = null;
     crumbs = [{ label: 'Memory', id: '', rawPath: '' }];
     renderChart();
   }
@@ -795,9 +797,17 @@
       const nodeData = params?.data as TreemapNode | undefined;
       if (!nodeData || !nodeData.rawPath) {
         focusedPath = '';
+        selectedInfo = null;
         crumbs = [{ label: 'Memory', id: '', rawPath: '' }];
         return;
       }
+      const total = Math.max(1, displayChars);
+      const val = Number(nodeData.value ?? 0);
+      selectedInfo = {
+        path: `Memory.${nodeData.rawPath}`.replaceAll('.[', '['),
+        val,
+        pct: ((val / total) * 100).toFixed(1),
+      };
       if (!nodeData.isAggregate) {
         focusedPath = nodeData.rawPath;
         crumbs = buildCrumbsForId(nodeData.rawPath);
@@ -997,6 +1007,29 @@
       </div>
     {/if}
   </div>
+
+  {#if ui.isMobile && (selectedInfo || crumbs.length > 1)}
+    <div class="tm-mobile-bar">
+      <div class="tm-mob-info">
+        <span class="tm-mob-path">{selectedInfo?.path || `Memory.${focusedPath}`}</span>
+        {#if selectedInfo}
+          <span class="tm-mob-size">{formatSize(selectedInfo.val)} · {selectedInfo.pct}%</span>
+        {/if}
+      </div>
+      <div class="tm-mob-acts">
+        {#if crumbs.length > 1}
+          <button type="button" class="btn small" onclick={() => navigateToCrumb(crumbs[crumbs.length - 2], crumbs.length - 2)}>
+            ↑ {t('mobile.backParent')}
+          </button>
+        {/if}
+        {#if focusedPath && !customMode && onWatchPath}
+          <button type="button" class="btn small primary" onclick={() => onWatchPath?.(focusedPath)}>
+            {t('mobile.watchNode')}
+          </button>
+        {/if}
+      </div>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -1229,5 +1262,51 @@
   }
   .tm-overlay.err {
     color: var(--error-soft);
+  }
+  .tm-mobile-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    background: #272a33;
+    border-top: 1px solid #393e4a;
+  }
+  .tm-mob-info {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .tm-mob-path {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #b7c6ff;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tm-mob-size {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: #9aa7b6;
+  }
+  .tm-mob-acts {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  :global(html.is-mobile) .tm-bar {
+    height: auto;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    padding: 5px 8px;
+    gap: 6px;
+  }
+  :global(html.is-mobile) .tm-chars {
+    display: none;
   }
 </style>

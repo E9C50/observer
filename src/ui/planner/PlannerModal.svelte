@@ -848,4 +848,36 @@ ${t('planner.docs.exampleComment2')}`}</pre>
     white-space: pre-wrap;
     word-break: break-word;
   }
+  :global(html.is-mobile) .pl-backdrop {
+    padding: var(--sat) 0 var(--sab);
+  }
+  :global(html.is-mobile) .pl-modal {
+    width: 100%;
+    height: 100%;
+    max-width: 100%;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+  :global(html.is-mobile) .pl-body {
+    flex-direction: column;
+  }
+  :global(html.is-mobile) .pl-head {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 10px;
+  }
+  :global(html.is-mobile) .pl-sidebar {
+    width: 100%;
+    max-height: 30%;
+    border-right: none;
+    border-bottom: 1px solid rgba(236, 239, 255, 0.1);
+  }
+  :global(html.is-mobile) .pl-docs {
+    grid-template-columns: 1fr;
+    max-height: 36%;
+    overflow-y: auto;
+  }
+  :global(html.is-mobile) .pl-shortcut {
+    display: none;
+  }
 </style>

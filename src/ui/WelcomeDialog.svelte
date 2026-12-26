@@ -463,4 +463,15 @@
   .ok-btn:active {
     background: #35459e;
   }
+  :global(html.is-mobile) .welcome-backdrop {
+    padding: calc(var(--sat) + 16px) 10px calc(var(--sab) + 16px);
+  }
+  :global(html.is-mobile) .modal-body {
+    max-height: calc(100dvh - var(--sat) - var(--sab) - 120px);
+    padding: 14px 16px 10px;
+  }
+  :global(html.is-mobile) .welcome-html :global(img) {
+    margin-left: 0;
+    max-width: 100%;
+  }
 </style>

@@ -134,6 +134,13 @@
   let quickConfirmSteps = $state<number[]>([]);
   let quickConfirmPresetName = $state('');
   let quickUpgradingId = $state<string | null>(null);
+  /** Mobile tap-to-inspect selected power (replaces hover tooltip & right-click -1 on touchscreens) */
+  let mobileSelectedPower = $state<PowerMeta | null>(null);
+
+  $effect(() => {
+    void mode;
+    mobileSelectedPower = null;
+  });
 
   let gpl = $derived(gplLevel(session.user?.power || 0));
   let myBadge = $derived(session.user?.username ? badgeUrl(session.user.username) : '');
@@ -918,7 +925,7 @@
   onDecrement: ((p: PowerMeta) => void) | null = null,
   creepTotalLvl = 0,
 )}
-  {@const showTip = hoveredPowerKey === keyId}
+  {@const showTip = !ui.isMobile && hoveredPowerKey === keyId}
   {#if readonly}
     <div
       class="app-power readonly"
@@ -927,8 +934,9 @@
       class:maxed={lvl >= 5}
       class:compact
       role="presentation"
-      onmouseenter={() => (hoveredPowerKey = keyId)}
+      onmouseenter={() => !ui.isMobile && (hoveredPowerKey = keyId)}
       onmouseleave={() => hoveredPowerKey === keyId && (hoveredPowerKey = null)}
+      onclick={() => ui.isMobile && (mobileSelectedPower = p)}
     >
       {@render powerTileInner(p, lvl, true, false, compact, showTip, targetLvl, isNextStep, creepTotalLvl)}
     </div>
@@ -941,9 +949,17 @@
       class:available={available}
       class:maxed={lvl >= 5}
       class:compact
-      onmouseenter={() => (hoveredPowerKey = keyId)}
+      class:mobile-picked={ui.isMobile && mobileSelectedPower?.id === p.id}
+      onmouseenter={() => !ui.isMobile && (hoveredPowerKey = keyId)}
       onmouseleave={() => hoveredPowerKey === keyId && (hoveredPowerKey = null)}
-      onclick={() => (onSelect ? onSelect(p) : clickPowerInTool(p))}
+      onclick={() => {
+        if (ui.isMobile) {
+          mobileSelectedPower = p;
+          return;
+        }
+        if (onSelect) onSelect(p);
+        else clickPowerInTool(p);
+      }}
       oncontextmenu={(e) => {
         if (onDecrement) {
           e.preventDefault();
@@ -1635,6 +1651,9 @@
         </div>
 
         <!-- Official 19-Power Circular Grid in Unlimited-GPL Simulation Mode -->
+        {#if ui.isMobile}
+          <div class="mobile-skill-hint">{t('mobile.tapSkillHint')}</div>
+        {/if}
         <div class="tool-powers-grid">
           {#each OPERATOR_POWERS as p (p.id)}
             {@const curLvl = simShownPowers[p.id] || 0}
@@ -2041,6 +2060,60 @@
       </section>
     {/if}
   </div>
+
+  <!-- Mobile Sticky Bottom Power Inspector & +/- Action Bar (replaces hover & right-click on touchscreens) -->
+  {#if ui.isMobile && mobileSelectedPower}
+    {@const mp = mobileSelectedPower}
+    {@const isSim = mode === 'preset-editor'}
+    {@const isTool = mode === 'tool'}
+    {@const curLvl = isSim ? (simShownPowers[mp.id] || 0) : isTool ? (draftPowers[mp.id] || 0) : 0}
+    {@const canUp = isSim
+      ? !simIsPreviewing && isPowerAvailableInSim(simFullPowers, mp.id)
+      : isTool
+        ? isPowerAvailableInTool(mp) && !savingTool
+        : false}
+    {@const canDown = isSim && !simIsPreviewing && (simFullPowers[mp.id] || 0) > 0}
+    {@const descParts = powerDescriptionParts(mp)}
+    <div class="mobile-power-bar fade-in">
+      <div class="mpb-head">
+        <img class="mpb-ico" src={mp.icon} alt="" />
+        <div class="mpb-meta">
+          <div class="mpb-name">
+            <span>{powerConstShort(mp)}</span>
+            {#if isSim || isTool}
+              <span class="mpb-lvl">Lv.{curLvl} / 5</span>
+            {/if}
+          </div>
+          <div class="mpb-desc">
+            {descParts.before}{#if descParts.vals}{descParts.vals.join(' / ')}{/if}{descParts.after}
+          </div>
+        </div>
+        <button type="button" class="mpb-x" onclick={() => (mobileSelectedPower = null)} aria-label={t('common.close')}>✕</button>
+      </div>
+      {#if isSim || isTool}
+        <div class="mpb-actions">
+          {#if isSim}
+            <button
+              type="button"
+              class="mpb-act minus"
+              disabled={!canDown}
+              onclick={() => rightClickPowerInSim(mp)}
+            >
+              − {t('mobile.levelDown')}
+            </button>
+          {/if}
+          <button
+            type="button"
+            class="mpb-act plus"
+            disabled={!canUp}
+            onclick={() => (isSim ? clickPowerInSim(mp) : clickPowerInTool(mp))}
+          >
+            + {t('mobile.levelUp')}
+          </button>
+        </div>
+      {/if}
+    </div>
+  {/if}
 </div>
 
 <!-- Experimentation Confirmation Modal -->
@@ -3736,5 +3809,158 @@
   .sim-hint-line {
     font-size: 11px;
     color: rgba(200, 205, 220, 0.48);
+  }
+
+  /* Mobile Phone Layout & Sticky Power Action Bar */
+  .mobile-skill-hint {
+    font-size: 11.5px;
+    color: #96a4cc;
+    text-align: center;
+    margin: 4px 0 8px;
+  }
+  .app-power.mobile-picked {
+    outline: 2px solid #5973ff;
+    outline-offset: 2px;
+    border-radius: 10px;
+  }
+  .mobile-power-bar {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: calc(var(--sab) + 8px);
+    background: rgba(24, 27, 36, 0.96);
+    border: 1px solid rgba(121, 134, 203, 0.55);
+    border-radius: 14px;
+    padding: 10px 12px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.72);
+    z-index: 180;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .mpb-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .mpb-ico {
+    width: 32px;
+    height: 32px;
+    object-fit: contain;
+    flex-shrink: 0;
+  }
+  .mpb-meta {
+    flex: 1;
+    min-width: 0;
+  }
+  .mpb-name {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #fff;
+  }
+  .mpb-lvl {
+    padding: 1px 6px;
+    border-radius: 8px;
+    background: rgba(236, 58, 60, 0.2);
+    color: #ff9c9d;
+    font-size: 11px;
+  }
+  .mpb-desc {
+    margin-top: 3px;
+    font-size: 11.5px;
+    line-height: 1.4;
+    color: #b4bcd4;
+    max-height: 48px;
+    overflow-y: auto;
+  }
+  .mpb-x {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    border: none;
+    background: rgba(255, 255, 255, 0.08);
+    color: #ccc;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .mpb-actions {
+    display: flex;
+    gap: 8px;
+  }
+  .mpb-act {
+    flex: 1;
+    height: 38px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .mpb-act.plus {
+    background: #3f51b5;
+    border-color: #6c82ff;
+    color: #fff;
+  }
+  .mpb-act.minus {
+    background: rgba(220, 60, 60, 0.22);
+    border-color: rgba(236, 58, 60, 0.45);
+    color: #ffabab;
+  }
+  .mpb-act:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  :global(html.is-mobile) .power-shell {
+    width: 100%;
+    max-width: 100%;
+    padding: 12px 10px calc(var(--sab) + 128px);
+  }
+  :global(html.is-mobile) .level-tool-pill {
+    height: auto;
+    border-radius: 12px;
+    padding: 10px 12px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  :global(html.is-mobile) .lt-left,
+  :global(html.is-mobile) .lt-right {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  :global(html.is-mobile) .lt-sep {
+    display: none;
+  }
+  :global(html.is-mobile) .creep-top,
+  :global(html.is-mobile) .tool-creep-bar {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 12px;
+  }
+  :global(html.is-mobile) .ct-right,
+  :global(html.is-mobile) .tc-right {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  :global(html.is-mobile) .tool-powers-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px 6px;
+    justify-items: center;
+  }
+  :global(html.is-mobile) .sim-name-input,
+  :global(html.is-mobile) .sim-desc-input {
+    width: 100%;
+  }
+  :global(html.is-mobile) .preset-desc {
+    max-width: 100%;
+  }
+  :global(html.is-mobile) .pb-row {
+    flex-direction: column;
+    align-items: flex-start;
   }
 </style>

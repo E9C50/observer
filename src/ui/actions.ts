@@ -24,6 +24,10 @@ export function selectTile(room: string, x: number, y: number, id?: string | nul
   ui.selectedId = obj?._id ?? null;
   ui.world?.select(room, ui.selectedId);
   ui.asideOpen = true;
+  if (ui.isMobile) {
+    ui.openMobileDrawer('inspector');
+    ui.world?.focusTileForMobileSheet(room, x, y, ui.isLandscape);
+  }
 }
 
 export function selectObject(id: string | null) {
@@ -42,6 +46,10 @@ export function clearSelection() {
   ui.selectedIds = [];
   ui.tileObjects = [];
   ui.world?.select(null, null);
+  if (ui.isMobile && ui.mobileDrawer === 'inspector') {
+    ui.mobileDrawer = null;
+    ui.mobileInspectorExpanded = false;
+  }
 }
 
 async function run<T>(label: string, fn: () => Promise<T>): Promise<T | undefined> {
@@ -157,6 +165,9 @@ export function startMoveFlag(room: string, obj: { name: string; color?: number;
   const secondaryColor = obj.secondaryColor ?? color;
   ui.movingFlag = { room, name: obj.name, color, secondaryColor };
   ui.mode = 'moveFlag';
+  if (ui.isMobile) {
+    ui.closeMobileDrawers();
+  }
 }
 
 export function cancelMoveFlag() {

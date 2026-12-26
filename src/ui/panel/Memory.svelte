@@ -1197,4 +1197,57 @@
   .seg-editor::placeholder {
     color: #666;
   }
+
+  :global(html.is-mobile) .memory {
+    flex-direction: column;
+  }
+  :global(html.is-mobile) .memory > .tools {
+    width: 100%;
+    flex: 0 0 auto;
+    height: 38px;
+    flex-direction: row;
+    align-items: center;
+    padding: 4px 8px;
+    gap: 6px;
+    border-right: none;
+    border-bottom: 1px solid #222;
+  }
+  :global(html.is-mobile) .memory > .tools .tool-btn {
+    width: auto;
+    height: 28px;
+    min-height: 28px;
+    flex-direction: row;
+    gap: 5px;
+    padding: 0 10px;
+    border-radius: 5px;
+  }
+  :global(html.is-mobile) .memory > .tools .mode-btn span {
+    font-size: 11px;
+  }
+  :global(html.is-mobile) .memory > .tools .tool-sep {
+    width: 1px;
+    height: 18px;
+    margin: 0 2px;
+  }
+  :global(html.is-mobile) .watch-row {
+    flex-direction: column;
+  }
+  :global(html.is-mobile) .expr-cell {
+    width: 100%;
+    flex: 0 0 auto;
+    border-right: none;
+    padding: 6px 10px;
+  }
+  :global(html.is-mobile) .expr-actions {
+    opacity: 1;
+  }
+  :global(html.is-mobile) .val-cell {
+    padding: 6px 10px;
+  }
+  :global(html.is-mobile) .seg-bar {
+    height: auto;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    padding: 6px 8px;
+  }
 </style>
