@@ -7,6 +7,7 @@
  *  client -> "auth <token>", "subscribe <channel>", "unsubscribe <channel>", "gzip on|off"
  */
 import { inflate } from 'pako';
+import { createSocket, type SocketTransport } from './socketTransport';
 
 export type ChannelHandler = (data: any, channel: string) => void;
 export type SocketState = 'idle' | 'connecting' | 'open' | 'reauthing' | 'authed' | 'closed';
@@ -20,7 +21,7 @@ const SLEEP_GAP_MS = 15000;
 const SILENCE_PROBE_MS = 35000;
 
 export class ScreepsSocket {
-  private ws: WebSocket | null = null;
+  private ws: SocketTransport | null = null;
   private handlers = new Map<string, Set<ChannelHandler>>();
   private patternHandlers: { re: RegExp; fn: ChannelHandler }[] = [];
   private reconnectListeners = new Set<() => void>();
@@ -58,7 +59,7 @@ export class ScreepsSocket {
   perfMsgCount = 0;
   perfMaxMsgChannel = '';
 
-  constructor(private url: string, private getToken: () => string | null) {}
+  constructor(private url: string, private getToken: () => string | null, private isPrivateServer = false) {}
 
   get subscribedCount(): number {
     return this.subscribed.size;
@@ -76,7 +77,7 @@ export class ScreepsSocket {
     this.authTimeout = null;
   }
 
-  private detachSocket(ws: WebSocket | null, closeCode = 1000) {
+  private detachSocket(ws: SocketTransport | null, closeCode = 1000) {
     if (!ws) return;
     ws.onopen = null;
     ws.onmessage = null;
@@ -154,9 +155,9 @@ export class ScreepsSocket {
       if (this.hasAuthedOnce) this.reconnectAttempt++;
       this.setState('connecting');
 
-      let ws: WebSocket;
+      let ws: SocketTransport;
       try {
-        ws = new WebSocket(this.url);
+        ws = createSocket(this.url, this.isPrivateServer);
       } catch (e) {
         console.error('[socket] failed to create', e);
         this.setState('closed');
@@ -199,7 +200,7 @@ export class ScreepsSocket {
         }
       };
 
-      ws.onmessage = (ev) => {
+      ws.onmessage = (ev: MessageEvent) => {
         if (this.ws !== ws) return;
         this.onMessage(ws, ev.data);
       };
@@ -220,7 +221,7 @@ export class ScreepsSocket {
     });
   }
 
-  private sendAuth(ws: WebSocket, token: string) {
+  private sendAuth(ws: SocketTransport, token: string) {
     clearTimeout(this.authTimeout);
     this.authTimeout = setTimeout(() => {
       if (this.ws !== ws || this.state === 'authed') return;
@@ -234,7 +235,7 @@ export class ScreepsSocket {
     }
   }
 
-  private finishAuthSuccess(ws: WebSocket) {
+  private finishAuthSuccess(ws: SocketTransport) {
     clearTimeout(this.authTimeout);
     this.authTimeout = null;
     this.reconnectDelay = INITIAL_RECONNECT_MS;
@@ -265,7 +266,7 @@ export class ScreepsSocket {
     }
   }
 
-  private async handleAuthFailed(ws: WebSocket) {
+  private async handleAuthFailed(ws: SocketTransport) {
     clearTimeout(this.authTimeout);
     this.authTimeout = null;
     if (this.ws !== ws || this.manualClose) return;
@@ -372,7 +373,7 @@ export class ScreepsSocket {
     return () => this.reconnectListeners.delete(fn);
   }
 
-  private onMessage(ws: WebSocket, raw: any) {
+  private onMessage(ws: SocketTransport, raw: any) {
     if (typeof raw !== 'string') return;
     this.lastActivityAt = Date.now();
     const t0 = performance.now();
