@@ -10,6 +10,9 @@
 //!   linux/macOS/iOS: sproxy://localhost/<scheme>/<host[:port]>/<path>?<query>
 //!   windows/android: http://sproxy.localhost/<scheme>/<host[:port]>/<path>?<query>
 
+#[cfg(target_os = "macos")]
+mod private_socket;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -408,7 +411,11 @@ pub fn run() {
             clear_proxy_cache,
             perf_enabled,
             perf_log,
-            open_external_url
+            open_external_url,
+            #[cfg(target_os = "macos")]
+            private_socket::open_private_socket,
+            #[cfg(target_os = "macos")]
+            private_socket::send_private_socket,
         ])
         .setup(move |app| {
             let cache_dir = app.path().app_cache_dir().ok().map(|d| d.join("proxy-cache"));

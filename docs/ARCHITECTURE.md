@@ -9,6 +9,7 @@ src-tauri/                 Rust shell. `sproxy://` URI scheme = HTTP proxy to an
 src/lib/api/http.ts        proxify(url), httpRequest()  — ALWAYS use these (or ScreepsApi) for server HTTP
 src/lib/api/api.ts         ScreepsApi: typed REST endpoints (get/post/req helpers)
 src/lib/api/socket.ts      ScreepsSocket: websocket, gzip, ref-counted subscribe(channel, fn) -> unsubscribe()
+src/lib/api/socketTransport.ts  Selects WebKit or the macOS private-server transport
 src/lib/state/config.ts    ServerConfig, Settings (persisted in localStorage)
 src/lib/state/session.svelte.ts  `session` singleton: api, socket, user, shard, gameTime, cpu, consoleLines, settings ...
 src/lib/state/ui.svelte.ts `ui` singleton: page, mode, selection (selectedRoom/X/Y/Id, tileObjects), roomTick, world ...
@@ -36,6 +37,20 @@ src/ui/pages/**            Full pages — Overview, Leaderboard, Messages, Marke
 * `ui.showToast(text, 'info'|'error')`.
 * Formatting/constants: `src/lib/game/format.ts` (BODYPART_COLORS, FLAG_COLORS, CONTROLLER_STRUCTURES, fmtNum, gclLevel ...).
 * Memory/segment data may be returned as `"gz:<base64>"` — decode with `pako.ungzip(Uint8Array, {to:'string'})` then JSON.parse.
+
+## Private WebSockets on macOS
+
+The Tauri macOS build sends a private server's explicit `ws://` connection through
+`src-tauri/src/private_socket.rs`. WebKit can reject the handshake with ATS error
+`-1022` even when HTTP login through the Rust proxy succeeds. Only the Screeps
+`/socket/websocket` endpoint is accepted, including deployments behind a path prefix.
+The transport connects directly and carries plain text, so prefer HTTPS whenever
+the server supports it. Secure sockets always use the browser's WebSocket API.
+The code never retries a failed secure connection over plain text.
+
+Run `cargo test --manifest-path src-tauri/Cargo.toml --lib private_socket` on macOS
+to test the transport with a loopback server. Use `npm run tauri:dev` to exercise
+the client with a private server and check that subscriptions resume after reconnect.
 
 ## Style
 Match the official client (see `src/styles/theme.css` for tokens): legacy flat greys for the room UI

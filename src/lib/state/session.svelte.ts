@@ -613,7 +613,7 @@ class SessionState {
   private async connectSocket() {
     const api = this.api!;
     const wsUrl = api.baseUrl.replace(/^http/i, 'ws') + 'socket/websocket';
-    const socket = new ScreepsSocket(wsUrl, () => api.token);
+    const socket = new ScreepsSocket(wsUrl, () => api.token, this.server?.kind === 'private');
     this.socket = socket;
     socket.onStateChange = (s) => {
       this.socketState = s;
